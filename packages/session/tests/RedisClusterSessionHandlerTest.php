@@ -15,12 +15,22 @@ class RedisClusterSessionTestClient
         unset($arguments);
     }
 
-    public function get(string $key): ?string
+    public function get(string $key): string|false
     {
         $this->calls[] = ['get', $key];
         $value = $this->store[$key] ?? null;
 
-        return is_string($value) ? $value : null;
+        return is_string($value) ? $value : false;
+    }
+
+    public function clearLastError(): bool
+    {
+        return true;
+    }
+
+    public function getLastError(): ?string
+    {
+        return null;
     }
 
     public function set(string $key, mixed $value, mixed $options = null): RedisCluster|string|bool

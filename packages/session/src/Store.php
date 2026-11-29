@@ -37,6 +37,7 @@ class Store
     /** @var array<int, string> */
     protected array $encryptionKeys = [];
     protected bool $allowPlaintext = false;
+    private bool $rewriteEncryption = false;
     protected ClockInterface $clock;
 
     /**
@@ -108,7 +109,11 @@ class Store
 
         $raw = $this->handler->read($this->id);
 
-        if (!is_string($raw) || $raw === '') {
+        if ($raw === false) {
+            throw new \RuntimeException('Unable to read session data.');
+        }
+
+        if ($raw === '') {
             $this->data = [];
 
             return;
@@ -119,48 +124,54 @@ class Store
             $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
 
             if (!is_array($decoded)) {
-                throw new \RuntimeException('Session payload must contain an object.');
+                throw new UnreadableSession('Session payload must contain an object.');
             }
 
             foreach ($decoded as $key => $_) {
                 if (!is_string($key)) {
-                    throw new \RuntimeException('Session payload keys must be strings.');
+                    throw new UnreadableSession('Session payload keys must be strings.');
                 }
             }
 
             /** @var array<string, mixed> $decoded */
             $this->data = $decoded;
         } catch (\JsonException $e) {
-            throw new \RuntimeException('Invalid session payload.', 0, $e);
+            $this->data = [];
+            throw new UnreadableSession('Invalid session payload.', 0, $e);
+        } catch (UnreadableSession $e) {
+            $this->data = [];
+            throw $e;
+        }
+
+        if ($this->rewriteEncryption) {
+            $this->rewriteEncryption = false;
+            $this->persist();
         }
 
         $this->maybeMigratePlaintext($raw);
-
         $this->ageFlashData();
     }
 
     public function regenerateId(bool $destroyOld = true): void
     {
-        $oldId = $this->id;
-        $this->id = bin2hex(random_bytes(16));
-
-        $this->setSessionCookie();
-        $this->persist();
-
-        if ($destroyOld) {
-            $this->handler->destroy($oldId);
-        }
+        $this->rotateId($destroyOld);
     }
 
     public function invalidate(): void
     {
-        $oldId = $this->id;
         $this->data = [];
-        $this->id = bin2hex(random_bytes(16));
+        $this->rotateId(true);
+    }
 
-        $this->setSessionCookie();
+    private function rotateId(bool $destroyOld): void
+    {
+        $newId = bin2hex(random_bytes(16));
+        if ($destroyOld && !$this->handler->destroy($this->id)) {
+            throw new \RuntimeException('Unable to invalidate the previous session ID.');
+        }
+        $this->id = $newId;
         $this->persist();
-        $this->handler->destroy($oldId);
+        $this->setSessionCookie();
     }
 
     public function get(string $key, mixed $default = null): mixed
@@ -507,8 +518,10 @@ class Store
 
     public function destroy(bool $clearCookie = true): void
     {
+        if (!$this->handler->destroy($this->id)) {
+            throw new \RuntimeException('Unable to destroy the session.');
+        }
         $this->data = [];
-        $this->handler->destroy($this->id);
 
         if ($clearCookie) {
             $this->clearSessionCookie();
@@ -550,10 +563,9 @@ class Store
 
         $payload = $this->encryptPayload($payload);
 
-        $this->handler->write(
-            $this->id,
-            $payload,
-        );
+        if (!$this->handler->write($this->id, $payload)) {
+            throw new \RuntimeException('Unable to persist session data.');
+        }
     }
 
     /**
@@ -715,6 +727,7 @@ class Store
 
     protected function decryptPayload(string $payload): string
     {
+        $this->rewriteEncryption = false;
         if ($this->encryptionKey === null) {
             return $payload;
         }
@@ -724,31 +737,33 @@ class Store
                 return $payload;
             }
 
-            throw new \RuntimeException('Encrypted session payload expected.');
+            throw new UnreadableSession('Encrypted session payload expected.');
         }
 
         $encoded = substr($payload, strlen(self::ENCRYPTION_PREFIX));
         $decoded = base64_decode($encoded, true);
         if ($decoded === false) {
-            throw new \RuntimeException('Invalid encrypted payload encoding.');
+            throw new UnreadableSession('Invalid encrypted payload encoding.');
         }
 
         $nonceSize = SODIUM_CRYPTO_SECRETBOX_NONCEBYTES;
         if (strlen($decoded) <= $nonceSize) {
-            throw new \RuntimeException('Invalid encrypted payload.');
+            throw new UnreadableSession('Invalid encrypted payload.');
         }
 
         $nonce = substr($decoded, 0, $nonceSize);
         $cipher = substr($decoded, $nonceSize);
 
-        foreach ($this->encryptionKeys as $key) {
+        foreach ($this->encryptionKeys as $index => $key) {
             $plain = sodium_crypto_secretbox_open($cipher, $nonce, $key);
             if ($plain !== false) {
+                $this->rewriteEncryption = $index !== 0;
+
                 return $plain;
             }
         }
 
-        throw new \RuntimeException('Failed to decrypt session payload.');
+        throw new UnreadableSession('Failed to decrypt session payload.');
     }
 
     protected function maybeMigratePlaintext(string $rawPayload): void

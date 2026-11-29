@@ -16,9 +16,18 @@ class RedisCluster
     }
 
     /**
-     * @return string|null
+     * @return mixed
      */
     public function get(string $key)
+    {
+    }
+
+    public function clearLastError(): bool
+    {
+    }
+
+    /** @return string|null */
+    public function getLastError(): ?string
     {
     }
 

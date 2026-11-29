@@ -44,20 +44,27 @@ class FileSessionHandler implements SessionHandlerInterface
             return '';
         }
 
-        $handle = fopen($file, 'rb');
+        $handle = @fopen($file, 'rb');
         if ($handle === false) {
-            return '';
+            clearstatcache(true, $file);
+            if (!file_exists($file)) {
+                return '';
+            }
+
+            throw new \RuntimeException('Unable to read session data.');
         }
 
-        $contents = '';
+        $contents = false;
 
         if (flock($handle, LOCK_SH)) {
-            $read = stream_get_contents($handle);
-            $contents = $read === false ? '' : $read;
+            $contents = stream_get_contents($handle);
             flock($handle, LOCK_UN);
         }
 
         fclose($handle);
+        if ($contents === false) {
+            throw new \RuntimeException('Unable to read session data.');
+        }
 
         return $contents;
     }
@@ -68,7 +75,9 @@ class FileSessionHandler implements SessionHandlerInterface
 
         $tmp = $file . '.' . bin2hex(random_bytes(6)) . '.tmp';
 
-        if (file_put_contents($tmp, $data, LOCK_EX) === false) {
+        if (@file_put_contents($tmp, $data, LOCK_EX) !== strlen($data)) {
+            @unlink($tmp);
+
             return false;
         }
 
@@ -78,14 +87,20 @@ class FileSessionHandler implements SessionHandlerInterface
 
         @unlink($tmp);
 
-        return file_put_contents($file, $data, LOCK_EX) !== false;
+        return false;
     }
 
     public function destroy(string $id): bool
     {
         $file = "{$this->path}/sess_{$id}";
 
-        return file_exists($file) ? unlink($file) : true;
+        if (!file_exists($file) || @unlink($file)) {
+            return true;
+        }
+
+        clearstatcache(true, $file);
+
+        return !file_exists($file);
     }
 
     public function gc(int $max_lifetime): int|false

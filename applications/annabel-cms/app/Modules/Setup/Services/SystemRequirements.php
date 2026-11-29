@@ -43,7 +43,7 @@ class SystemRequirements
             [
                 'id' => 'php_version',
                 'group' => self::GROUP_SERVER,
-                'label' => 'PHP version',
+                'label' => 'PHP version for CMS source',
                 'expected' => 'PHP 8.2 or newer',
                 'actual' => PHP_VERSION,
                 'passed' => version_compare(PHP_VERSION, '8.2.0', '>='),
@@ -77,6 +77,10 @@ class SystemRequirements
             'pdo' => [
                 'label' => 'PDO database support',
                 'documentationUrl' => 'https://www.php.net/manual/en/book.pdo.php',
+            ],
+            'sodium' => [
+                'label' => 'Session encryption',
+                'documentationUrl' => 'https://www.php.net/manual/en/book.sodium.php',
             ],
             'pdo_mysql' => [
                 'label' => 'MySQL PDO driver',
@@ -177,7 +181,6 @@ class SystemRequirements
             $this->accessiblePathCheck('storage', 'Storage directory', $this->basePath . '/storage'),
             $this->accessiblePathCheck('storage_sessions', 'Session storage', $this->basePath . '/storage/sessions'),
             $this->accessiblePathCheck('setup_state', 'Installation state storage', $this->basePath . '/storage/app/setup'),
-            $this->accessiblePathCheck('bootstrap_cache', 'Bootstrap cache directory', $this->basePath . '/bootstrap/cache'),
         ];
     }
 

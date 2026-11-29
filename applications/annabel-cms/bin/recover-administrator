@@ -2,6 +2,7 @@
 <?php
 
 use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
+use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Installation\InstallationState;
 
 if (PHP_SAPI !== 'cli') {
@@ -19,7 +20,10 @@ if (stream_isatty(STDIN)) {
 require dirname(__DIR__) . '/bootstrap/app.php';
 
 try {
-    if (!app(InstallationState::class)->isInstalled()) {
+    $state = app(InstallationState::class)->data();
+    if (($state['phase'] ?? null) !== 'installed'
+        || (!($state['legacy'] ?? false) && !InstallationJournal::matchesRuntime($state))
+    ) {
         throw new RuntimeException('Installation requires operator review.');
     }
     $input = fgets(STDIN, 1024);

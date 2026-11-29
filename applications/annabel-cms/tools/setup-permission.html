@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Generate an Annabel setup permission</title>
+  <style>
+    body { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+    label, input, select, textarea { display: block; }
+    input, select, textarea { box-sizing: border-box; width: 100%; font: inherit; margin: .2rem 0 .85rem; padding: .45rem; }
+    button { font: inherit; padding: .4rem .8rem; }
+    textarea { resize: vertical; }
+  </style>
+</head>
+<body>
+  <h1>Generate a setup permission</h1>
+  <p>Open this file locally. Upload the downloaded permission to the private setup directory through your hosting panel. Keep the installation token confidential.</p>
+  <form id="permission">
+    <label for="purpose">Purpose</label>
+    <select id="purpose"><option value="fresh">Clean installation</option><option value="resume">Resume installation</option></select>
+    <div id="resume-options" hidden>
+      <label for="installation-id">Installation ID</label>
+      <input id="installation-id" pattern="[a-f0-9]{32}" maxlength="32" autocomplete="off">
+    </div>
+    <label for="host">MySQL host</label>
+    <input id="host" value="localhost" maxlength="253" required autocomplete="off">
+    <label for="port">MySQL port</label>
+    <input id="port" type="number" min="1" max="65535" value="3306" required>
+    <label for="database">Database name</label>
+    <input id="database" pattern="[A-Za-z0-9_\-]{1,64}" maxlength="64" required autocomplete="off">
+    <label for="minutes">Validity in minutes</label>
+    <input id="minutes" type="number" min="1" max="1440" value="60" required>
+    <button type="submit">Generate permission</button>
+  </form>
+  <p id="message" role="status"></p>
+  <section id="output" hidden>
+    <p><a id="download" download="authorization.json">Download authorization.json</a></p>
+    <label for="token">Installation token</label>
+    <textarea id="token" readonly rows="2" spellcheck="false"></textarea>
+    <div id="key-options" hidden>
+      <p>Use this key to initialize <code>SESSION_ENCRYPTION_KEY</code> only if the deployment has no existing key.</p>
+      <label for="key">New session encryption key</label>
+      <textarea id="key" readonly rows="2" spellcheck="false"></textarea>
+    </div>
+  </section>
+  <script>
+    const field = id => document.getElementById(id);
+    const hex = bytes => [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
+    let downloadUrl;
+    field('purpose').addEventListener('change', () => {
+      const resume = field('purpose').value === 'resume';
+      field('resume-options').hidden = !resume;
+      field('installation-id').required = resume;
+    });
+    field('permission').addEventListener('submit', async event => {
+      event.preventDefault();
+      field('output').hidden = true;
+      field('token').value = field('key').value = '';
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+      try {
+        const purpose = field('purpose').value;
+        const host = field('host').value;
+        const port = field('port').valueAsNumber;
+        const database = field('database').value;
+        const hasValidHost = /^[a-z0-9.-]{1,253}$/.test(host) && !host.startsWith('.') && !host.endsWith('.');
+        if (!hasValidHost || (host === 'localhost' && port !== 3306)
+            || ['information_schema', 'mysql', 'performance_schema', 'sys'].includes(database.toLowerCase())) {
+          throw new Error('Use the database and host specified by your hosting provider.');
+        }
+        const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const generation = Date.now();
+        const issuedAt = Math.floor(generation / 1000);
+        const permission = {
+          version: 1, purpose, generation, issued_at: issuedAt,
+          expires_at: issuedAt + 60 * field('minutes').valueAsNumber,
+          target: { host, port, database }, token_hash: hex(new Uint8Array(digest)),
+        };
+        if (purpose === 'resume') permission.installation_id = field('installation-id').value;
+        downloadUrl = URL.createObjectURL(new Blob([JSON.stringify(permission, null, 2) + '\n'], { type: 'application/json' }));
+        field('download').href = downloadUrl;
+        field('token').value = token;
+        field('key-options').hidden = purpose !== 'fresh';
+        if (purpose === 'fresh') {
+          field('key').value = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+        }
+        field('message').textContent = 'Permission generated on this device.';
+        field('output').hidden = false;
+        field('download').focus();
+      } catch (error) {
+        field('message').textContent = error instanceof TypeError ? 'Open this file locally in a browser with Web Crypto.' : error.message;
+      }
+    });
+  </script>
+</body>
+</html>

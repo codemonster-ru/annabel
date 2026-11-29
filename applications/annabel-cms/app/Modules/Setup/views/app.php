@@ -7,7 +7,7 @@
 $title = 'Install Annabel';
 ?>
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-cm-theme="system">
 
 <head>
     <meta charset="UTF-8">

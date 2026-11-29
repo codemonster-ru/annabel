@@ -8,6 +8,11 @@ use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 
 class ModuleManager
 {
+    private const SETUP_MODULES = [
+        'Admin', 'AdminModules', 'AdminPages', 'AdminSettings', 'AdminUsers',
+        'Auth', 'Core', 'Pages', 'Settings', 'Setup',
+    ];
+
     /** @var array<string, ModuleDefinition> */
     private array $modules = [];
 
@@ -27,7 +32,7 @@ class ModuleManager
     /**
      * @param array<int, string> $exclude
      */
-    public function bootAll(array $exclude = []): void
+    public function bootAll(array $exclude = [], bool $systemOnly = false): void
     {
         if ($this->booted) {
             return;
@@ -36,8 +41,8 @@ class ModuleManager
         $excluded = array_fill_keys($exclude, true);
         $modules = [];
 
-        $this->availableModules = $this->discover();
-        $states = $this->app->make(ModuleInstallationRegistry::class)->states();
+        $this->availableModules = $this->discover($systemOnly);
+        $states = $systemOnly ? [] : $this->app->make(ModuleInstallationRegistry::class)->states();
 
         foreach ($this->availableModules as $name => $module) {
             if (isset($excluded[$name])) {
@@ -130,13 +135,16 @@ class ModuleManager
     /**
      * @return array<string, ModuleDefinition>
      */
-    private function discover(): array
+    private function discover(bool $systemOnly): array
     {
         $modules = [];
         $modulesPath = realpath($this->app->getBasePath() . '/app/Modules')
             ?: $this->app->getBasePath() . '/app/Modules';
 
         foreach (glob($modulesPath . '/*', GLOB_ONLYDIR) ?: [] as $modulePath) {
+            if ($systemOnly && !in_array(basename($modulePath), self::SETUP_MODULES, true)) {
+                continue;
+            }
             $modulePath = realpath($modulePath) ?: $modulePath;
             $manifestPath = $modulePath . '/module.php';
 

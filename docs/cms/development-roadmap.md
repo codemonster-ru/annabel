@@ -22,8 +22,13 @@ The complete list of future standards is in the [standards registry](standards-r
 - **S1. CLOSED.** The [authorization model](authorization.md) passed
   [local acceptance](authorization.md#s1-acceptance-record) on a single CMS
   server with MySQL/InnoDB, including a clean install and upgrade from v1.1.0.
-- **Open for production.** S2 covers first-install authority and restart or
-  recovery. S3 covers module admission and registry outage. S4 covers the
+- **S2. CLOSED for the locally accepted profile.** The [secure installation
+  contract](installation.md) covers first-install authority, the shared Web
+  and CLI installer, and restart recovery. The [acceptance
+  record](security-register.md#s2-authority-and-recovery-during-initial-setup)
+  records the qualified topology. Production deployment evidence remains part
+  of the release gate.
+- **Open for production.** S3 covers module admission and registry outage. S4 covers the
   trusted executable boundary. S5 covers recovery links, mail, and ingress.
   S6 covers cookie, session, remember-me, and shared throttle policy.
 - **Done when.** The release environment meets the S2–S6 gates in the

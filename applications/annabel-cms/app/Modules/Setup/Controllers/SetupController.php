@@ -3,235 +3,150 @@
 namespace Codemonster\Cms\Modules\Setup\Controllers;
 
 use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
-use Codemonster\Cms\Modules\Setup\Services\DatabaseProbe;
+use Codemonster\Cms\Modules\Setup\Services\OperatorAuthorization;
 use Codemonster\Cms\Modules\Setup\Services\SetupAssetManager;
 use Codemonster\Cms\Modules\Setup\Services\SystemRequirements;
 use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Cms\Support\Installation\SetupFailure;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
-use Codemonster\Validation\Validator;
+use Codemonster\Security\Csrf\CsrfTokenManager;
 use Codemonster\View\View;
-use Throwable;
+use Psr\Log\LoggerInterface;
 
-class SetupController
+final class SetupController
 {
     public function __construct(
         private InstallationState $state,
+        private OperatorAuthorization $authorization,
+        private CsrfTokenManager $csrf,
         private SetupAssetManager $assets,
         private SystemRequirements $requirements,
-        private DatabaseProbe $database,
         private CmsInstaller $installer,
-        private Validator $validator,
         private View $view,
+        private LoggerInterface $logger,
     ) {
     }
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
-        return $this->renderAdminSetup();
+        return $this->respond($request, function (): Response {
+            $this->authorization->permission();
+
+            return new Response($this->view->render('setup::app', [
+                'boot' => ['csrfToken' => $this->csrf->token()],
+                'assets' => $this->assets->entrypoints(),
+            ]));
+        });
     }
 
-    public function install(Request $request): Response
+    public function authorize(Request $request): Response
     {
-        if (!$this->requirements->report()['passed']) {
-            return $this->errorResponse(
-                $request,
-                'System requirements are not satisfied. Resolve failed checks before installing Annabel.',
-            );
-        }
+        return $this->respond($request, fn (): Response => Response::json([
+            'csrfToken' => $this->authorization->redeem($request->input('token'), $request->ip()),
+        ]));
+    }
 
-        $validated = $this->validator->validateOrFail($this->normalizeInput($request), [
-            'license_accepted' => 'required|boolean|in:1',
-            ...$this->databaseRules(),
-            'admin_username' => 'required|string|min:3|max:60',
-            'admin_email' => 'required|email',
-            'admin_password' => 'required|string|min:8|confirmed',
-            'admin_password_confirmation' => 'required|string',
-        ], $this->validationAttributes());
+    public function status(Request $request): Response
+    {
+        return $this->respond($request, function (): Response {
+            $permission = $this->authorization->requireOperator();
 
-        if (!$this->validAdminUsername((string) $validated['admin_username'])) {
-            return $this->fieldErrorResponse(
-                $request,
-                'admin_username',
-                'Username may contain only letters, numbers, underscores, or hyphens and must start with a letter or number.',
-            );
-        }
+            return Response::json($this->installer->status() + ['target' => $permission['target']]);
+        });
+    }
 
-        $dbConfig = $this->databaseConfig($validated);
+    public function requirements(Request $request): Response
+    {
+        return $this->respond($request, function (): Response {
+            $this->authorization->requireOperator();
 
-        try {
-            $this->database->assertReady($dbConfig);
-        } catch (Throwable $e) {
-            return $this->errorResponse(
-                $request,
-                $this->database->errorMessage($e, $dbConfig),
-            );
-        }
-
-        try {
-            $this->installer->install($dbConfig, [
-                'username' => (string) $validated['admin_username'],
-                'email' => (string) $validated['admin_email'],
-                'password' => (string) $validated['admin_password'],
-            ]);
-        } catch (Throwable $e) {
-            return $this->errorResponse($request, env('APP_DEBUG', false, true)
-                ? $e->getMessage()
-                : 'Installation failed. Please verify the entered data and try again.');
-        }
-
-        if ($request->wantsJson()) {
-            return Response::json([
-                'message' => 'Annabel installed successfully.',
-                'redirect' => '/admin/login',
-            ]);
-        }
-
-        return Response::redirect('/admin/login');
+            return Response::json($this->requirements->report());
+        });
     }
 
     public function database(Request $request): Response
     {
-        $validated = $this->validator->validateOrFail(
-            $this->normalizeInput($request),
-            $this->databaseRules(),
-            $this->validationAttributes(),
-        );
+        return $this->respond($request, fn (): Response => $this->state->locked(function () use ($request): Response {
+            $permission = $this->authorization->requireOperator();
+            $this->installer->check($permission['target'], $this->databaseInput($request));
 
-        $dbConfig = $this->databaseConfig($validated);
+            return Response::json(['ready' => true]);
+        }));
+    }
 
+    public function install(Request $request): Response
+    {
+        return $this->respond($request, function () use ($request): Response {
+            $permission = $this->authorization->requireOperator();
+            if ($request->input('license_accepted') !== true) {
+                throw new SetupFailure('license_required', 422);
+            }
+            if (!$this->requirements->report()['passed']) {
+                throw new SetupFailure('requirements_failed', 422);
+            }
+
+            return Response::json($this->installer->start($permission['target'], $this->databaseInput($request), $permission['generation'], function () use ($permission): void {
+                if ($this->authorization->requireOperator() !== $permission) {
+                    throw new SetupFailure('authorization_required', 401);
+                }
+            }));
+        });
+    }
+
+    public function advance(Request $request): Response
+    {
+        return $this->respond($request, function () use ($request): Response {
+            $this->authorization->requireOperator();
+            $id = $request->input('installation_id');
+            $revision = $request->input('revision');
+            $password = $request->input('admin_password');
+            if (!is_string($id) || !is_int($revision)) {
+                throw new SetupFailure('stale_state');
+            }
+            if ($password !== $request->input('admin_password_confirmation')) {
+                throw new SetupFailure('administrator_invalid', 422);
+            }
+            $status = $this->installer->advance($id, $revision, [
+                'username' => $request->input('admin_username'),
+                'email' => $request->input('admin_email'),
+                'password' => $password,
+            ], fn (): array => $this->authorization->requireOperator());
+            if ($status['state'] === 'installed') {
+                $this->authorization->revokeSession();
+                $status['redirect'] = '/admin/login';
+            }
+
+            return Response::json($status);
+        });
+    }
+
+    /** @return array{username:mixed,password:mixed} */
+    private function databaseInput(Request $request): array
+    {
+        foreach (['db_host', 'db_port', 'db_database'] as $field) {
+            if ($request->input($field) !== null) {
+                throw new SetupFailure('database_target_invalid', 422);
+            }
+        }
+
+        return ['username' => $request->input('db_username'), 'password' => $request->input('db_password')];
+    }
+
+    /** @param callable(): Response $operation */
+    private function respond(Request $request, callable $operation): Response
+    {
         try {
-            $this->database->assertReady($dbConfig);
-        } catch (Throwable $e) {
-            return $this->errorResponse(
-                $request,
-                $this->database->errorMessage($e, $dbConfig),
-            );
+            $this->authorization->checkRequest($request);
+
+            return $operation();
+        } catch (SetupFailure $error) {
+            return Response::json(['code' => $error->reason], $error->status);
+        } catch (\Throwable) {
+            $reference = bin2hex(random_bytes(8));
+            $this->logger->error('CMS installation operation failed.', ['reference' => $reference]);
+
+            return Response::json(['code' => 'operation_failed', 'reference' => $reference], 503);
         }
-
-        return Response::json([
-            'message' => 'Database connection is ready.',
-        ]);
-    }
-
-    public function requirements(): Response
-    {
-        return Response::json($this->requirements->report());
-    }
-
-    private function renderAdminSetup(): Response
-    {
-        return new Response($this->view->render('setup::app', [
-            'boot' => [
-                'csrfToken' => csrf_token(),
-                'setup' => [
-                    'installationPath' => $this->state->path(),
-                ],
-            ],
-            'assets' => $this->assets->entrypoints(),
-        ]));
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function normalizeInput(Request $request): array
-    {
-        return [
-            'license_accepted' => $request->input('license_accepted'),
-            'db_host' => trim((string) $request->input('db_host')),
-            'db_port' => trim((string) $request->input('db_port', '3306')),
-            'db_database' => trim((string) $request->input('db_database')),
-            'db_username' => trim((string) $request->input('db_username')),
-            'db_password' => (string) $request->input('db_password'),
-            'admin_username' => trim((string) $request->input('admin_username')),
-            'admin_email' => trim((string) $request->input('admin_email')),
-            'admin_password' => (string) $request->input('admin_password'),
-            'admin_password_confirmation' => (string) $request->input('admin_password_confirmation'),
-        ];
-    }
-
-    /**
-     * @param array<string, mixed> $validated
-     * @return array<string, mixed>
-     */
-    private function databaseConfig(array $validated): array
-    {
-        return [
-            'driver' => 'mysql',
-            'host' => (string) $validated['db_host'],
-            'port' => (int) $validated['db_port'],
-            'database' => (string) $validated['db_database'],
-            'username' => (string) $validated['db_username'],
-            'password' => (string) ($validated['db_password'] ?? ''),
-            'charset' => 'utf8mb4',
-        ];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function databaseRules(): array
-    {
-        return [
-            'db_host' => 'required|string',
-            'db_port' => 'required|integer',
-            'db_database' => 'required|string',
-            'db_username' => 'required|string',
-            'db_password' => 'nullable|string',
-        ];
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function validationAttributes(): array
-    {
-        return [
-            'license_accepted' => 'license agreement',
-            'db_host' => 'host',
-            'db_port' => 'port',
-            'db_database' => 'database',
-            'db_username' => 'username',
-            'db_password' => 'password',
-            'admin_username' => 'username',
-            'admin_email' => 'email',
-            'admin_password' => 'password',
-            'admin_password_confirmation' => 'password confirmation',
-        ];
-    }
-
-    private function validAdminUsername(string $username): bool
-    {
-        return preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/', $username) === 1;
-    }
-
-    private function errorResponse(Request $request, string $message): Response
-    {
-        if ($request->wantsJson()) {
-            return Response::json([
-                'message' => $message,
-            ], 422);
-        }
-
-        session()->flash('setup_error', $message);
-
-        return Response::redirect('/setup');
-    }
-
-    private function fieldErrorResponse(Request $request, string $field, string $message): Response
-    {
-        if ($request->wantsJson()) {
-            return Response::json([
-                'message' => 'The given data was invalid.',
-                'errors' => [
-                    $field => [$message],
-                ],
-            ], 422);
-        }
-
-        session()->flash('setup_error', $message);
-
-        return Response::redirect('/setup');
     }
 }

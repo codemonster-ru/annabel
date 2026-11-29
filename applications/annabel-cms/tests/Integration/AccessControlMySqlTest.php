@@ -4,6 +4,7 @@ namespace Codemonster\Cms\Tests\Integration;
 
 use Codemonster\Annabel\Application;
 use Codemonster\Annabel\Http\Exceptions\HttpException;
+use Codemonster\Cms\Modules\Admin\Services\AdminAssetManager;
 use Codemonster\Cms\Modules\Auth\Models\User;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
 use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
@@ -13,6 +14,8 @@ use Codemonster\Cms\Modules\Auth\Services\PermissionRegistry;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
+use Codemonster\Cms\Modules\Setup\Services\DatabaseProbe;
+use Codemonster\Cms\Modules\Setup\Services\DatabaseTarget;
 use Codemonster\Cms\Modules\Setup\Services\EnvironmentFile;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Http\Request;
@@ -23,6 +26,7 @@ use PDO;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
@@ -34,6 +38,7 @@ final class AccessControlMySqlTest extends TestCase
     private Application $app;
     private int $root;
     private int $systemRole;
+    private string $firstAdminPassword;
 
     protected function setUp(): void
     {
@@ -60,17 +65,29 @@ final class AccessControlMySqlTest extends TestCase
         $state = new InstallationState($this->directory . '/installed.json');
         $this->app->getContainer()->instance(InstallationState::class, $state);
 
-        (new CmsInstaller(
+        $installer = new CmsInstaller(
             $this->app,
             new EnvironmentFile($this->directory . '/.env'),
             $state,
             $this->app->make(ModuleManager::class),
             $this->app->make(AdminAccountCreator::class),
-        ))->install((array) config('database.connections.mysql'), [
+            new DatabaseProbe(),
+            $this->app->make(AccessTransaction::class),
+            $this->app->make(AdminAssetManager::class),
+            $this->app->make(LoggerInterface::class),
+        );
+        $database = (array) config('database.connections.mysql');
+        $status = $installer->start(DatabaseTarget::from($database), $database);
+        $_ENV['CMS_INSTALLATION_ID'] = $status['installation_id'];
+        $this->firstAdminPassword = bin2hex(random_bytes(24));
+        $administrator = [
             'username' => 'first-admin',
             'email' => 'first@example.test',
-            'password' => 'First-admin-test-password',
-        ]);
+            'password' => $this->firstAdminPassword,
+        ];
+        while ($status['state'] !== 'installed') {
+            $status = $installer->advance($status['installation_id'], $status['revision'], $administrator);
+        }
         self::assertTrue($state->isInstalled());
         $this->root = (int) db()->table('users')->where('username', 'first-admin')->first()['id'];
         $this->systemRole = (int) db()->table('roles')->where('code', 'admin')->first()['id'];
@@ -141,7 +158,7 @@ final class AccessControlMySqlTest extends TestCase
 
         db()->table('role_permission')->where('role_id', $operatorRole)->where('permission', 'admin.access')->delete();
         self::assertSame(403, $this->call('GET', '/admin/users/data')->getStatusCode());
-        $this->login('first-admin', 'First-admin-test-password');
+        $this->login('first-admin', $this->firstAdminPassword);
         self::assertSame(403, $this->call('POST', "/admin/users/data/{$this->root}/superadministrator", [
             'access_revision' => '1',
             'grant' => '0',
@@ -170,7 +187,7 @@ final class AccessControlMySqlTest extends TestCase
         $this->assign($target, $existing);
         $membership = db()->table('role_user')->where('user_id', $target)->where('role_id', $existing);
         $membership->update(['active_until' => '2035-01-01 01:02:03']);
-        $this->login('first-admin', 'First-admin-test-password');
+        $this->login('first-admin', $this->firstAdminPassword);
 
         $fields = $this->userFields('scheduled-user', 'changed@example.test');
         self::assertSame(200, $this->call('POST', "/admin/users/data/{$target}", $fields)->getStatusCode());
@@ -206,7 +223,7 @@ final class AccessControlMySqlTest extends TestCase
         $tokens = $this->app->make(PasswordResetTokenService::class);
         $oldResetToken = $tokens->issue($user, 600);
 
-        $this->login('first-admin', 'First-admin-test-password');
+        $this->login('first-admin', $this->firstAdminPassword);
         $payload = ['access_revision' => '1', 'password' => 'Temporary-test-password', 'password_confirmation' => 'Temporary-test-password'];
         db()->statement("CREATE TRIGGER reject_access_audit BEFORE INSERT ON access_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test audit failure'");
         self::assertSame(500, $this->call('POST', "/admin/users/data/{$target}/temporary-password", $payload)->getStatusCode());
@@ -287,7 +304,7 @@ final class AccessControlMySqlTest extends TestCase
         self::assertFalse($catalog->isDelegable('example.manage'));
 
         $role = $this->role('example-reader', ['example.read']);
-        $this->login('first-admin', 'First-admin-test-password');
+        $this->login('first-admin', $this->firstAdminPassword);
         $path = '/admin/settings/modules/data/Example/';
         self::assertSame(200, $this->call('POST', $path . 'disable')->getStatusCode());
         self::assertFalse($catalog->has('example.read'));
@@ -312,7 +329,7 @@ final class AccessControlMySqlTest extends TestCase
         $this->server->query('SELECT id FROM roles WHERE id = ' . $this->systemRole . ' FOR UPDATE');
         $workers = [];
         try {
-            $workers[] = $this->worker('first-admin', 'First-admin-test-password', $second);
+            $workers[] = $this->worker('first-admin', $this->firstAdminPassword, $second);
             $workers[] = $this->worker('second-admin', 'User-test-password', $this->root);
             $ids = [];
             foreach ($workers as [, $pipe]) {

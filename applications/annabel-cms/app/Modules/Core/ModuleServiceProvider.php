@@ -14,9 +14,9 @@ class ModuleServiceProvider extends ServiceProvider
         );
     }
 
-    public function boot(): void
+    public function boot(bool $systemOnly = false): void
     {
         $manager = $this->app()->make(ModuleManager::class);
-        $manager->bootAll();
+        $manager->bootAll(systemOnly: $systemOnly);
     }
 }

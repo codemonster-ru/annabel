@@ -30,30 +30,34 @@ reporting and follow-up on unresolved findings.
 
 ## S2. Authority and recovery during initial setup
 
-- **Severity and conditions.** Critical when an uninitialized site is reachable
-  by an unauthorized visitor. Source behavior is confirmed. Network reachability
-  and external bootstrap controls are deployment facts to verify.
-- **Affected systems and evidence.** Setup routes use the installation-state
-  guard and throttle the final submission. The installer applies schema and seeds,
-  creates the first administrator under the Auth lock, then writes configuration
-  and the installation marker. `DatabaseProbe` connects to the requested MySQL and runs a schema
-  probe. A partial schema can cause a retry to reject the database as nonempty.
+- **Severity and conditions.** Critical for an exposed, uninitialized setup.
+  The approved S2 design applies to one CMS host with a local filesystem and
+  MySQL 8.4/InnoDB.
+- **Implementation.** Setup is closed by default and the Setup bootstrap
+  skips the module registry. An operator redeems a file-provisioned
+  one-time token through HTTPS, or starts installer operations from CLI.
+  The same installer enforces a fixed MySQL destination, a read-only probe,
+  local and MySQL locks, phase checkpoints, and an atomic Auth receipt.
+  Ambiguous DDL requires operator recovery. A completed installation closes
+  Setup even when runtime readiness fails.
+  [Installation contract](installation.md) ·
   [Setup routes](../../applications/annabel-cms/app/Modules/Setup/routes/web.php) ·
-  [Installation guard](../../applications/annabel-cms/app/Modules/Setup/Middleware/RedirectIfInstalled.php#L16-L31) ·
-  [Installer](../../applications/annabel-cms/app/Modules/Setup/Services/CmsInstaller.php#L32-L52) ·
-  [DB probe](../../applications/annabel-cms/app/Modules/Setup/Services/DatabaseProbe.php) ·
-  [Installation state](../../applications/annabel-cms/app/Support/Installation/InstallationState.php#L56-L71)
-- **Proposed direction.** Choose an authenticated or deployment-controlled
-  bootstrap authority, restricted DB egress, and a single-owner operation that
-  records enough progress to resume or restore after failure.
-- **Acceptance.** Only the authorized operator can perform setup or cause a
-  setup connection to MySQL. Concurrent requests yield one installation. A
-  restart after partial work has an explicit, documented recovery path, and
-  completed installations stay closed to setup across the supported topology.
-- **Regression tests.** Cover authorized fresh MySQL install, denial without
-  operator authority, disallowed DB destination, parallel setup, failure after
-  config and during schema or marker writes, bounded repeat, and restart after
-  completion. Verify the configured node topology where it affects the marker.
+  [Installer](../../applications/annabel-cms/app/Modules/Setup/Services/CmsInstaller.php).
+- **Acceptance.** Exercise the documented profile with a production package,
+  independent PHP processes, MySQL and a browser. Verify no MySQL connection
+  before operator authorization, restricted egress, one schema owner, recovery
+  after partial work and restart, existing data preservation, and a closed
+  Setup after installation. External hosting is part of production
+  qualification.
+- **Local acceptance.** Closed for one PHP 8.5.9 host with a local filesystem
+  and MySQL 8.4.11/InnoDB over a private Unix socket. Browser and CLI installation
+  passed from the candidate with 46 published Composer packages. MySQL
+  connection counters remained at zero before Web authorization. Separate PHP
+  processes verified schema ownership, interruption at the Auth and database
+  completion boundaries, and recovery. Both supported upgrade sources kept
+  existing identities and data. Local backup restoration reopened Admin while
+  Setup stayed closed. Remote MySQL TLS, Docker and commercial hosting still
+  require deployment qualification.
 
 ## S3. Module discovery and registry failure
 

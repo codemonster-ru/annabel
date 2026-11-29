@@ -1,0 +1,115 @@
+#!/usr/bin/env php
+<?php
+
+use Codemonster\Annabel\Application;
+use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
+use Codemonster\Cms\Modules\Setup\Services\DatabaseTarget;
+use Codemonster\Cms\Support\Installation\PrivateFile;
+use Codemonster\Cms\Support\Installation\SetupFailure;
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+
+ini_set('display_errors', '0');
+ini_set('zend.exception_ignore_args', '1');
+$root = dirname(__DIR__);
+require_once $root . '/vendor/autoload.php';
+
+$command = $argv[1] ?? 'help';
+try {
+    if ($command === 'issue' && in_array($argc, [6, 7, 8], true)) {
+        $purpose = $argv[2];
+        $resume = $purpose === 'resume';
+        $id = $resume ? ($argv[6] ?? '') : null;
+        $lifetime = filter_var($argv[$resume ? 7 : 6] ?? 60, FILTER_VALIDATE_INT);
+        if ((!$resume && ($purpose !== 'fresh' || $argc > 7))
+            || ($resume && preg_match('/\A[a-f0-9]{32}\z/', $id) !== 1)
+            || $lifetime === false || $lifetime < 1 || $lifetime > 1440
+        ) {
+            throw new SetupFailure('invalid_arguments', 422);
+        }
+        $target = DatabaseTarget::from(['host' => $argv[3], 'port' => $argv[4], 'database' => $argv[5]]);
+        $token = bin2hex(random_bytes(32));
+        $now = time();
+        $grant = [
+            'version' => 1, 'purpose' => $purpose, 'target' => $target,
+            'generation' => (int) floor(microtime(true) * 1000), 'issued_at' => $now,
+            'expires_at' => $now + $lifetime * 60, 'token_hash' => hash('sha256', $token),
+        ];
+        if ($resume) {
+            $grant['installation_id'] = $id;
+        }
+        $path = getcwd() . '/authorization.json';
+        if (file_exists($path) || is_link($path)) {
+            throw new SetupFailure('issuance_file_exists');
+        }
+        PrivateFile::write($path, $grant);
+        fwrite(STDERR, "Upload authorization.json to the deployment's private setup directory. The token on stdout is secret.\n");
+        fwrite(STDOUT, $token . PHP_EOL);
+        exit(0);
+    }
+
+    if (!in_array($command, ['status', 'install', 'resume', 'repair-state'], true)) {
+        fwrite(STDERR, "Usage:\n  php bin/setup issue fresh HOST PORT DATABASE [MINUTES]\n  php bin/setup issue resume HOST PORT DATABASE INSTALLATION_ID [MINUTES]\n  php bin/setup status\n  php bin/setup install --accept-license USER EMAIL < protected-password\n  php bin/setup resume [USER EMAIL] < protected-password\n  php bin/setup repair-state [--adopt-legacy]\n");
+        exit(2);
+    }
+
+    $cmsSetup = true;
+    require $root . '/bootstrap/app.php';
+    $installer = app(CmsInstaller::class);
+    if ($command === 'status' && $argc === 2) {
+        fwrite(STDOUT, json_encode($installer->status(), JSON_THROW_ON_ERROR) . PHP_EOL);
+        exit(0);
+    }
+    if ($command === 'repair-state' && ($argc === 2 || ($argc === 3 && $argv[2] === '--adopt-legacy'))) {
+        fwrite(STDOUT, json_encode($installer->repair($argc === 3), JSON_THROW_ON_ERROR) . PHP_EOL);
+        exit(0);
+    }
+    $fresh = $command === 'install';
+    if (($fresh && ($argc !== 5 || $argv[2] !== '--accept-license')) || (!$fresh && ($command !== 'resume' || !in_array($argc, [2, 4], true)))) {
+        throw new SetupFailure('invalid_arguments', 422);
+    }
+    $username = $argv[$fresh ? 3 : 2] ?? null;
+    $email = $argv[$fresh ? 4 : 3] ?? null;
+    $administrator = [];
+    if ($username !== null) {
+        if (stream_isatty(STDIN)) {
+            throw new SetupFailure('password_requires_protected_stdin', 422);
+        }
+        $password = fgets(STDIN, 1024);
+        if ($password === false) {
+            throw new SetupFailure('administrator_invalid', 422);
+        }
+        $administrator = ['username' => $username, 'email' => $email, 'password' => rtrim($password, "\r\n")];
+        unset($password);
+    }
+
+    $status = $installer->status();
+    if ($fresh && $status['state'] !== 'ready') {
+        throw new SetupFailure('recovery_required');
+    }
+    if (!$fresh && $status['state'] === 'ready') {
+        throw new SetupFailure('no_attempt');
+    }
+    if ($fresh || ($status['phase'] ?? null) === 'configure') {
+        $database = config('database.connections.mysql');
+        if (!is_array($database) || config('database.default') !== 'mysql') {
+            throw new SetupFailure('configuration_invalid');
+        }
+        $status = $installer->start(DatabaseTarget::from($database), $database);
+        Application::resetInstance();
+        require $root . '/bootstrap/app.php';
+        $installer = app(CmsInstaller::class);
+    }
+    while ($status['state'] !== 'installed') {
+        $status = $installer->advance($status['installation_id'], $status['revision'], $administrator);
+    }
+    fwrite(STDOUT, json_encode($status, JSON_THROW_ON_ERROR) . PHP_EOL);
+} catch (SetupFailure $error) {
+    fwrite(STDERR, json_encode(['code' => $error->reason], JSON_THROW_ON_ERROR) . PHP_EOL);
+    exit(match ($error->status) { 422 => 2, 503 => 4, default => 3 });
+} catch (Throwable) {
+    fwrite(STDERR, "{\"code\":\"operation_failed\"}\n");
+    exit(4);
+}

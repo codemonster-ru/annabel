@@ -11,14 +11,17 @@ class AdminAccountCreator
     {
     }
 
-    /** @param array{username:string,email:string,password:string} $data */
-    public function create(#[\SensitiveParameter] array $data): User
+    /**
+     * @param array{username:string,email:string,password:string} $data
+     * @param callable(int): void $receipt
+     */
+    public function create(#[\SensitiveParameter] array $data, string $installationId, callable $receipt): User
     {
         if (!User::validUsername($data['username'])) {
             throw new \InvalidArgumentException('Invalid administrator username.');
         }
 
-        return $this->transaction->run(function (int $systemRole) use ($data): User {
+        return $this->transaction->run(function (int $systemRole) use ($data, $installationId, $receipt): User {
             if (db()->table('users')->exists()) {
                 throw new HttpException(409, 'Initial setup requires an empty user table. Use administrator recovery for an existing database.');
             }
@@ -32,7 +35,8 @@ class AdminAccountCreator
             if (!db()->table('role_user')->insert(['user_id' => $user->id, 'role_id' => $systemRole])) {
                 throw new \RuntimeException('Unable to assign the system role.');
             }
-            $this->transaction->audit('setup', 'user.bootstrap', "user:{$user->id}", ['role_id' => $systemRole]);
+            $this->transaction->audit('setup', 'user.bootstrap', "user:{$user->id}", ['role_id' => $systemRole, 'installation_id' => $installationId]);
+            $receipt((int) $user->id);
 
             return $user;
         }, false);

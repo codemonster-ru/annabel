@@ -12,6 +12,11 @@ Annabel CMS is the official modular content management system built on the
 ## Get started
 
 See [GitHub Releases](https://github.com/codemonster-ru/annabel-cms/releases) for published source archives.
+The [secure installation guide](https://github.com/codemonster-ru/annabel/blob/main/docs/cms/installation.md)
+covers the production distribution, browser and CLI installation, and upgrades.
+The CMS source requires PHP 8.2 or newer. A prebuilt distribution also needs
+the PHP version required by its locked Composer packages. The locally accepted
+S2 candidate requires PHP 8.4.1 or newer and was exercised on PHP 8.5.9.
 For a local development setup, use the [Annabel CMS workspace](https://github.com/codemonster-ru/annabel/tree/main/applications/annabel-cms)
 and the commands in Development.
 
@@ -74,8 +79,9 @@ maintenance tasks.
 
 ## Deployment
 
-Use `SESSION_DRIVER=redis` for horizontally scaled deployments. The default
-file driver is appropriate for single-node development.
+S2 installation was qualified on a single host with local files and
+MySQL 8.4/InnoDB. See the secure installation guide for the accepted profile
+and the remaining deployment checks.
 
 ## Support and contributing
 

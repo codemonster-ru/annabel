@@ -1,5 +1,9 @@
 <?php
 
+use Codemonster\Cms\Modules\Setup\Services\DatabaseTarget;
+
+$ca = env('DB_SSL_CA');
+
 return [
     'default' => (string) env('DB_CONNECTION', 'mysql'),
 
@@ -12,6 +16,7 @@ return [
             'username' => (string) env('DB_USERNAME', 'root'),
             'password' => (string) env('DB_PASSWORD', ''),
             'charset' => 'utf8mb4',
+            'options' => is_string($ca) && $ca !== '' ? DatabaseTarget::tls($ca) : [],
         ],
     ],
 

@@ -51,7 +51,7 @@ final class AccessTransaction
         }
     }
 
-    public function hasPermanentAdministrator(): bool
+    public function hasPermanentAdministrator(?int $userId = null): bool
     {
         $rows = db()->select(
             'SELECT roles.code, users.password FROM users JOIN role_user ON role_user.user_id = users.id
@@ -59,8 +59,9 @@ final class AccessTransaction
              WHERE roles.code = ? AND roles.is_active = 1 AND roles.active_from IS NULL AND roles.active_until IS NULL
                AND role_user.active_from IS NULL AND role_user.active_until IS NULL
                AND users.is_active = 1 AND users.active_from IS NULL AND users.active_until IS NULL
-               AND users.temporary_password = 0 AND users.auth_version > 0',
-            [AccessState::SYSTEM_ROLE],
+               AND users.temporary_password = 0 AND users.auth_version > 0'
+                . ($userId === null ? '' : ' AND users.id = ?'),
+            $userId === null ? [AccessState::SYSTEM_ROLE] : [AccessState::SYSTEM_ROLE, $userId],
         );
         foreach ($rows as $row) {
             if ($row['code'] === AccessState::SYSTEM_ROLE && is_string($row['password']) && password_get_info($row['password'])['algo'] !== null) {

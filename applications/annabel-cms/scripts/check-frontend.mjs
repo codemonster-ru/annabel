@@ -5,8 +5,11 @@ const legacy = /vue[-_]?forge|@codemonster-ru\/ui-vue\/historical/i;
 const assetRoots = ['public/admin/assets', 'public/setup/assets'];
 const textAsset = /\.(?:js|vue|json|css|svg|map|lock)$/;
 
-async function scan(path) {
-  const contents = await readFile(path, 'utf8');
+async function scan(path, optional = false) {
+  const contents = await readFile(path, 'utf8').catch((error) => {
+    if (optional && error.code === 'ENOENT') return '';
+    throw error;
+  });
   if (legacy.test(contents)) throw new Error(`Legacy frontend reference in ${path}`);
 }
 
@@ -18,8 +21,11 @@ async function scanDirectory(directory) {
   }
 }
 
-for (const path of ['package.json', 'package-lock.json', 'composer.json', 'composer.lock', 'composer.dev.json']) {
+for (const path of ['package.json', 'package-lock.json', 'composer.json']) {
   await scan(path);
+}
+for (const path of ['composer.lock', 'composer.dev.json', 'composer.dev.lock']) {
+  await scan(path, true);
 }
 for (const directory of ['app', ...assetRoots]) {
   await scanDirectory(directory);

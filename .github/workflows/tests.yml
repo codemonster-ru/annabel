@@ -132,7 +132,7 @@ jobs:
 
             # The skeleton is copied outside the checkout. Its path packages use the local branch alias.
             - name: Resolve package versions for the copied skeleton
-              if: github.event_name == 'pull_request'
+              if: github.ref != 'refs/heads/main'
               run: git switch --force-create main HEAD
 
             - name: Setup PHP

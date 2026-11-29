@@ -29,11 +29,13 @@ try {
     $app = require $root . '/bootstrap/app.php';
     $now = $app->make(ClockInterface::class)->now()->getTimestamp();
     db()->table('cms_auth_throttle')->where('expires_at', '<=', $now)->delete();
+    db()->table('cms_account_email_tokens')->where('expires_at', '<=', $now)->delete();
     db()->table('cms_password_reset_jobs')->where('created_at', '<=', $now - PasswordResetDelivery::MAX_AGE)->delete();
     db()->table('cms_password_reset_failed')->where('failed_at', '<=', $now - PasswordResetDelivery::MAX_AGE)->delete();
     $app->make(PasswordResetTokenService::class)->deleteExpired();
 
-    if ($app->make(AdminPasswordResetMailer::class)->available()) {
+    $mailer = $app->make(AdminPasswordResetMailer::class);
+    if ($mailer->available() || $mailer->accountEmailAvailable()) {
         $worker = $app->make(PasswordResetQueue::class)->worker();
         for ($processed = 0; $processed < 20; ++$processed) {
             if ($worker->workOnce()->status() === 'idle') {

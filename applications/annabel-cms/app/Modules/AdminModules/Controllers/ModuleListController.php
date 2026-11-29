@@ -220,7 +220,9 @@ class ModuleListController
             throw new HttpException(422, 'The optional module ID is invalid.');
         }
         if (($schema && config('cms.module_schema_maintenance') !== true) || !$this->modules->hasExclusiveLock()) {
-            throw new HttpException(409, 'A module management operation is unavailable.');
+            throw new HttpException(409, 'A module management operation is unavailable.', [
+                'X-Annabel-Error-Code' => 'module_operation_unavailable',
+            ]);
         }
     }
 

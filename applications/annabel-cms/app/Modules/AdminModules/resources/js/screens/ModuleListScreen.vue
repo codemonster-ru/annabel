@@ -1,4 +1,7 @@
 <script setup>
+import { shallowRef } from 'vue';
+import { t } from '../../../../../resources/js/i18n.js';
+import { requestAdmin, applyAdminPagination, useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
 import { computed, onMounted, ref, watch } from 'vue';
 import { CmAlert } from '@codemonster-ru/ui-vue';
 import AppConfirmDialog from '../../../../Admin/resources/js/components/AppConfirmDialog.vue';
@@ -6,45 +9,44 @@ import AppDataTable from '../../../../../resources/js/components/AppDataTable.vu
 import AppDropdown from '../../../../Admin/resources/js/components/AppDropdown.vue';
 import AppIconButton from '../../../../Admin/resources/js/components/AppIconButton.vue';
 import AppMenuItem from '../../../../Admin/resources/js/components/AppMenuItem.vue';
-import AppMenu from '../../../../Admin/resources/js/components/AppMenu.vue';
 import { ban, bars, checkCircle, download, refresh, trash } from '@codemonster-ru/ui-icons';
 
 const props = defineProps({ user: { type: Object, default: null } });
 const canManage = computed(() => props.user?.permissions?.includes('modules.manage'));
 
 const dataColumns = [
-  { key: 'name', header: 'Name', verticalAlign: 'middle' },
-  { key: 'author', header: 'Developer', verticalAlign: 'middle' },
-  { key: 'version', header: 'Version', verticalAlign: 'middle' },
-  { key: 'is_installed', header: 'Installation', verticalAlign: 'middle' },
-  { key: 'admission', header: 'Admission', verticalAlign: 'middle' },
-  { key: 'is_enabled', header: 'Active', verticalAlign: 'middle' },
-  { key: 'dependencies', header: 'Dependencies', verticalAlign: 'middle' },
+  { key: 'name', header: t('ui.name'), verticalAlign: 'middle' },
+  { key: 'author', header: t('ui.developer'), verticalAlign: 'middle' },
+  { key: 'version', header: t('ui.version'), verticalAlign: 'middle' },
+  { key: 'is_installed', header: t('ui.installation'), verticalAlign: 'middle' },
+  { key: 'admission', header: t('ui.admission'), verticalAlign: 'middle' },
+  { key: 'is_enabled', header: t('ui.active'), verticalAlign: 'middle' },
+  { key: 'dependencies', header: t('ui.dependencies'), verticalAlign: 'middle' },
 ];
 
 const admissionLabels = {
-  admitted: 'Admitted',
-  blocked: 'Blocked',
-  discovered: 'Awaiting admission',
-  legacy: 'Legacy confirmation required',
-  recovery_required: 'Recovery required',
+  admitted: t('ui.admitted'),
+  blocked: t('ui.blocked'),
+  discovered: t('ui.awaiting_admission'),
+  legacy: t('ui.legacy_confirmation_required'),
+  recovery_required: t('ui.recovery_required'),
 };
 
 const diagnostics = {
-  artifact_digest_mismatch: 'The admitted files have changed.',
-  artifact_unavailable: 'The admitted files are unavailable.',
-  missing_or_invalid_artifact_entry: 'An admitted file or directory is missing or invalid.',
-  invalid_candidate_metadata: 'The candidate metadata is invalid or uses the legacy format.',
-  incompatible_cms: 'The module is incompatible with this CMS version.',
-  installed_schema_mismatch: 'The installed migration history does not match the admitted artifact.',
-  installed_artifact_mismatch: 'The installed version and admitted files do not match.',
-  legacy_admission_required: 'An operator must verify and adopt this installation.',
-  duplicate_module_id: 'More than one candidate uses this module ID.',
-  module_namespace_collision: 'An admitted package uses a conflicting PHP namespace.',
-  module_route_collision: 'An admitted package uses a conflicting route.',
-  release_module_id_reserved: 'This ID belongs to the CMS release.',
-  unavailable_dependency: 'A required module is missing, inactive or incompatible.',
-  cyclic_dependency: 'The module has a cyclic dependency.',
+  artifact_digest_mismatch: t('ui.the_admitted_files_have_changed'),
+  artifact_unavailable: t('ui.the_admitted_files_are_unavailable'),
+  missing_or_invalid_artifact_entry: t('ui.an_admitted_file_or_directory_is_missing_or'),
+  invalid_candidate_metadata: t('ui.the_candidate_metadata_is_invalid_or_uses_the'),
+  incompatible_cms: t('ui.the_module_is_incompatible_with_this_cms_version'),
+  installed_schema_mismatch: t('ui.the_installed_migration_history_does_not_match_the'),
+  installed_artifact_mismatch: t('ui.the_installed_version_and_admitted_files_do_not'),
+  legacy_admission_required: t('ui.an_operator_must_verify_and_adopt_this_installation'),
+  duplicate_module_id: t('ui.more_than_one_candidate_uses_this_module_id'),
+  module_namespace_collision: t('ui.an_admitted_package_uses_a_conflicting_php_namespace'),
+  module_route_collision: t('ui.an_admitted_package_uses_a_conflicting_route'),
+  release_module_id_reserved: t('ui.this_id_belongs_to_the_cms_release'),
+  unavailable_dependency: t('ui.a_required_module_is_missing_inactive_or_incompatible'),
+  cyclic_dependency: t('ui.the_module_has_a_cyclic_dependency'),
 };
 
 const rows = ref([]);
@@ -67,7 +69,12 @@ const csrfToken = ref('');
 const error = ref('');
 const success = ref('');
 
+const beginListRead = useLatestAdminRead();
+const listFailed = ref(false);
+
 async function loadModules() {
+  const read = beginListRead();
+  listFailed.value = false;
   loading.value = true;
   error.value = '';
   const query = new URLSearchParams({
@@ -76,23 +83,24 @@ async function loadModules() {
   });
 
   try {
-    const response = await fetch(`/admin/settings/modules/data?${query}`, {
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-    });
-    const payload = await response.json().catch(() => ({}));
+    const response = await read.request(`/admin/settings/modules/data?${query}`);
+    if (!read.current()) return;
+    const payload = response.payload;
 
     if (!response.ok) {
-      throw new Error(payload.message || 'Unable to load modules.');
+      throw new Error(payload.message || t('error.unable_to_load_modules'));
     }
 
+    applyAdminPagination(payload, page, pageSize);
     rows.value = Array.isArray(payload.data) ? payload.data : [];
     totalRows.value = Number.isFinite(payload.total) ? payload.total : 0;
     csrfToken.value = payload.csrf_token || '';
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to load modules.';
+    if (!read.current()) return;
+    listFailed.value = true;
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_modules');
   } finally {
-    loading.value = false;
+    if (read.current()) loading.value = false;
   }
 }
 
@@ -114,24 +122,22 @@ async function runAction(module, action) {
   if (action === 'enable') body.append('restore_permissions', '1');
 
   try {
-    const response = await fetch(`/admin/settings/modules/data/${module.name.split('/').map(encodeURIComponent).join('/')}/${action}`, {
+    const response = await requestAdmin(`/admin/settings/modules/data/${module.name.split('/').map(encodeURIComponent).join('/')}/${action}`, {
       method: 'POST',
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
       body,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload = response.payload;
 
     if (!response.ok) {
-      throw new Error(payload.message || 'Unable to change module state.');
+      throw new Error(payload.message || t('error.unable_to_change_module_state'));
     }
 
-    success.value = payload.message || 'Module state updated successfully.';
+    success.value = payload.message || t('ui.module_state_updated_successfully');
     if (action === 'uninstall') uninstallCandidate.value = null;
     if (action === 'enable') enableCandidate.value = null;
     await loadModules();
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to change module state.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_change_module_state');
   } finally {
     changingModule.value = '';
   }
@@ -139,15 +145,16 @@ async function runAction(module, action) {
 
 onMounted(loadModules);
 watch([page, pageSize], loadModules);
+const dialogTrigger = shallowRef(null);
 </script>
 
 <template>
   <div class="modules-screen">
     <AppConfirmDialog
-      :open="Boolean(enableCandidate)"
-      title="Enable module?"
-      description="Existing role permissions for this installed module will become effective again."
-      confirm-label="Enable"
+      :open="Boolean(enableCandidate)" :return-focus="() => dialogTrigger"
+      :title="t('ui.enable_module')"
+      :description="t('ui.existing_role_permissions_for_this_installed_module_will')"
+      :confirm-label="t('ui.enable')"
       confirm-variant="primary"
       :loading="Boolean(changingModule)"
       :close-on-confirm="false"
@@ -155,10 +162,10 @@ watch([page, pageSize], loadModules);
       @confirm="runAction(enableCandidate, 'enable')"
     />
     <AppConfirmDialog
-      :open="Boolean(uninstallCandidate)"
-      title="Uninstall module?"
-      :description="uninstallCandidate ? `The module “${uninstallCandidate.name}” will be uninstalled. Its data will be preserved and its role permissions will be removed.` : ''"
-      confirm-label="Uninstall"
+      :open="Boolean(uninstallCandidate)" :return-focus="() => dialogTrigger"
+      :title="t('ui.uninstall_module')"
+      :description="uninstallCandidate ? t('ui.the_module_name_will_be_uninstalled_its_data', { name: uninstallCandidate.name }) : ''"
+      :confirm-label="t('ui.uninstall')"
       confirm-variant="danger"
       :loading="Boolean(changingModule)"
       :disabled="Boolean(changingModule)"
@@ -166,8 +173,8 @@ watch([page, pageSize], loadModules);
       @update:open="uninstallCandidate = $event ? uninstallCandidate : null"
       @confirm="runAction(uninstallCandidate, 'uninstall')"
     />
-    <CmAlert v-if="error" tone="danger" title="Modules">{{ error }}</CmAlert>
-    <CmAlert v-if="success" tone="success" title="Modules">{{ success }}</CmAlert>
+    <CmAlert v-if="error" tone="danger" :title="t('ui.modules')">{{ error }}</CmAlert>
+    <CmAlert v-if="success" tone="success" :title="t('ui.modules')">{{ success }}</CmAlert>
     <AppDataTable
       class="modules-screen__table"
       :columns="columns"
@@ -175,67 +182,67 @@ watch([page, pageSize], loadModules);
       row-key="name"
       striped
       column-dividers
-      :loading="loading"
+      :loading="loading" :failed="listFailed"
       pagination
       :page="page"
       :page-size="pageSize"
       :total-rows="totalRows"
-      empty-text="No modules found"
+      :empty-text="t('ui.no_modules_found')"
       @update:page="page = $event"
       @update:page-size="pageSize = $event"
     >
       <template #cell-actions="{ row }">
-        <AppDropdown v-if="canManage && (row.can_enable || row.can_disable || row.can_install || row.can_uninstall || row.can_update)" placement="bottom-start">
+        <AppDropdown :label="t('ui.actions')" v-if="canManage && (row.can_enable || row.can_disable || row.can_install || row.can_uninstall || row.can_update)" placement="bottom-start">
           <template #trigger>
             <AppIconButton
               :icon="bars"
               variant="ghost"
               size="sm"
-              :aria-label="`Actions for ${row.name}`"
-              :title="`Actions for ${row.name}`"
+              :aria-label="t('ui.actions_for_name', { name: row.name })"
+              :title="t('ui.actions_for_name', { name: row.name })"
               :disabled="Boolean(changingModule)"
             />
           </template>
-          <AppMenu>
+
             <AppMenuItem
               v-if="row.can_disable"
-              label="Deactivate"
+              :label="t('ui.deactivate')"
               :icon="ban"
               @select="runAction(row, 'disable')"
             />
             <AppMenuItem
               v-if="row.can_enable"
-              label="Activate"
+              :label="t('ui.activate')"
               :icon="checkCircle"
-              @select="enableCandidate = row"
+              @select="dialogTrigger = $event; enableCandidate = row"
             />
             <AppMenuItem
               v-if="row.can_install"
-              label="Install"
+              :label="t('ui.install')"
               :icon="download"
               @select="runAction(row, 'install')"
             />
             <AppMenuItem
               v-if="row.can_update"
-              label="Update"
+              :label="t('ui.update')"
               :icon="refresh"
               @select="runAction(row, 'update')"
             />
             <AppMenuItem
               v-if="row.can_uninstall"
-              label="Uninstall"
+              :label="t('ui.uninstall')"
               :icon="trash"
               tone="danger"
-              @select="uninstallCandidate = row"
+              @select="dialogTrigger = $event; uninstallCandidate = row"
             />
-          </AppMenu>
+
         </AppDropdown>
       </template>
       <template #cell-name="{ value }"><strong>{{ value }}</strong></template>
       <template #cell-version="{ value, row }">
         <span>{{ value }}</span>
         <small v-if="row.is_installed && row.installed_version !== value" class="modules-screen__version">
-          Installed: {{ row.installed_version || 'unknown' }}
+          Installed: {{ row.installed_version || t('ui.unknown_2') }}
         </small>
       </template>
       <template #cell-author="{ value }">
@@ -243,27 +250,27 @@ watch([page, pageSize], loadModules);
           {{ value.name }}
         </a>
         <span v-else :class="{ 'modules-screen__empty': !value }">
-          {{ value?.name || 'Unknown' }}
+          {{ value?.name || t('ui.unknown') }}
         </span>
       </template>
       <template #cell-admission="{ row }">
-        <div>{{ admissionLabels[row.admission] || 'Unknown' }}</div>
-        <small v-if="row.diagnostic">{{ diagnostics[row.diagnostic] || 'The artifact could not be verified.' }}</small>
+        <div>{{ admissionLabels[row.admission] || t('ui.unknown') }}</div>
+        <small v-if="row.diagnostic">{{ diagnostics[row.diagnostic] || t('ui.the_artifact_could_not_be_verified') }}</small>
       </template>
       <template #cell-is_installed="{ value }">
         <span :class="['modules-screen__status', { 'modules-screen__status--installed': value }]">
-          {{ value ? 'Installed' : 'Not installed' }}
+          {{ value ? t('ui.installed') : t('ui.not_installed') }}
         </span>
       </template>
       <template #cell-is_enabled="{ value, row }">
         <span v-if="row.is_installed" :class="['modules-screen__status', { 'modules-screen__status--installed': value }]">
-          {{ value ? 'Enabled' : 'Disabled' }}
+          {{ value ? t('ui.enabled') : t('ui.disabled') }}
         </span>
         <span v-else class="modules-screen__empty">—</span>
       </template>
       <template #cell-dependencies="{ value }">
         <span :class="{ 'modules-screen__empty': value.length === 0 }">
-          {{ value.length > 0 ? value.join(', ') : 'None' }}
+          {{ value.length > 0 ? value.join(', ') : t('ui.none') }}
         </span>
       </template>
     </AppDataTable>

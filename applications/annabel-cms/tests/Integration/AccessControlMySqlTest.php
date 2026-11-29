@@ -6,8 +6,11 @@ use Codemonster\Annabel\Application;
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Services\AdminAssetManager;
 use Codemonster\Cms\Modules\Auth\Models\User;
+use Codemonster\Cms\Modules\Auth\Services\AccessConfirmation;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
 use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
+use Codemonster\Cms\Modules\Auth\Services\AccountEmail;
+use Codemonster\Cms\Modules\Auth\Services\AccountEmailPurpose;
 use Codemonster\Cms\Modules\Auth\Services\AdminAccountCreator;
 use Codemonster\Cms\Modules\Auth\Services\PasswordResetTokenService;
 use Codemonster\Cms\Modules\Auth\Services\PermissionRegistry;
@@ -274,6 +277,113 @@ final class AccessControlMySqlTest extends TestCase
         self::assertTrue($this->app->make(AccessTransaction::class)->hasPermanentAdministrator());
         $this->login('first-admin', 'Restored-test-password');
         self::assertSame(200, $this->call('GET', '/admin/users/data')->getStatusCode());
+    }
+
+    public function testAccountEmailPreservesProvisioningAndResetBoundaries(): void
+    {
+        $target = $this->user('invited-user');
+        db()->table('users')->where('id', $target)->update(['temporary_password' => 1]);
+        $email = $this->app->make(AccountEmail::class);
+        $this->login('first-admin', $this->firstAdminPassword);
+        $invite = "/admin/users/data/{$target}/invite";
+        $body = ['access_revision' => '1'];
+        self::assertSame(503, $this->call('POST', $invite, $body)->getStatusCode());
+
+        config([
+            'cms.account_email_enabled' => true,
+            'cms.origin' => 'https://cms.example.test',
+            'mail.default' => 'smtp',
+            'mail.from.address' => 'noreply@example.test',
+            'mail.mailers.smtp.transport' => 'smtp',
+            'mail.mailers.smtp.dsn' => 'smtps://smtp.example.test',
+        ]);
+        $this->app->make(AccessConfirmation::class)->forget();
+        self::assertSame(403, $this->call('POST', $invite, $body)->getStatusCode());
+        self::assertSame(200, $this->call('POST', '/admin/confirm-password', ['password' => $this->firstAdminPassword])->getStatusCode());
+        self::assertSame(202, $this->call('POST', $invite, $body)->getStatusCode());
+        $queue = db()->table('cms_password_reset_jobs')->first();
+        self::assertNotNull($queue);
+        $job = json_decode($queue['payload'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(['user_id', 'purpose', 'request_id', 'requested_at'], array_keys($job));
+        $first = $email->issue($target, AccountEmailPurpose::Invitation, $job['request_id']);
+        self::assertNotNull($first);
+        self::assertSame(202, $this->call('POST', $invite, $body)->getStatusCode());
+        self::assertFalse($email->validLink(AccountEmailPurpose::Invitation, $first['token']));
+        self::assertNull($email->issue($target, AccountEmailPurpose::Invitation, $job['request_id']));
+        $request = db()->table('cms_account_email_tokens')->where('user_id', $target)->first();
+        self::assertNotNull($request);
+        $issued = $email->issue($target, AccountEmailPurpose::Invitation, $request['request_id']);
+        self::assertNotNull($issued);
+        self::assertFalse($email->validLink(AccountEmailPurpose::Verification, $issued['token']));
+        $accept = ['token' => $issued['token'], 'password' => 'Accepted-account-password', 'password_confirmation' => 'Accepted-account-password'];
+        self::assertSame(200, $this->call('POST', '/admin/invitation', $accept)->getStatusCode());
+        self::assertSame(422, $this->call('POST', '/admin/invitation', $accept)->getStatusCode());
+        $user = User::find($target);
+        self::assertInstanceOf(User::class, $user);
+        self::assertFalse($user->temporary_password);
+        self::assertNotNull($user->email_verified_at);
+        self::assertSame(2, $user->auth_version);
+        self::assertFalse(db()->table('role_user')->where('user_id', $target)->exists());
+
+        $existing = $this->user('existing-ordinary');
+        $role = $this->role('email-reader', ['admin.access']);
+        $this->assign($existing, $role);
+        $this->login('existing-ordinary', 'User-test-password');
+        $this->app->make(AccessConfirmation::class)->forget();
+        self::assertSame(403, $this->call('POST', '/admin/account/verify-email')->getStatusCode());
+        self::assertSame(200, $this->call('POST', '/admin/confirm-password', ['password' => 'User-test-password'])->getStatusCode());
+        self::assertSame(202, $this->call('POST', '/admin/account/verify-email')->getStatusCode());
+        $request = db()->table('cms_account_email_tokens')->where('user_id', $existing)->first();
+        self::assertNotNull($request);
+        $issued = $email->issue($existing, AccountEmailPurpose::Verification, $request['request_id']);
+        self::assertNotNull($issued);
+        db()->table('cms_account_email_tokens')->where('id', $request['id'])->update(['expires_at' => 1]);
+        self::assertFalse($email->validLink(AccountEmailPurpose::Verification, $issued['token']));
+        self::assertSame(422, $this->call('POST', '/admin/verify-email', ['token' => $issued['token']])->getStatusCode());
+        self::assertNull(db()->table('users')->where('id', $existing)->first()['email_verified_at']);
+        self::assertSame(202, $this->call('POST', '/admin/account/verify-email')->getStatusCode());
+        $request = db()->table('cms_account_email_tokens')->where('user_id', $existing)->first();
+        self::assertNotNull($request);
+        $issued = $email->issue($existing, AccountEmailPurpose::Verification, $request['request_id']);
+        self::assertNotNull($issued);
+        self::assertSame(200, $this->call('POST', '/admin/verify-email', ['token' => $issued['token']])->getStatusCode());
+        $verified = User::find($existing);
+        self::assertInstanceOf(User::class, $verified);
+        self::assertSame(1, $verified->auth_version);
+        self::assertTrue(password_verify('User-test-password', $verified->password));
+        self::assertNotNull($verified->email_verified_at);
+        self::assertNotNull($this->app->make(AccountCredentials::class)->issueReset($verified->email, 3600));
+    }
+
+    public function testPagesAndSettingsRejectStaleWrites(): void
+    {
+        $this->login('first-admin', $this->firstAdminPassword);
+        $created = $this->call('POST', '/admin/pages/data', [
+            'slug' => 'unpublished',
+            'title' => 'Unpublished page',
+            'content' => 'Draft',
+            'is_active' => '0',
+        ]);
+        self::assertSame(200, $created->getStatusCode());
+        self::assertFalse(json_decode($created->getContent(), true)['page']['is_active']);
+        $page = db()->table('pages')->where('slug', 'home')->first();
+        self::assertNotNull($page);
+        $path = '/admin/pages/data/' . $page['id'];
+        $form = ['revision' => '1', 'slug' => 'home', 'title' => 'First editor', 'content' => 'Updated text', 'is_active' => '1'];
+        self::assertSame(200, $this->call('POST', $path, $form)->getStatusCode());
+        $form['title'] = 'Stale editor';
+        $stale = $this->call('POST', $path, $form);
+        self::assertSame(409, $stale->getStatusCode());
+        self::assertSame('revision_conflict', json_decode($stale->getContent(), true)['code']);
+        self::assertSame(409, $this->call('POST', $path . '/delete', ['revision' => '1'])->getStatusCode());
+        self::assertSame('First editor', db()->table('pages')->where('id', $page['id'])->first()['title']);
+
+        $settings = '/admin/settings/general/data';
+        $body = ['revision' => '1', 'site_name' => 'First setting', 'locale' => 'en'];
+        self::assertSame(200, $this->call('POST', $settings, $body)->getStatusCode());
+        $body['site_name'] = 'Stale setting';
+        self::assertSame(409, $this->call('POST', $settings, $body)->getStatusCode());
+        self::assertSame('First setting', db()->table('site_settings')->where('id', 1)->first()['site_name']);
     }
 
     public function testResetRevokesExistingSessionAndRememberCredentials(): void

@@ -1,4 +1,9 @@
 <script setup>
+import { shallowRef } from 'vue';
+import { t } from '../../../../../resources/js/i18n.js';
+import { useUnsavedChanges } from '../../../../Admin/resources/js/support/useUnsavedChanges.js';
+import { focusFormError } from '../../../../Admin/resources/js/support/errors.js';
+import { requestAdmin, applyAdminPagination, useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
 import { computed, onMounted, ref, watch } from 'vue';
 import { CmAlert } from '@codemonster-ru/ui-vue';
 import { CmButton } from '@codemonster-ru/ui-vue';
@@ -14,9 +19,8 @@ import AppFormLayout from '../../../../Admin/resources/js/components/AppFormLayo
 import AppIconButton from '../../../../Admin/resources/js/components/AppIconButton.vue';
 import { CmInput } from '@codemonster-ru/ui-vue';
 import AppMenuItem from '../../../../Admin/resources/js/components/AppMenuItem.vue';
-import AppMenu from '../../../../Admin/resources/js/components/AppMenu.vue';
 import { CmTextarea } from '@codemonster-ru/ui-vue';
-import CmTabs from '../../../../../resources/js/components/AppTabs.vue';
+import { CmTabs } from '@codemonster-ru/ui-vue';
 import { bars, externalLink, pencil, trash } from '@codemonster-ru/ui-icons';
 import {
   formatDateTime,
@@ -27,17 +31,17 @@ import {
 const props = defineProps({ user: { type: Object, default: null } });
 
 const columns = [
-  { key: 'actions', header: 'Actions', width: '1%', align: 'center', verticalAlign: 'middle' },
+  { key: 'actions', header: t('ui.actions'), width: '1%', align: 'center', verticalAlign: 'middle' },
   { key: 'id', header: 'ID', width: '1%', align: 'center', verticalAlign: 'middle' },
-  { key: 'title', header: 'Title', verticalAlign: 'middle' },
-  { key: 'slug', header: 'Slug', verticalAlign: 'middle' },
-  { key: 'is_active', header: 'Published', verticalAlign: 'middle' },
-  { key: 'sort_order', header: 'Sort order', verticalAlign: 'middle' },
-  { key: 'created_at', header: 'Created', verticalAlign: 'middle' },
-  { key: 'updated_at', header: 'Updated', verticalAlign: 'middle' },
+  { key: 'title', header: t('ui.title'), verticalAlign: 'middle' },
+  { key: 'slug', header: t('ui.slug'), verticalAlign: 'middle' },
+  { key: 'is_active', header: t('ui.published'), verticalAlign: 'middle' },
+  { key: 'sort_order', header: t('ui.sort_order'), verticalAlign: 'middle' },
+  { key: 'created_at', header: t('ui.created'), verticalAlign: 'middle' },
+  { key: 'updated_at', header: t('ui.updated'), verticalAlign: 'middle' },
 ];
 const formTabs = [
-  { value: 'general', label: 'General' },
+  { value: 'general', label: t('ui.general') },
   { value: 'seo', label: 'SEO' },
 ];
 
@@ -64,6 +68,7 @@ const currentPath = typeof window !== 'undefined' ? window.location.pathname : '
 const formMode = computed(() => currentPath === '/admin/pages/create' || /^\/admin\/pages\/\d+\/edit$/.test(currentPath));
 const editId = computed(() => currentPath.match(/^\/admin\/pages\/(\d+)\/edit$/)?.[1] || null);
 const csrfToken = ref('');
+const conflict = ref(false);
 const visibleColumns = ref(columns.map((column) => column.key));
 const preferencesSaving = ref(false);
 const tablePage = ref(1);
@@ -95,12 +100,21 @@ function pageFromPayload(value) {
   return {
     ...emptyPage(),
     ...value,
+    stored_active_from: value?.active_from,
+    stored_active_until: value?.active_until,
     active_from: toLocalDateTimeValue(value?.active_from),
     active_until: toLocalDateTimeValue(value?.active_until),
   };
 }
 
+const draft = useUnsavedChanges(() => page.value, () => formMode.value, () => t('ui.discard_unsaved_changes'));
+
+const beginListRead = useLatestAdminRead();
+const listFailed = ref(false);
+
 async function loadPages() {
+  const read = beginListRead();
+  listFailed.value = false;
   loading.value = true;
   error.value = '';
   const query = new URLSearchParams({
@@ -109,16 +123,15 @@ async function loadPages() {
   });
 
   try {
-    const response = await fetch(`/admin/pages/data?${query}`, {
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-    });
-    const payload = await response.json().catch(() => ({}));
+    const response = await read.request(`/admin/pages/data?${query}`);
+    if (!read.current()) return;
+    const payload = response.payload;
 
     if (!response.ok) {
-      throw new Error(payload.message || 'Unable to load pages.');
+      throw new Error(payload.message || t('error.unable_to_load_pages'));
     }
 
+    applyAdminPagination(payload, tablePage, pageSize);
     pages.value = Array.isArray(payload.data) ? payload.data : [];
     totalRows.value = Number.isFinite(payload.total) ? payload.total : 0;
     csrfToken.value = payload.csrf_token || '';
@@ -126,9 +139,11 @@ async function loadPages() {
       visibleColumns.value = payload.visible_columns;
     }
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to load pages.';
+    if (!read.current()) return;
+    listFailed.value = true;
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_pages');
   } finally {
-    loading.value = false;
+    if (read.current()) loading.value = false;
   }
 }
 
@@ -144,18 +159,15 @@ async function saveColumnPreferences(next) {
   body.append('visible_columns', JSON.stringify(visibleColumns.value));
 
   try {
-    const response = await fetch('/admin/pages/preferences', {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-      body,
-      credentials: 'same-origin',
+    const response = await requestAdmin('/admin/pages/preferences', {
+      method: 'POST', body,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload = response.payload;
 
-    if (!response.ok) throw new Error(payload.message || 'Unable to save column preferences.');
+    if (!response.ok) throw new Error(payload.message || t('error.unable_to_save_column_preferences'));
   } catch (exception) {
     visibleColumns.value = previous;
-    error.value = exception instanceof Error ? exception.message : 'Unable to save column preferences.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_save_column_preferences');
   } finally {
     preferencesSaving.value = false;
   }
@@ -166,19 +178,17 @@ async function loadPage() {
   error.value = '';
 
   try {
-    const response = await fetch(`/admin/pages/data/${editId.value}`, {
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-    });
-    const payload = await response.json().catch(() => ({}));
+    const response = await requestAdmin(`/admin/pages/data/${editId.value}`);
+    const payload = response.payload;
 
-    if (!response.ok) throw new Error(payload.message || 'Unable to load page.');
+    if (!response.ok) throw new Error(payload.message || t('error.unable_to_load_page'));
 
     page.value = pageFromPayload(payload.page);
     ownerOptions.value = Array.isArray(payload.owner_options) ? payload.owner_options : [];
     csrfToken.value = payload.csrf_token || '';
+    draft.markSaved();
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to load page.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_page');
   } finally {
     loading.value = false;
   }
@@ -202,15 +212,17 @@ function backToPages() {
 }
 
 async function savePage() {
-  if (saving.value) return;
+  if (loading.value || saving.value || (editing.value && !page.value.id)) return;
 
   saving.value = true;
   error.value = '';
   success.value = '';
+  conflict.value = false;
   errors.value = {};
 
   const body = new FormData();
   body.append('_token', csrfToken.value);
+  if (editing.value) body.append('revision', String(page.value.revision));
   body.append('slug', page.value.slug);
   body.append('title', page.value.title);
   body.append('meta_title', page.value.meta_title);
@@ -218,24 +230,26 @@ async function savePage() {
   body.append('content', page.value.content);
   body.append('is_active', page.value.is_active ? '1' : '0');
   body.append('sort_order', String(page.value.sort_order ?? 1));
-  body.append('active_from', localDateTimeValueToIso(page.value.active_from) ?? page.value.active_from);
-  body.append('active_until', localDateTimeValueToIso(page.value.active_until) ?? page.value.active_until);
+  body.append('active_from', localDateTimeValueToIso(page.value.active_from, page.value.stored_active_from) ?? page.value.active_from);
+  body.append('active_until', localDateTimeValueToIso(page.value.active_until, page.value.stored_active_until) ?? page.value.active_until);
   if (canAssignOwner.value) body.append('owner_id', String(page.value.owner_id ?? ''));
 
   const endpoint = editing.value ? `/admin/pages/data/${page.value.id}` : '/admin/pages/data';
 
   try {
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-      body,
-      credentials: 'same-origin',
+    const response = await requestAdmin(endpoint, {
+      method: 'POST', body,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload = response.payload;
 
     if (!response.ok) {
-      if (response.status === 422) errors.value = payload.errors || {};
-      throw new Error(payload.message || 'Unable to save page.');
+      conflict.value = response.code === 'revision_conflict';
+      if (response.status === 422) {
+        errors.value = payload.errors || {};
+        activeTab.value = Object.keys(errors.value).some((field) => field.startsWith('meta_')) ? 'seo' : 'general';
+        void focusFormError(document.getElementById('pages-page-form'));
+      }
+      throw new Error(payload.message || t('error.unable_to_save_page'));
     }
 
     const saved = pageFromPayload(payload.page);
@@ -245,13 +259,14 @@ async function savePage() {
     else pages.value[index] = saved;
 
     page.value = saved;
-    success.value = payload.message || 'Page saved successfully.';
+    draft.markSaved();
+    success.value = payload.message || t('ui.page_saved_successfully');
 
     if (!editing.value) {
       window.location.assign('/admin/pages');
     }
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to save page.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_save_page');
   } finally {
     saving.value = false;
   }
@@ -265,37 +280,47 @@ async function deletePage(value = page.value) {
 
   const body = new FormData();
   body.append('_token', csrfToken.value);
+  body.append('revision', String(value.revision));
 
   try {
-    const response = await fetch(`/admin/pages/data/${value.id}/delete`, {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-      body,
-      credentials: 'same-origin',
+    const response = await requestAdmin(`/admin/pages/data/${value.id}/delete`, {
+      method: 'POST', body,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload = response.payload;
 
-    if (!response.ok) throw new Error(payload.message || 'Unable to delete page.');
+    if (!response.ok) {
+      conflict.value = response.code === 'revision_conflict';
+      deleteCandidate.value = null;
+      throw new Error(payload.message || t('error.unable_to_delete_page'));
+    }
 
     window.location.assign('/admin/pages');
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to delete page.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_delete_page');
   } finally {
     deleting.value = false;
   }
 }
 
+function reloadPage() {
+  if (!draft.allowDiscard()) return;
+  conflict.value = false;
+  if (editing.value) void loadPage();
+  else void loadPages();
+}
+
 watch([tablePage, pageSize], loadPages);
 onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : loadPages()));
+const dialogTrigger = shallowRef(null);
 </script>
 
 <template>
   <div class="pages-screen">
     <AppConfirmDialog
-      :open="Boolean(deleteCandidate)"
-      title="Delete page?"
-      :description="deleteCandidate ? `The page “${deleteCandidate.title}” will be deleted.` : ''"
-      confirm-label="Delete"
+      :open="Boolean(deleteCandidate)" :return-focus="() => dialogTrigger"
+      :title="t('ui.delete_page')"
+      :description="deleteCandidate ? t('ui.the_page_title_will_be_deleted', { title: deleteCandidate.title }) : ''"
+      :confirm-label="t('ui.delete')"
       confirm-variant="danger"
       :loading="deleting"
       :disabled="deleting"
@@ -304,21 +329,22 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
       @confirm="deletePage(deleteCandidate)"
     />
     <Teleport v-if="formMode" to="#admin-page-actions">
-      <CmButton type="submit" form="pages-page-form" :loading="saving" :disabled="loading || deleting">
-        {{ saving ? 'Saving...' : 'Save page' }}
+      <CmButton type="submit" form="pages-page-form" :loading="saving" :disabled="loading || deleting || (editing && !page.id)">
+        {{ saving ? t('ui.saving') : t('ui.save_page') }}
       </CmButton>
       <CmButton variant="secondary" :disabled="saving || deleting" @click="backToPages">
-        Back
+        {{ t('ui.back') }}
       </CmButton>
     </Teleport>
     <Teleport v-else-if="can('pages.create')" to="#admin-page-actions">
-      <CmButton variant="primary" :disabled="loading || saving" @click="newPage">New page</CmButton>
+      <CmButton variant="primary" :disabled="loading || saving" @click="newPage">{{ t('ui.new_page') }}</CmButton>
     </Teleport>
 
-    <CmAlert v-if="error" tone="danger" title="Pages">
+    <CmAlert v-if="error" tone="danger" :title="t('ui.pages')">
       {{ error }}
+      <CmButton v-if="conflict || listFailed || (editing && !page.id)" variant="secondary" @click="reloadPage">{{ t('ui.reload_latest_version') }}</CmButton>
     </CmAlert>
-    <CmAlert v-if="success" tone="success" title="Pages">
+    <CmAlert v-if="success" tone="success" :title="t('ui.pages')">
       {{ success }}
     </CmAlert>
 
@@ -330,12 +356,12 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
         row-key="id"
         striped
         column-dividers
-        :loading="loading"
+        :loading="loading" :failed="listFailed"
         pagination
         :page="tablePage"
         :page-size="pageSize"
         :total-rows="totalRows"
-        empty-text="No pages found"
+        :empty-text="t('ui.no_pages_found')"
         @update:page="tablePage = $event"
         @update:page-size="pageSize = $event"
       >
@@ -349,28 +375,28 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
           />
         </template>
         <template #cell-actions="{ row }">
-          <AppDropdown v-if="canUpdatePage(row) || canDeletePage(row) || row.is_active" placement="bottom-start">
+          <AppDropdown :label="t('ui.actions')" v-if="canUpdatePage(row) || canDeletePage(row) || row.is_active" placement="bottom-start">
             <template #trigger>
               <AppIconButton
                 :icon="bars"
                 variant="ghost"
                 size="sm"
-                :aria-label="`Actions for ${row.title}`"
-                :title="`Actions for ${row.title}`"
+                :aria-label="t('ui.actions_for_title', { title: row.title })"
+                :title="t('ui.actions_for_title', { title: row.title })"
               />
             </template>
-            <AppMenu>
-              <AppMenuItem v-if="canUpdatePage(row)" label="Edit" :icon="pencil" @select="editPage(row)" />
+
+              <AppMenuItem v-if="canUpdatePage(row)" :label="t('ui.edit')" :icon="pencil" @select="editPage(row)" />
               <AppMenuItem
                 v-if="row.is_active"
-                label="View page"
+                :label="t('ui.view_page')"
                 :icon="externalLink"
                 :href="publicPageUrl(row)"
                 target="_blank"
                 rel="noopener noreferrer"
               />
-              <AppMenuItem v-if="canDeletePage(row)" label="Delete" :icon="trash" tone="danger" @select="deleteCandidate = row" />
-            </AppMenu>
+              <AppMenuItem v-if="canDeletePage(row)" :label="t('ui.delete')" :icon="trash" tone="danger" @select="dialogTrigger = $event; deleteCandidate = row" />
+
           </AppDropdown>
         </template>
         <template #cell-title="{ row }">
@@ -384,7 +410,7 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
         </template>
         <template #cell-is_active="{ value }">
           <span :class="['pages-screen__status', { 'pages-screen__status--active': value }]">
-            {{ value ? 'Yes' : 'No' }}
+            {{ value ? t('ui.yes') : t('ui.no') }}
           </span>
         </template>
         <template #cell-sort_order="{ value }">{{ value }}</template>
@@ -399,16 +425,16 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
 
     <form id="pages-page-form" v-else class="pages-screen__form" novalidate @submit.prevent="savePage">
       <CmCard>
-          <CmTabs id="page-form-tabs" v-model="activeTab" :items="formTabs">
+          <CmTabs id="page-form-tabs" v-model="activeTab" :items="formTabs" :scroll-controls="false">
             <template #panel="{ activeValue }">
               <AppFormLayout v-if="activeValue === 'general'" mode="responsive" label-width="minmax(14rem, 25%)">
-                <CmField class="pages-screen__active-field" label="Published">
+                <CmField class="pages-screen__active-field" :label="t('ui.published')">
                   <template #default="{ controlId }">
                     <CmCheckbox :id="controlId" v-model="page.is_active" :disabled="saving || !canPublishPage(page)" />
                   </template>
                 </CmField>
 
-                <CmField class="pages-screen__activity-field" label="Publish from" :error="firstError('active_from')">
+                <CmField class="pages-screen__activity-field" :label="t('ui.publish_from')" :error="firstError('active_from')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <AppInput
                       :id="controlId"
@@ -421,7 +447,7 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
                   </template>
                 </CmField>
 
-                <CmField class="pages-screen__activity-field" label="Publish until" :error="firstError('active_until')">
+                <CmField class="pages-screen__activity-field" :label="t('ui.publish_until')" :error="firstError('active_until')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <AppInput
                       :id="controlId"
@@ -434,7 +460,7 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
                   </template>
                 </CmField>
 
-                <CmField v-if="canAssignOwner" label="Owner" :error="firstError('owner_id')">
+                <CmField v-if="canAssignOwner" :label="t('ui.owner')" :error="firstError('owner_id')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <select
                       :id="controlId"
@@ -451,25 +477,25 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
                   </template>
                 </CmField>
 
-                <CmField label="Title" :error="firstError('title')" required>
+                <CmField :label="t('ui.title')" :error="firstError('title')" required>
                   <template #default="{ controlId, describedBy, invalid }">
                     <CmInput :id="controlId" v-model="page.title" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" required />
                   </template>
                 </CmField>
 
-                <CmField label="Slug" :error="firstError('slug')" required>
+                <CmField :label="t('ui.slug')" :error="firstError('slug')" required>
                   <template #default="{ controlId, describedBy, invalid }">
                     <CmInput :id="controlId" v-model="page.slug" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" required />
                   </template>
                 </CmField>
 
-                <CmField label="Sort order" :error="firstError('sort_order')">
+                <CmField :label="t('ui.sort_order')" :error="firstError('sort_order')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <AppInput :id="controlId" v-model="page.sort_order" type="number" min="1" max="1000000" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" />
                   </template>
                 </CmField>
 
-                <CmField label="Content" :error="firstError('content')" required>
+                <CmField :label="t('ui.content')" :error="firstError('content')" required>
                   <template #default="{ controlId, describedBy, invalid }">
                     <CmTextarea
                       :id="controlId"
@@ -486,7 +512,7 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
               </AppFormLayout>
 
               <AppFormLayout v-else-if="activeValue === 'seo'" mode="responsive" label-width="minmax(14rem, 25%)">
-                <CmField label="Meta title" :error="firstError('meta_title')">
+                <CmField :label="t('ui.meta_title')" :error="firstError('meta_title')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <CmInput
                       :id="controlId"
@@ -498,7 +524,7 @@ onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : lo
                   </template>
                 </CmField>
 
-                <CmField label="Meta description" :error="firstError('meta_description')">
+                <CmField :label="t('ui.meta_description')" :error="firstError('meta_description')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <CmTextarea
                       :id="controlId"

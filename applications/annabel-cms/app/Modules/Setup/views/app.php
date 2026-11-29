@@ -4,10 +4,11 @@
  * @var array{script: string, styles: array<int, string>, favicon: string|null} $assets
  */
 
-$title = 'Install Annabel';
+$locale = ($boot['interfaceLocale'] ?? null) === 'ru' ? 'ru' : 'en';
+$title = $locale === 'ru' ? 'Установка Annabel' : 'Install Annabel';
 ?>
 <!DOCTYPE html>
-<html lang="en" data-cm-theme="system">
+<html lang="<?= $locale ?>" data-cm-theme="system">
 
 <head>
     <meta charset="UTF-8">

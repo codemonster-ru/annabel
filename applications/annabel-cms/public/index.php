@@ -19,11 +19,13 @@ require __DIR__ . '/../vendor/autoload.php';
 $request = Request::capture()->withCookieParams($_COOKIE);
 $path = rtrim($request->uri(), '/');
 $setupRequest = $path === '/setup' || str_starts_with($path, '/setup/');
-$resetRequest = in_array($path, ['/admin/forgot-password', '/admin/reset-password'], true);
+$accountLinkRequest = in_array($path, [
+    '/admin/forgot-password', '/admin/reset-password', '/admin/invitation', '/admin/verify-email',
+], true);
 $headers = ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer'];
 ini_set('zend.exception_ignore_args', '1');
 ini_set('display_errors', '0');
-if ($setupRequest || $resetRequest) {
+if ($setupRequest || $accountLinkRequest) {
     $_ENV['APP_DEBUG'] = $_SERVER['APP_DEBUG'] = 'false';
 }
 
@@ -111,7 +113,7 @@ try {
         $rememberCookies = $app->make(RememberCookieResponseFactory::class);
         $response = $rememberCookies->withRememberToken($response, $replacement['value'], $replacement['expires']);
     }
-    if ($setupRequest || $resetRequest) {
+    if ($setupRequest || $accountLinkRequest) {
         foreach ($headers as $name => $value) {
             $response->header($name, $value);
         }

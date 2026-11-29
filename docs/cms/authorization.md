@@ -97,9 +97,17 @@ For eligible ordinary panel users with verified email, email reset is
 optional and disabled by default. See [email recovery](security-hardening.md#optional-email-recovery)
 for the canonical HTTPS origin, SMTP transport and maintenance task. Tokens are issued for the current credential version and
 removed atomically during redemption. Protected accounts cannot use public email
-reset. Full invitation delivery is future work. An invitation should bind an
-expiring one-time token to the pending account, its purpose, and its credential
-version, then reuse the Auth credential transaction for activation.
+reset. With account email enabled, a recently confirmed superadministrator
+can invite an eligible active pending account with no potential permissions.
+Acceptance sets a permanent password and verifies the current email in the
+existing Auth transaction. It revokes earlier credentials and requires
+ordinary sign-in. Role assignment remains a distinct operation.
+
+An ordinary active Admin user with a permanent password can request verification
+from the account menu after confirming their password. Accepting that link
+verifies the current address without a credential or role change. Existing
+addresses with no trusted verification record remain unverified. Changing the
+account identity clears the verification mark and invalidates outstanding links.
 
 Use operator recovery for a confirmed protected account. Run the command on
 the CMS host under an authorized operator account with access to the application
@@ -163,6 +171,12 @@ change. An outdated revision produces HTTP 409.
 - `POST /admin/confirm-password` confirms the refreshed identity.
 - `GET /admin/password` and `POST /admin/password` provide password change,
   including for the limited temporary-password session.
+- `POST /admin/users/data/{id}/invite` queues an invitation and requires
+  `access_revision`, superadministrator authority, and recent confirmation.
+- `POST /admin/account/verify-email` queues verification for the current
+  recently confirmed ordinary user.
+- `GET /admin/invitation` and `GET /admin/verify-email` display the link
+  screens. The corresponding POST operations consume purpose-specific links.
 
 ## Upgrade from CMS v1.1.0
 

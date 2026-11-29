@@ -21,6 +21,7 @@ use Codemonster\Database\Relations\BelongsToMany;
  * @property int|null $remember_expires_at
  * @property int|null $remember_auth_until
  * @property \DateTimeImmutable|null $email_verified_at
+ * @property string|null $admin_locale
  * @property \DateTimeImmutable|null $created_at
  * @property \DateTimeImmutable|null $updated_at
  */

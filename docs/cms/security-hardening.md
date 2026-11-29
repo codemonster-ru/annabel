@@ -138,9 +138,8 @@ rows are removed by the maintenance task.
 
 Email recovery requires an active ordinary panel account, no temporary
 password, and a trusted `email_verified_at` value. A CMS identity change
-clears that value. The current CMS has no workflow that verifies new
-addresses. Keep email recovery unavailable for such accounts until a
-trusted verification process is adopted. Temporary passwords and
+clears that value. Account invitations and email verification can establish
+the value when their separately configured channel is enabled. Temporary passwords and
 [operator recovery](authorization.md#provisioning-and-recovery) continue
 to provide the supported recovery paths.
 
@@ -154,6 +153,21 @@ response sets `no-store` and `no-referrer`. Keep reset URLs, passwords
 and message bodies out of logs and telemetry.
 
 ## Upgrade and qualification
+
+Account email uses `CMS_ACCOUNT_EMAIL_ENABLED=true`, the canonical
+`CMS_ORIGIN`, the same qualified TLS SMTP transport, and the existing
+maintenance worker. Invitations expire in 24 hours. Verification links
+expire in 60 minutes. The queue stores only the subject identifier, purpose,
+generation identifier, and request time. Superseded and stale jobs are
+ignored. The worker creates a token from 32 random bytes and stores its hash
+against the account, address, purpose, and credential version. GET displays
+the form. CSRF-protected POST completes the operation under the Auth lock
+and records its audit in the same transaction.
+
+Messages use the recipient's stored Admin locale or the deployment default,
+with English fallback. Keep account links out of HTTP access logs, telemetry,
+backups of mail captures, and other operational output. The link routes
+disable debug output and use no-store and no-referrer.
 
 In a closed maintenance window, take a verified backup and apply the
 shipped CMS migrations before reopening. These add the throttle table,

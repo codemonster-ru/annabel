@@ -221,7 +221,9 @@ same verified backup under maintenance.
 ## Build and qualify a distribution
 
 Assemble the candidate in a clean build directory. Build Admin and Setup
-using `npm ci` and `npm run build` from the CMS directory. Record the exact
+using Node 24.19.0 and npm 11.17.0, `npm ci`, `npm run build`, and
+`npm run check:frontend` from the CMS directory. Build both frontend
+entries and verify they match the release source. Record the exact
 Composer lock used by the production artifact and install it with
 `composer install --no-dev --prefer-dist --no-interaction
 --optimize-autoloader` against published packages. The install hook publishes
@@ -236,6 +238,20 @@ it against a second independent build. Test from a fresh extraction with only PH
 the HTTP server and MySQL on the deployment machine.
 Run `composer check-platform-reqs --no-dev` against the installed packages
 on the intended PHP runtime in the build or acceptance environment.
+
+Stage 3 migrations add revision columns to Pages and Settings and create
+account email state. Apply these migrations during the existing closed
+maintenance procedure. Deploy the matching PHP code and frontend bundles
+together because edit and delete forms now send expected revisions.
+Keep migration history and table preferences when upgrading. Restore the
+matching database, configuration, releases, and private installation state
+when rolling back.
+
+Use `CMS_SETUP_LOCALE` for the pre-database Setup default and
+`CMS_ADMIN_LOCALE` for the default Admin language. Both accept `en` and
+`ru` with English fallback. Setup can use a browser selection, and Admin
+accounts can save their own language. These settings are separate from the
+public site locale.
 
 ## Limits of the profile
 

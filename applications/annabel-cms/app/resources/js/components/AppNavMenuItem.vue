@@ -1,8 +1,7 @@
 <script setup>
-import { computed } from 'vue';
-import { chevronDown, externalLink } from '@codemonster-ru/ui-icons';
+import { computed, useId } from 'vue';
+import { chevronDown, externalLink, fileText, gear, house, users } from '@codemonster-ru/ui-icons';
 import { CmIcon } from '@codemonster-ru/ui-vue';
-import { VueIconify } from '@codemonster-ru/ui-vue/historical';
 
 defineOptions({ name: 'AppNavMenuItem' });
 
@@ -30,7 +29,10 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['select', 'toggle']);
+const branchId = `admin-nav-${useId()}`;
 
+const icons = new Map(Object.entries({ 'file-text': fileText, gear, house, users }));
+const leadingIcon = computed(() => icons.get(props.item.leadingIcon));
 const hasChildren = computed(() => Boolean(props.item.children?.length));
 const isActive = computed(() => props.item.value === props.activeValue);
 const isAncestorActive = computed(() => containsValue(props.item.children || [], props.activeValue));
@@ -80,14 +82,15 @@ function toggle() {
       type="button"
       :disabled="item.disabled"
       :aria-expanded="isExpanded"
+      :aria-controls="branchId"
       :title="compact && level === 0 ? item.label : undefined"
       @click="toggle"
     >
       <span class="app-nav-menu__item-content">
-        <VueIconify
-          v-if="item.leadingIcon"
+        <CmIcon
+          v-if="leadingIcon"
           class="app-nav-menu__leading-icon"
-          :icon="item.leadingIcon"
+          :icon="leadingIcon"
           aria-hidden="true"
         />
         <span class="app-nav-menu__label">{{ item.label }}</span>
@@ -114,10 +117,10 @@ function toggle() {
       @click="select"
     >
       <span class="app-nav-menu__item-content">
-        <VueIconify
-          v-if="item.leadingIcon"
+        <CmIcon
+          v-if="leadingIcon"
           class="app-nav-menu__leading-icon"
-          :icon="item.leadingIcon"
+          :icon="leadingIcon"
           aria-hidden="true"
         />
         <span class="app-nav-menu__label">{{ item.label }}</span>
@@ -140,10 +143,10 @@ function toggle() {
       @click="select"
     >
       <span class="app-nav-menu__item-content">
-        <VueIconify
-          v-if="item.leadingIcon"
+        <CmIcon
+          v-if="leadingIcon"
           class="app-nav-menu__leading-icon"
-          :icon="item.leadingIcon"
+          :icon="leadingIcon"
           aria-hidden="true"
         />
         <span class="app-nav-menu__label">{{ item.label }}</span>
@@ -151,7 +154,9 @@ function toggle() {
     </button>
 
     <ul
-      v-if="hasChildren && (item.kind === 'group' || isExpanded)"
+      v-if="hasChildren"
+      :id="branchId"
+      :hidden="item.kind !== 'group' && !isExpanded"
       class="app-nav-menu__list app-nav-menu__list--nested"
     >
       <AppNavMenuItem

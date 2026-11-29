@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../../../../../resources/js/i18n.js';
 import CmField from '../../../../../resources/js/components/AppField.vue';
 import { CmInput } from '@codemonster-ru/ui-vue';
 import AppInput from '../../../../../resources/js/components/AppInput.vue';
@@ -56,11 +57,11 @@ function update(field, value) {
 <template>
   <div class="setup-step">
     <p class="setup-muted">
-      Create the first administrator account for signing in after installation.
+      {{ t('ui.create_the_first_administrator_account_for_signing_in') }}
     </p>
 
     <div class="setup-fields setup-fields--credentials">
-      <CmField label="Username" :error="firstError('admin_username')" required>
+      <CmField :label="t('ui.username')" :error="firstError('admin_username')" required>
         <template #default="{ controlId, describedBy, invalid }">
           <CmInput
             :id="controlId"
@@ -76,7 +77,7 @@ function update(field, value) {
         </template>
       </CmField>
 
-      <CmField label="Email" :error="firstError('admin_email')" required>
+      <CmField :label="t('ui.email')" :error="firstError('admin_email')" required>
         <template #default="{ controlId, describedBy, invalid }">
           <CmInput
             :id="controlId"
@@ -94,13 +95,13 @@ function update(field, value) {
     </div>
 
     <div class="setup-fields setup-fields--credentials">
-      <CmField label="Password" :error="firstError('admin_password')" required>
+      <CmField :label="t('ui.password')" :error="firstError('admin_password')" required>
         <template #default="{ controlId, describedBy, invalid }">
           <AppInput
             :id="controlId"
             :model-value="adminPassword"
             type="password"
-            placeholder="Enter password"
+            :placeholder="t('ui.enter_password')"
             autocomplete="new-password"
             password-reveal
             required
@@ -112,7 +113,7 @@ function update(field, value) {
       </CmField>
 
       <CmField
-        label="Confirm password"
+        :label="t('ui.confirm_password')"
         :error="firstError('admin_password_confirmation')"
         required
       >
@@ -121,7 +122,7 @@ function update(field, value) {
             :id="controlId"
             :model-value="adminPasswordConfirmation"
             type="password"
-            placeholder="Repeat password"
+            :placeholder="t('ui.repeat_password')"
             autocomplete="new-password"
             password-reveal
             required

@@ -19,6 +19,9 @@ class AdminThrottle
         'reset-view' => [60, 0, 300],
         'confirm' => [20, 5, 300],
         'change' => [20, 5, 300],
+        'account-email-request' => [30, 5, 300],
+        'account-email-view' => [60, 0, 300],
+        'account-email-consume' => [30, 0, 300],
     ];
 
     public function __construct(private ClockInterface $clock, private UserSessionInterface $users)
@@ -62,7 +65,7 @@ class AdminThrottle
         $value = match ($operation) {
             'login' => $request->input('login'),
             'reset-request' => $request->input('email'),
-            'confirm', 'change' => (string) ($this->users->current()->id ?? ''),
+            'confirm', 'change', 'account-email-request' => (string) ($this->users->current()->id ?? ''),
             default => null,
         };
         if (!is_string($value) || strlen($value) > 320 || trim($value) === '') {

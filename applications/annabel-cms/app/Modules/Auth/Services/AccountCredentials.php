@@ -32,6 +32,7 @@ final class AccountCredentials
         $user->remember_expires_at = null;
         $user->remember_auth_until = null;
         $this->tokens->deleteForUser((int) $user->id);
+        db()->table('cms_account_email_tokens')->where('user_id', $user->id)->delete();
     }
 
     public function replace(User $user, #[\SensitiveParameter] string $password, bool $temporary = false): void

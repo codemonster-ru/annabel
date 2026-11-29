@@ -4,6 +4,7 @@ namespace Codemonster\Cms\Modules\AdminUsers\Controllers;
 
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
+use Codemonster\Cms\Modules\Admin\Services\AdminPasswordResetMailer;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
@@ -377,6 +378,7 @@ class UserListController
             'username' => (string) $user->username,
             'access_revision' => $user->access_revision,
             'temporary_password' => $user->temporary_password,
+            'email_verified' => $user->email_verified_at !== null,
             'email' => (string) $user->email,
             'is_active' => (bool) $user->is_active,
             'active_from' => $this->toIso8601($user->active_from),
@@ -395,6 +397,9 @@ class UserListController
 
         return [
             'temporary_password' => $other && $actor->superadministrator && !$privileged,
+            'invite' => $other && $actor->superadministrator && !$privileged && $user->temporary_password
+                && $user->isActiveAt($this->clock->now()) && $this->policy->potentialCodes($user->id) === []
+                && app(AdminPasswordResetMailer::class)->accountEmailAvailable(),
             'manage_superadministrator' => $other && $actor->superadministrator,
             'superadministrator' => $this->policy->hasSystemMembership($user->id),
             'edit_identity' => $other && $actor->superadministrator && !$privileged,

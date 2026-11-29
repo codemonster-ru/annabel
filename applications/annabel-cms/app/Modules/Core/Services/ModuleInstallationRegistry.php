@@ -97,7 +97,9 @@ class ModuleInstallationRegistry
     {
         try {
             foreach (['2026_11_29_000002_add_module_admission_state', '2026_11_29_000003_create_cms_auth_throttle_table',
-                '2026_11_29_000004_expire_remember_credentials', '2026_11_29_000005_create_password_reset_delivery'] as $migration) {
+                '2026_11_29_000004_expire_remember_credentials', '2026_11_29_000005_create_password_reset_delivery',
+                '2026_11_29_000006_add_page_revision', '2026_11_29_000007_add_site_setting_revision',
+                '2026_11_29_000008_create_account_email_state'] as $migration) {
                 if (!$this->connection->table((string) config('database.migrations.table', 'migrations'))
                     ->where('migration', $migration)->exists()) {
                     throw new ModuleBootFailure('module_registry_upgrade_required');

@@ -3,11 +3,13 @@
 namespace Codemonster\Cms\Modules\Setup\Controllers;
 
 use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
+
 use Codemonster\Cms\Modules\Setup\Services\OperatorAuthorization;
 use Codemonster\Cms\Modules\Setup\Services\SetupAssetManager;
 use Codemonster\Cms\Modules\Setup\Services\SystemRequirements;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Installation\SetupFailure;
+use Codemonster\Cms\Support\InterfaceLocale;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 use Codemonster\Security\Csrf\CsrfTokenManager;
@@ -30,11 +32,14 @@ final class SetupController
 
     public function index(Request $request): Response
     {
-        return $this->respond($request, function (): Response {
+        return $this->respond($request, function () use ($request): Response {
             $this->authorization->permission();
 
             return new Response($this->view->render('setup::app', [
-                'boot' => ['csrfToken' => $this->csrf->token()],
+                'boot' => [
+                    'csrfToken' => $this->csrf->token(),
+                    'interfaceLocale' => InterfaceLocale::setup($request->getCookieParams()['annabel-setup-locale'] ?? null),
+                ],
                 'assets' => $this->assets->entrypoints(),
             ]));
         });

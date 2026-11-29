@@ -2,7 +2,7 @@ name: Tests
 
 on:
     push:
-        branches: [main]
+        branches: [main, 'codex/**']
     pull_request:
 
 env:
@@ -172,15 +172,24 @@ jobs:
             - name: Setup Node.js
               uses: actions/setup-node@v5
               with:
-                  node-version: 22
+                  node-version-file: applications/annabel-cms/.nvmrc
                   cache: npm
                   cache-dependency-path: applications/annabel-cms/package-lock.json
 
             - name: Install CMS dependencies
-              run: composer install:cms
+              run: |
+                  test "$(npm --version)" = 11.17.0
+                  composer install:cms
 
             - name: Run CMS tests
               run: composer test:cms
+
+            - name: Verify Admin and Setup asset graphs
+              run: |
+                  npm --prefix applications/annabel-cms run check:frontend
+                  node --test applications/annabel-cms/scripts/date-time.test.mjs
+                  git diff --exit-code -- applications/annabel-cms/public/admin/assets applications/annabel-cms/public/setup/assets
+                  test -z "$(git ls-files --others --exclude-standard -- applications/annabel-cms/public/admin/assets applications/annabel-cms/public/setup/assets)"
 
             - name: Run CMS static analysis
               run: composer analyse:cms

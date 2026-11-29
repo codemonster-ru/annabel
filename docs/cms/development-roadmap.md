@@ -44,11 +44,16 @@ The complete list of future standards is in the [standards registry](standards-r
 
 ## 3. Administration Modernization
 
+**Closed for local acceptance.** The [ANN-002 conformance record](administration-standard.md#local-conformance-record)
+records the frontend, browser, Linux lifecycle, upgrade, and restore evidence.
+Production qualification remains specific to the deployment host.
+
 - **Dependencies.** Stage 1. Build and UI verification can proceed alongside
   stage 2. Production acceptance depends on the applicable stage 2 controls.
-- **Follow-up.** Add optional invitation delivery using the S1 activation
-  contract after recovery origin and token handling are qualified. Keep
-  provisioning with temporary passwords available without SMTP.
+- **Implementation.** Admin and Setup use the fixed Node/npm toolchain.
+  Admin supports revision-checked Pages and Settings, optional account mail,
+  and English and Russian interfaces. Temporary-password provisioning remains
+  available without SMTP. See [account provisioning](authorization.md#provisioning-and-recovery).
 - **Decisions.** Select the npm and Node versions for both Vite builds, the
   supported upgrade source, and the Admin screen and icon compatibility scope.
 - **Done when.** Admin and Setup build from a clean checkout with the approved
@@ -56,7 +61,7 @@ The complete list of future standards is in the [standards registry](standards-r
   absent from the new dependency graph, and browser acceptance covers Setup,
   authentication, password reset, CRUD, navigation, and keyboard interactions.
   The release upgrade test starts with the supported legacy CMS release and
-  preserves data. D6 cleanup can follow this verification.
+  preserves data. D6 cleanup passed alongside the supported upgrade path.
 
 ## 4. CodeMonster UI Razor 2.0
 

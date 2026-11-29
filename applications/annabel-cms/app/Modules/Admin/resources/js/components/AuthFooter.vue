@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../../../../../resources/js/i18n.js';
 import { CmLink } from '@codemonster-ru/ui-vue';
 
 const currentYear = new Date().getFullYear();
@@ -12,7 +13,7 @@ const copyrightYears = currentYear > 2026 ? `2026-${currentYear}` : '2026';
       <CmLink href="https://codemonster.net" target="_blank" rel="noopener noreferrer" underline="none">
         Codemonster
       </CmLink>.
-      All rights reserved.
+      {{ t('ui.all_rights_reserved') }}
     </span>
   </div>
 </template>

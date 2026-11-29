@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../../../../../resources/js/i18n.js';
 import { CmCheckbox } from '@codemonster-ru/ui-vue';
 import AppFieldset from './AppFieldset.vue';
 import AppPanel from './AppPanel.vue';
@@ -8,6 +9,7 @@ const props = defineProps({
     type: String,
     default: '',
   },
+  translation: { type: String, default: '' },
   accepted: {
     type: Boolean,
     default: false,
@@ -32,11 +34,15 @@ function updateAccepted(event) {
 <template>
   <div class="setup-step">
     <p class="setup-muted">
-      Please review the license terms before continuing.
+      {{ t('ui.please_review_the_license_terms_before_continuing') }}
     </p>
 
     <AppPanel>
-      <pre class="setup-license">{{ agreement }}</pre>
+      <template v-if="translation">
+        <p>{{ t('ui.license_translation') }}</p>
+        <pre class="setup-license" lang="ru">{{ translation }}</pre>
+      </template>
+      <pre class="setup-license" lang="en">{{ agreement }}</pre>
     </AppPanel>
 
     <AppFieldset :error="error" v-slot="{ describedBy, invalid }">
@@ -45,7 +51,7 @@ function updateAccepted(event) {
         :model-value="accepted"
         :aria-describedby="describedBy"
         :invalid="invalid"
-        label="I have read and accept the license terms."
+        :label="t('ui.i_have_read_and_accept_the_license_terms')"
         @update:model-value="updateAccepted"
       />
     </AppFieldset>

@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../../../../../resources/js/i18n.js';
 import { computed } from 'vue';
 import { CmCheckbox } from '@codemonster-ru/ui-vue';
 import { gear } from '@codemonster-ru/ui-icons';
@@ -50,14 +51,14 @@ function toggleColumn(key, checked) {
 </script>
 
 <template>
-  <AppDropdown placement="bottom-start">
+  <AppDropdown :label="t('ui.configure_columns')" placement="bottom-start" disclosure>
     <template #trigger>
       <AppIconButton
         :icon="gear"
         variant="ghost"
         size="sm"
-        aria-label="Configure columns"
-        title="Configure columns"
+        :aria-label="t('ui.configure_columns')"
+        :title="t('ui.configure_columns')"
         :disabled="disabled"
       />
     </template>
@@ -65,7 +66,7 @@ function toggleColumn(key, checked) {
       <CmCheckbox
         :model-value="allSelected"
         :indeterminate="partiallySelected"
-        label="All columns"
+        :label="t('ui.all_columns')"
         :disabled="disabled || optionalColumns.length === 0"
         @update:model-value="toggleAll"
       />

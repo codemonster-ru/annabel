@@ -2,8 +2,10 @@
 
 namespace Codemonster\Cms\Modules\Admin\Services;
 
+use Codemonster\Cms\Modules\Admin\Jobs\AccountEmailDelivery;
 use Codemonster\Cms\Modules\Admin\Jobs\PasswordResetDelivery;
 use Codemonster\Cms\Modules\Admin\Jobs\PasswordResetJobSerializer;
+use Codemonster\Cms\Modules\Auth\Services\AccountEmailPurpose;
 use Codemonster\Queue\DatabaseQueue;
 use Codemonster\Queue\Worker;
 use Psr\Clock\ClockInterface;
@@ -17,6 +19,11 @@ final class PasswordResetQueue
     public function submit(string $email): void
     {
         $this->queue()->push(new PasswordResetDelivery($email, $this->clock->now()->getTimestamp()));
+    }
+
+    public function submitAccountEmail(int $userId, AccountEmailPurpose $purpose, string $requestId, int $requestedAt): void
+    {
+        $this->queue()->push(new AccountEmailDelivery($userId, $purpose, $requestId, $requestedAt));
     }
 
     public function worker(): Worker

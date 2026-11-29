@@ -9,6 +9,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatorInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessConfirmation;
 use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
+use Codemonster\Cms\Support\InterfaceLocale;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 use Codemonster\Validation\Validator;
@@ -33,7 +34,27 @@ final class AdminCredentialsController
             throw new HttpException(403);
         }
 
-        return $this->renderer->render(false, 'change-password');
+        return $this->renderer->render(false, 'change-password', [
+            'interfaceLocale' => InterfaceLocale::admin($user->adminLocale),
+        ]);
+    }
+
+    public function locale(Request $request): Response
+    {
+        $user = $this->users->current(true) ?? throw new HttpException(401);
+        $locale = InterfaceLocale::supported($request->input('locale'));
+        if ($locale === null) {
+            return Response::json([
+                'message' => 'Choose English or Russian.',
+                'code' => 'invalid_locale',
+                'errors' => ['locale' => ['Choose English or Russian.']],
+            ], 422);
+        }
+
+        db()->table('users')->where('id', $user->id)->where('auth_version', $user->authVersion)
+            ->update(['admin_locale' => $locale]);
+
+        return Response::json(['locale' => $locale]);
     }
 
     public function change(Request $request): Response

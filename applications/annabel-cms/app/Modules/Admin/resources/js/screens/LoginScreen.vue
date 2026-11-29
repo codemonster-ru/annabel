@@ -1,4 +1,6 @@
 <script setup>
+import { t, formatNumber } from '../../../../../resources/js/i18n.js';
+import { requestAdmin } from '../support/adminApi.js';
 import { ref } from 'vue';
 import { CmAlert } from '@codemonster-ru/ui-vue';
 import { CmButton } from '@codemonster-ru/ui-vue';
@@ -9,9 +11,10 @@ import AppThemeSwitch from '../components/AppThemeSwitch.vue';
 import AuthFooter from '../components/AuthFooter.vue';
 import AppAuthLayout from '../components/AppAuthLayout.vue';
 import AppInput from '../../../../../resources/js/components/AppInput.vue';
-import { firstError } from '../support/errors';
+import { firstError, focusFormError } from '../support/errors';
 
 const props = defineProps({
+  emailResetAvailable: Boolean,
   csrfToken: {
     type: String,
     required: true,
@@ -23,6 +26,7 @@ const password = ref('');
 const remember = ref(false);
 const error = ref('');
 const errors = ref({});
+const form = ref(null);
 const loading = ref(false);
 const minimumLoaderDuration = 500;
 
@@ -41,38 +45,36 @@ async function login() {
   body.append('remember', remember.value ? '1' : '0');
 
   try {
-    const response = await fetch('/admin/login', {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-      body,
-      credentials: 'same-origin',
+    const response = await requestAdmin('/admin/login', {
+      method: 'POST', body,
     });
-    const payload = await response.json();
+    const payload = response.payload;
 
     if (!response.ok) {
       if (response.status === 422) {
         error.value = '';
         errors.value = payload.errors || {};
+        void focusFormError(form.value);
         return;
       }
 
       errors.value = {};
 
       if (response.status === 429) {
-        const retryAfter = Number.parseInt(response.headers.get('Retry-After') || '', 10);
+        const retryAfter = response.retryAfter;
         error.value = Number.isFinite(retryAfter) && retryAfter > 0
-          ? `Too many sign-in attempts. Please try again in ${retryAfter} seconds.`
-          : 'Too many sign-in attempts. Please try again later.';
+          ? t('login.throttled', { seconds: formatNumber(retryAfter) })
+          : t('ui.too_many_sign_in_attempts_please_try_again');
         return;
       }
 
-      error.value = payload.message || 'Sign in failed';
+      error.value = payload.message || t('ui.sign_in_failed');
       return;
     }
 
     window.location.assign(payload.redirect || '/admin');
   } catch (e) {
-    error.value = 'Unable to sign in. Please try again.';
+    error.value = t('error.unable_to_sign_in_please_try_again');
   } finally {
     const remainingDuration = minimumLoaderDuration - (Date.now() - loaderStartedAt);
 
@@ -98,31 +100,32 @@ function submitOnEnter(event) {
   <AppAuthLayout
     class="admin-auth-layout"
     title="Annabel"
-    description="Sign in to your admin panel"
+    :description="t('ui.sign_in_to_your_admin_panel')"
   >
     <AppThemeSwitch class="auth-panel__theme" variant="switch" size="sm" />
 
-    <form class="auth-form" method="post" action="/admin/login" novalidate @submit.prevent="login" @keydown.enter="submitOnEnter">
-      <CmAlert v-if="error" tone="danger" title="Sign in failed">
+    <form ref="form" class="auth-form" method="post" action="/admin/login" novalidate @submit.prevent="login" @keydown.enter="submitOnEnter">
+      <CmAlert v-if="error" tone="danger" :title="t('ui.sign_in_failed')">
         {{ error }}
       </CmAlert>
 
       <div class="field">
-        <label for="login">Username or email</label>
+        <label for="login">{{ t('ui.username_or_email') }}</label>
         <CmInput
           id="login"
           v-model="loginValue"
           type="text"
           autocomplete="username"
           :invalid="Boolean(firstError(errors, 'login'))"
+          :aria-describedby="firstError(errors, 'login') ? 'login-error' : undefined"
         />
-        <p v-if="firstError(errors, 'login')" class="field__error">
+        <p v-if="firstError(errors, 'login')" id="login-error" class="field__error">
           {{ firstError(errors, 'login') }}
         </p>
       </div>
 
       <div class="field">
-        <label for="password">Password</label>
+        <label for="password">{{ t('ui.password') }}</label>
         <AppInput
           id="password"
           v-model="password"
@@ -130,21 +133,22 @@ function submitOnEnter(event) {
           autocomplete="current-password"
           password-reveal
           :invalid="Boolean(firstError(errors, 'password'))"
+          :aria-describedby="firstError(errors, 'password') ? 'password-error' : undefined"
         />
-        <p v-if="firstError(errors, 'password')" class="field__error">
+        <p v-if="firstError(errors, 'password')" id="password-error" class="field__error">
           {{ firstError(errors, 'password') }}
         </p>
       </div>
 
       <div class="auth-form__actions">
-        <CmCheckbox class="auth-form__remember" v-model="remember" label="Remember me?" />
-        <CmLink href="/admin/forgot-password" underline="none">
-          Forgot password?
+        <CmCheckbox class="auth-form__remember" v-model="remember" :label="t('ui.remember_me')" />
+        <CmLink v-if="emailResetAvailable" href="/admin/forgot-password" underline="none">
+          {{ t('ui.forgot_password') }}
         </CmLink>
       </div>
 
-      <CmButton class="auth-form__submit" type="submit" :loading="loading">
-        {{ loading ? 'Signing in...' : 'Sign in' }}
+      <CmButton class="auth-form__submit" type="submit" :loading="loading" :disabled="loading">
+        {{ loading ? t('ui.signing_in') : t('ui.sign_in') }}
       </CmButton>
     </form>
 

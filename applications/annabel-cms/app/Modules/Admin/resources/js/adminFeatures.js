@@ -1,4 +1,6 @@
 import { defineAsyncComponent } from 'vue';
+import AdminScreenLoading from './screens/AdminScreenLoading.vue';
+import AdminScreenLoadError from './screens/AdminScreenLoadError.vue';
 
 import * as admin from './admin.js';
 import * as modules from '../../../AdminModules/resources/js/admin.js';
@@ -20,7 +22,14 @@ for (const [path, featureModule] of Object.entries(featureModules)) {
       throw new Error('Admin screen loader must be a function: ' + id + ' (' + path + ')');
     }
 
-    screens[id] = defineAsyncComponent(loader);
+    screens[id] = defineAsyncComponent({
+      loader,
+      loadingComponent: AdminScreenLoading,
+      errorComponent: AdminScreenLoadError,
+      delay: 150,
+      timeout: 15000,
+      onError: (_error, _retry, fail) => fail(),
+    });
   }
 }
 

@@ -1,8 +1,4 @@
-export function formatDateTime(value) {
-  const localValue = toLocalDateTimeValue(value);
-
-  return localValue === '' ? '—' : localValue.replace('T', ' ');
-}
+export { formatInstant as formatDateTime } from '../../../../../resources/js/i18n.js';
 
 export function toLocalDateTimeValue(value) {
   if (value == null || value === '') return '';

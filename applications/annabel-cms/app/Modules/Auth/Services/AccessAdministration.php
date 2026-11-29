@@ -100,7 +100,9 @@ final class AccessAdministration
                     $codes = $this->policy->roleCodes($roleId);
                     $this->policy->requireGrant($actor, $codes);
                     if (isset($desired[$roleId]) && $user->temporary_password && $codes !== []) {
-                        throw new HttpException(409, 'The user must complete password setup before receiving permissions.');
+                        throw new HttpException(409, 'The user must complete password setup before receiving permissions.', [
+                            'X-Annabel-Error-Code' => 'password_setup_required',
+                        ]);
                     }
                     $sensitiveMembership = $sensitiveMembership || $this->hasRestricted($codes);
                 }
@@ -146,6 +148,7 @@ final class AccessAdministration
             if ($actor->superadministrator) {
                 $this->confirmation->requireRecent($actor);
             }
+            db()->table('cms_account_email_tokens')->where('user_id', $id)->delete();
             if (!$user->delete()) {
                 throw new \RuntimeException('Unable to delete the account.');
             }
@@ -206,7 +209,9 @@ final class AccessAdministration
                         $protectedAffected = $protectedAffected || $this->policy->isPrivileged($target);
                         $user = User::find($target);
                         if (!$user instanceof User || ($sensitive && $user->temporary_password && array_diff($newCodes, $oldCodes) !== [])) {
-                            throw new HttpException(409, 'An affected user has not completed password setup.');
+                            throw new HttpException(409, 'An affected user has not completed password setup.', [
+                                'X-Annabel-Error-Code' => 'password_setup_required',
+                            ]);
                         }
                     }
                 }
@@ -272,7 +277,9 @@ final class AccessAdministration
                 $this->confirmation->requireRecent($actor);
             }
             if (db()->table('role_user')->where('role_id', $id)->exists()) {
-                throw new HttpException(409, 'Revoke all memberships before deleting the role.');
+                throw new HttpException(409, 'Revoke all memberships before deleting the role.', [
+                    'X-Annabel-Error-Code' => 'role_has_members',
+                ]);
             }
             if (!$role->delete()) {
                 throw new \RuntimeException('Unable to delete the role.');
@@ -288,7 +295,9 @@ final class AccessAdministration
             $user = $this->user($id, $revision);
             $this->policy->requireOther($actor, $id);
             if ($grant && (!$user->is_active || $user->temporary_password || $user->active_from !== null || $user->active_until !== null)) {
-                throw new HttpException(409, 'An active account with a permanent password and no activity schedule is required.');
+                throw new HttpException(409, 'An active account with a permanent password and no activity schedule is required.', [
+                    'X-Annabel-Error-Code' => 'system_membership_ineligible',
+                ]);
             }
             $old = $this->memberships($id)[$systemRole] ?? null;
             $new = $grant ? ['role_id' => $systemRole, 'active_from' => null, 'active_until' => null] : null;
@@ -317,6 +326,17 @@ final class AccessAdministration
         });
     }
 
+    /** @param callable(int, AccountEmailPurpose, string, int): void $enqueue */
+    public function invite(AuthenticatedUser $session, string $id, int $revision, AccountEmail $email, callable $enqueue): void
+    {
+        $this->transaction->run(function () use ($session, $id, $revision, $email, $enqueue): void {
+            $actor = $this->confirmedAdministrator($session);
+            $user = $this->user($id, $revision);
+            $this->policy->requireTarget($actor, $id);
+            $email->schedule($user, AccountEmailPurpose::Invitation, $actor->id, $enqueue);
+        });
+    }
+
     /** @param callable(): void $transition */
     public function changeModuleState(
         AuthenticatedUser $session,
@@ -332,10 +352,14 @@ final class AccessAdministration
                 : ($codes === [] ? [] : db()->table('role_permission')->whereIn('permission', $codes)->get());
             if ($action === 'enable') {
                 if (!$this->permissions->hasAdmittedVersion($module)) {
-                    throw new HttpException(409, 'Update the module to its admitted version before enabling it.');
+                    throw new HttpException(409, 'Update the module to its admitted version before enabling it.', [
+                        'X-Annabel-Error-Code' => 'module_version_mismatch',
+                    ]);
                 }
                 if ($grants !== [] && !$restoreGrants) {
-                    throw new HttpException(409, 'Confirm restoration of the module permissions to enable it.');
+                    throw new HttpException(409, 'Confirm restoration of the module permissions to enable it.', [
+                        'X-Annabel-Error-Code' => 'module_restore_confirmation_required',
+                    ]);
                 }
             }
             $transition();
@@ -350,7 +374,9 @@ final class AccessAdministration
     public function authorizeModuleSchemaChange(AuthenticatedUser $session, string $module, string $action): void
     {
         if (config('cms.module_schema_maintenance') !== true) {
-            throw new HttpException(409, 'Module schema changes require an operator maintenance window.');
+            throw new HttpException(409, 'Module schema changes require an operator maintenance window.', [
+                'X-Annabel-Error-Code' => 'module_maintenance_required',
+            ]);
         }
         $this->transaction->run(function () use ($session, $module, $action): void {
             $actor = $this->confirmedAdministrator($session);
@@ -437,7 +463,9 @@ final class AccessAdministration
     private function requireRevision(int $actual, int $expected): void
     {
         if ($actual !== $expected) {
-            throw new HttpException(409, 'The record changed. Reload it before saving.');
+            throw new HttpException(409, 'The record changed. Reload it before saving.', [
+                'X-Annabel-Error-Code' => 'revision_conflict',
+            ]);
         }
     }
 

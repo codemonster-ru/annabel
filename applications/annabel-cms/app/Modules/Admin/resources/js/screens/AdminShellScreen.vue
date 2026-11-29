@@ -1,14 +1,13 @@
 <script setup>
+import { t, translateLabel } from '../../../../../resources/js/i18n.js';
+import { requestAdmin } from '../support/adminApi.js';
 import { computed, ref } from 'vue';
-import { CmAvatar, CmIcon } from '@codemonster-ru/ui-vue';
-import { CmButton } from '@codemonster-ru/ui-vue';
-import { CmDivider } from '@codemonster-ru/ui-vue';
+import { CmAvatar, CmButton, CmDivider, CmIcon, useCmTheme } from '@codemonster-ru/ui-vue';
 import AppConfirmDialog from '../components/AppConfirmDialog.vue';
 import AppInput from '../../../../../resources/js/components/AppInput.vue';
 import AppDropdown from '../components/AppDropdown.vue';
 import AppIconButton from '../components/AppIconButton.vue';
 import AppMenuItem from '../components/AppMenuItem.vue';
-import AppMenu from '../components/AppMenu.vue';
 import { bars, externalLink, logOut } from '@codemonster-ru/ui-icons';
 import AppNavMenu from '../../../../../resources/js/components/AppNavMenu.vue';
 import AppAdminLayout from '../components/AppAdminLayout.vue';
@@ -20,6 +19,7 @@ import MissingAdminScreen from './MissingAdminScreen.vue';
 import { useMediaQuery } from '../support/useMediaQuery.js';
 
 const props = defineProps({
+  emailVerificationAvailable: Boolean,
   csrfToken: {
     type: String,
     required: true,
@@ -51,10 +51,14 @@ const props = defineProps({
 });
 
 const error = ref('');
+const notice = ref('');
+const accountPending = ref(false);
+const { theme, resolvedTheme, setTheme } = useCmTheme();
 const confirmationOpen = ref(false);
 const confirmationPending = ref(false);
 const confirmationError = ref('');
 const confirmationPassword = ref('');
+const accountButton = ref(null);
 
 function closeConfirmation() {
   confirmationPassword.value = '';
@@ -70,16 +74,39 @@ async function confirmPassword() {
   body.append('password', confirmationPassword.value);
   confirmationPassword.value = '';
   try {
-    const response = await fetch('/admin/confirm-password', {
-      method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin',
+    const response = await requestAdmin('/admin/confirm-password', {
+      method: 'POST', body,
     });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.message || 'Unable to confirm password.');
+    const payload = response.payload;
+    if (!response.ok) throw new Error(payload.message || t('error.unable_to_confirm_password'));
     closeConfirmation();
+    notice.value = payload.message || t('ui.password_confirmed');
   } catch (exception) {
-    confirmationError.value = exception instanceof Error ? exception.message : 'Unable to confirm password.';
+    confirmationError.value = exception instanceof Error ? exception.message : t('error.unable_to_confirm_password');
   } finally {
     confirmationPending.value = false;
+  }
+}
+
+async function accountAction(endpoint, locale) {
+  if (accountPending.value) return;
+  accountPending.value = true;
+  error.value = '';
+  notice.value = '';
+  const body = new FormData();
+  if (locale) body.set('locale', locale);
+  try {
+    const response = await requestAdmin(endpoint, { method: 'POST', body });
+    if (!response.ok) {
+      if (response.code === 'recent_confirmation_required') confirmationOpen.value = true;
+      throw new Error(response.payload.message || t('error.unable_to_update_your_account'));
+    }
+    if (locale) window.location.reload();
+    else notice.value = response.payload.message || t('ui.verification_email_queued_for_delivery');
+  } catch (failure) {
+    error.value = failure instanceof Error ? failure.message : t('error.unable_to_update_your_account');
+  } finally {
+    accountPending.value = false;
   }
 }
 
@@ -92,7 +119,7 @@ const sidebarCollapsed = ref(readSidebarCollapsed());
 const isDesktopViewport = useMediaQuery('(min-width: 1024px)');
 const avatarLabel = computed(() => props.user?.email?.trim().slice(0, 2).toUpperCase() || '?');
 const activeNavigationPath = computed(() => findNavigationPath(props.navigation, props.navigationValue));
-const pageHeading = computed(() => props.pageTitle || activeNavigationPath.value[activeNavigationPath.value.length - 1]?.label || 'Dashboard');
+const pageHeading = computed(() => translateLabel(props.pageTitle || activeNavigationPath.value.at(-1)?.label) || t('ui.dashboard'));
 
 function readSidebarCollapsed() {
   try {
@@ -142,22 +169,19 @@ async function logout() {
   body.append('_token', props.csrfToken);
 
   try {
-    const response = await fetch('/admin/logout', {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-      body,
-      credentials: 'same-origin',
+    const response = await requestAdmin('/admin/logout', {
+      method: 'POST', body,
     });
-    const payload = await response.json();
+    const payload = response.payload;
 
     if (!response.ok) {
-      error.value = payload.message || 'Unable to sign out.';
+      error.value = payload.message || t('error.unable_to_sign_out');
       return;
     }
 
     window.location.assign('/admin/login');
   } catch (e) {
-    error.value = 'Unable to sign out. Please try again.';
+    error.value = t('error.unable_to_sign_out_please_try_again');
   } finally {
     loading.value = false;
   }
@@ -168,7 +192,8 @@ async function logout() {
 <template>
   <AppConfirmDialog
     :open="confirmationOpen"
-    title="Confirm your password"
+    :return-focus="() => accountButton?.$el"
+    :title="t('ui.confirm_your_password')"
     confirm-variant="primary"
     :loading="confirmationPending"
     :disabled="!confirmationPassword"
@@ -176,7 +201,7 @@ async function logout() {
     @update:open="!$event && closeConfirmation()"
     @confirm="confirmPassword"
   >
-    <label for="admin-confirm-password">Current password</label>
+    <label for="admin-confirm-password">{{ t('ui.current_password') }}</label>
     <AppInput id="admin-confirm-password" v-model="confirmationPassword" type="password" autocomplete="current-password" />
     <p v-if="confirmationError" role="alert">{{ confirmationError }}</p>
   </AppConfirmDialog>
@@ -191,7 +216,7 @@ async function logout() {
         class="admin-layout__brand-row"
         :class="{ 'admin-layout__brand-row--compact': isSidebarCompact }"
       >
-        <a class="admin-layout__brand-content" href="/admin" aria-label="Admin dashboard">
+        <a class="admin-layout__brand-content" href="/admin" :aria-label="`Annabel · ${t('ui.admin_dashboard')}`">
           <span class="admin-layout__brand-logo-column" aria-hidden="true">
             <img class="admin-layout__brand-logo" :src="brandLogoUrl" alt="" />
           </span>
@@ -207,7 +232,7 @@ async function logout() {
             @click="openSite"
           >
             <CmIcon :icon="externalLink" aria-hidden="true" />
-            <span>View site</span>
+            <span>{{ t('ui.view_site') }}</span>
           </CmButton>
         </span>
       </div>
@@ -220,12 +245,12 @@ async function logout() {
         :compact="isSidebarCompact"
         expand-mode="multiple"
         variant="sidebar"
-        aria-label="Admin navigation"
+        :aria-label="t('ui.admin_navigation')"
       />
     </template>
 
     <template #mobile-brand>
-      <a class="admin-layout__mobile-brand-content" href="/admin" aria-label="Admin dashboard">
+      <a class="admin-layout__mobile-brand-content" href="/admin" :aria-label="`Annabel · ${t('ui.admin_dashboard')}`">
         <img class="admin-layout__brand-logo" :src="brandLogoUrl" alt="" aria-hidden="true" />
         <span class="admin-layout__brand-title">Annabel</span>
       </a>
@@ -236,48 +261,46 @@ async function logout() {
         v-if="isDesktopViewport"
         class="admin-layout__sidebar-toggle"
         :icon="bars"
-        :aria-label="sidebarCollapsed ? 'Развернуть боковую панель' : 'Свернуть боковую панель'"
-        :title="sidebarCollapsed ? 'Развернуть боковую панель' : 'Свернуть боковую панель'"
+        :aria-label="sidebarCollapsed ? t('ui.expand_sidebar') : t('ui.collapse_sidebar')"
+        :title="sidebarCollapsed ? t('ui.expand_sidebar') : t('ui.collapse_sidebar')"
         :aria-pressed="sidebarCollapsed"
         @click="toggleSidebarCollapsed"
       />
       <div class="admin-layout__actions">
         <AppThemeSwitch v-if="isDesktopViewport" variant="button" button-variant="ghost" />
         <CmDivider v-if="isDesktopViewport" orientation="vertical" />
-        <AppDropdown placement="bottom-end">
+        <AppDropdown :label="t('ui.account_menu')" placement="bottom-end">
           <template #trigger>
             <CmButton
+              ref="accountButton"
               type="button"
               variant="ghost"
               size="sm"
               class="admin-layout__account-trigger"
-              aria-label="Account menu"
-              :title="user?.email || 'Current user'"
+              :aria-label="`${avatarLabel} · ${t('ui.account_menu')}`"
+              :title="user?.email || t('ui.current_user')"
             >
               <CmAvatar :label="avatarLabel" shape="circle" aria-hidden="true" />
             </CmButton>
           </template>
 
-          <div class="admin-user-menu">
-            <span class="admin-user-menu__username">{{ user?.username || 'Current user' }}</span>
+          <div class="admin-user-menu" role="presentation">
+            <span class="admin-user-menu__username">{{ user?.username || t('ui.current_user') }}</span>
             <span class="admin-user-menu__email">{{ user?.email || '' }}</span>
           </div>
-          <CmDivider v-if="!isDesktopViewport" />
-          <div
+          <AppMenuItem
             v-if="!isDesktopViewport"
-            class="admin-user-menu__theme"
-            @pointerdown.stop
-            @click.stop
-          >
-            <span class="admin-user-menu__theme-label">Theme</span>
-            <AppThemeSwitch variant="switch" />
-          </div>
-          <CmDivider />
-          <AppMenu>
-            <AppMenuItem label="Change password" @select="changePassword" />
-            <AppMenuItem label="Confirm password" @select="confirmationOpen = true" />
-            <AppMenuItem label="Logout" :icon="logOut" :disabled="loading" @select="logout" />
-          </AppMenu>
+            :label="resolvedTheme === 'dark' ? t('ui.switch_to_light_theme') : t('ui.switch_to_dark_theme')"
+            @select="setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')"
+          />
+          <AppMenuItem v-if="theme !== 'system'" :label="t('ui.use_system_theme')" @select="setTheme('system')" />
+          <AppMenuItem label="English" :disabled="accountPending" @select="accountAction('/admin/account/locale', 'en')" />
+          <AppMenuItem label="Русский" :disabled="accountPending" @select="accountAction('/admin/account/locale', 'ru')" />
+          <AppMenuItem v-if="emailVerificationAvailable" :label="t('ui.verify_my_email')" :disabled="accountPending" @select="accountAction('/admin/account/verify-email')" />
+            <AppMenuItem :label="t('ui.change_password')" @select="changePassword" />
+            <AppMenuItem :label="t('ui.confirm_password')" @select="confirmationOpen = true" />
+            <AppMenuItem :label="t('ui.logout')" :icon="logOut" :disabled="loading" @select="logout" />
+
         </AppDropdown>
       </div>
     </template>
@@ -287,8 +310,9 @@ async function logout() {
         <template #actions>
           <div id="admin-page-actions" class="admin-layout__page-actions"></div>
         </template>
-        <template v-if="error" #description>
-          <p class="field__error">{{ error }}</p>
+        <template v-if="error || notice" #description>
+          <p v-if="error" class="field__error" role="alert">{{ error }}</p>
+          <p v-else role="status">{{ notice }}</p>
         </template>
       </AppPageHeader>
       <component :is="screenComponent" v-if="screenComponent" :user="user" />

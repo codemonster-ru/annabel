@@ -38,7 +38,9 @@ final class AccessTransaction
                 $this->permissions->refresh();
                 $result = $operation((int) $system['id']);
                 if (!$this->hasPermanentAdministrator()) {
-                    throw new HttpException(409, 'At least one permanent superadministrator must remain.');
+                    throw new HttpException(409, 'At least one permanent superadministrator must remain.', [
+                        'X-Annabel-Error-Code' => 'last_permanent_superadministrator',
+                    ]);
                 }
 
                 return $result;

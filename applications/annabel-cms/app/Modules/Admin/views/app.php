@@ -5,6 +5,7 @@
  */
 
 $pageTitle = $boot['pageTitle'] ?? null;
+$locale = ($boot['interfaceLocale'] ?? null) === 'ru' ? 'ru' : 'en';
 $siteName = is_string($boot['siteName'] ?? null) && $boot['siteName'] !== ''
     ? $boot['siteName']
     : 'Annabel';
@@ -14,11 +15,14 @@ $title = is_string($pageTitle) && $pageTitle !== ''
         'login' => "Sign in | {$siteName}",
         'forgot-password' => "Reset password | {$siteName}",
         'reset-password' => "Choose new password | {$siteName}",
+        'change-password' => "Change password | {$siteName}",
+        'invitation' => "Accept invitation | {$siteName}",
+        'verify-email' => "Confirm email address | {$siteName}",
         default => $siteName,
     };
 ?>
 <!DOCTYPE html>
-<html lang="en">
+<html lang="<?= $locale ?>" data-cm-theme="system">
 
 <head>
     <meta charset="UTF-8">

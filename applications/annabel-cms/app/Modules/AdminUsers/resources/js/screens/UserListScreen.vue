@@ -1,4 +1,9 @@
 <script setup>
+import { shallowRef } from 'vue';
+import { t } from '../../../../../resources/js/i18n.js';
+import { useUnsavedChanges } from '../../../../Admin/resources/js/support/useUnsavedChanges.js';
+import { focusFormError } from '../../../../Admin/resources/js/support/errors.js';
+import { requestAdmin, applyAdminPagination, useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
 import { computed, onMounted, ref, watch } from 'vue';
 import { CmAlert } from '@codemonster-ru/ui-vue';
 import { CmButton } from '@codemonster-ru/ui-vue';
@@ -14,8 +19,7 @@ import AppFormLayout from '../../../../Admin/resources/js/components/AppFormLayo
 import AppIconButton from '../../../../Admin/resources/js/components/AppIconButton.vue';
 import { CmInput } from '@codemonster-ru/ui-vue';
 import AppMenuItem from '../../../../Admin/resources/js/components/AppMenuItem.vue';
-import AppMenu from '../../../../Admin/resources/js/components/AppMenu.vue';
-import CmTabs from '../../../../../resources/js/components/AppTabs.vue';
+import { CmTabs } from '@codemonster-ru/ui-vue';
 import { bars, pencil, trash } from '@codemonster-ru/ui-icons';
 import {
   formatDateTime,
@@ -26,23 +30,23 @@ import {
 const props = defineProps({ user: { type: Object, default: null } });
 
 const columns = [
-  { key: 'actions', header: 'Actions', width: '1%', align: 'center', verticalAlign: 'middle' },
+  { key: 'actions', header: t('ui.actions'), width: '1%', align: 'center', verticalAlign: 'middle' },
   { key: 'id', header: 'ID', width: '1%', align: 'center', verticalAlign: 'middle' },
-  { key: 'username', header: 'Username', verticalAlign: 'middle' },
-  { key: 'email', header: 'Email', verticalAlign: 'middle' },
-  { key: 'is_active', header: 'Active', verticalAlign: 'middle' },
-  { key: 'created_at', header: 'Created', verticalAlign: 'middle' },
-  { key: 'updated_at', header: 'Updated', verticalAlign: 'middle' },
+  { key: 'username', header: t('ui.username'), verticalAlign: 'middle' },
+  { key: 'email', header: t('ui.email'), verticalAlign: 'middle' },
+  { key: 'is_active', header: t('ui.active'), verticalAlign: 'middle' },
+  { key: 'created_at', header: t('ui.created'), verticalAlign: 'middle' },
+  { key: 'updated_at', header: t('ui.updated'), verticalAlign: 'middle' },
 ];
 const roleColumns = [
   { key: 'selected', header: '', width: '1%', align: 'center', verticalAlign: 'middle' },
   { key: 'id', header: 'ID', width: '1%', align: 'center', verticalAlign: 'middle' },
-  { key: 'name', header: 'Role', width: '25%', verticalAlign: 'middle' },
-  { key: 'period', header: 'Active period', verticalAlign: 'top' },
+  { key: 'name', header: t('ui.role'), width: '25%', verticalAlign: 'middle' },
+  { key: 'period', header: t('ui.active_period'), verticalAlign: 'top' },
 ];
 const userFormTabs = [
-  { value: 'general', label: 'General' },
-  { value: 'roles', label: 'Roles' },
+  { value: 'general', label: t('ui.general') },
+  { value: 'roles', label: t('ui.roles') },
 ];
 const emptyUser = () => ({ id: null, username: '', email: '', is_active: true, active_from: '', active_until: '' });
 const roleFromPayload = (value) => ({
@@ -77,7 +81,7 @@ const deleting = ref(false);
 const deleteCandidate = ref(null);
 const preferencesSaving = ref(false);
 const error = ref('');
-const mutationStatus = ref(0);
+const mutationStatus = ref(0); const conflict = ref(false);
 const success = ref('');
 const errors = ref({});
 const activeTab = ref('general');
@@ -125,23 +129,34 @@ function membershipEndMin(role) {
   return shiftLocalDateTime(role.active_from, 1);
 }
 
+const draft = useUnsavedChanges(() => [user.value, roles.value], () => formMode.value, () => t('ui.discard_unsaved_changes'));
+
+const beginListRead = useLatestAdminRead();
+const listFailed = ref(false);
+
 async function loadUsers() {
+  const read = beginListRead();
+  listFailed.value = false;
   loading.value = true;
   error.value = '';
   const query = new URLSearchParams({ page: String(page.value), per_page: String(pageSize.value) });
 
   try {
-    const response = await fetch(`/admin/users/data?${query}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.message || 'Unable to load users.');
+    const response = await read.request(`/admin/users/data?${query}`);
+    if (!read.current()) return;
+    const payload = response.payload;
+    if (!response.ok) throw new Error(payload.message || t('error.unable_to_load_users'));
+    applyAdminPagination(payload, page, pageSize);
     rows.value = Array.isArray(payload.data) ? payload.data : [];
     totalRows.value = Number.isFinite(payload.total) ? payload.total : 0;
     csrfToken.value = payload.csrf_token || '';
     if (Array.isArray(payload.visible_columns) && payload.visible_columns.includes('actions')) visibleColumns.value = payload.visible_columns;
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to load users.';
+    if (!read.current()) return;
+    listFailed.value = true;
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_users');
   } finally {
-    loading.value = false;
+    if (read.current()) loading.value = false;
   }
 }
 
@@ -149,15 +164,16 @@ async function loadUser() {
   loading.value = true;
   error.value = '';
   try {
-    const response = await fetch(`/admin/users/data/${editId.value}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.message || 'Unable to load user.');
+    const response = await requestAdmin(`/admin/users/data/${editId.value}`);
+    const payload = response.payload;
+    if (!response.ok) throw new Error(payload.message || t('error.unable_to_load_user'));
     user.value = userFromPayload(payload.user || {});
     actions.value = payload.actions || {};
     roles.value = Array.isArray(payload.roles) ? payload.roles.map(roleFromPayload) : [];
     csrfToken.value = payload.csrf_token || '';
+    draft.markSaved();
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to load user.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_user');
   } finally {
     loading.value = false;
   }
@@ -167,13 +183,14 @@ async function loadRoleOptions() {
   loading.value = true;
   error.value = '';
   try {
-    const response = await fetch('/admin/users/role-options', { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.message || 'Unable to load roles.');
+    const response = await requestAdmin('/admin/users/role-options');
+    const payload = response.payload;
+    if (!response.ok) throw new Error(payload.message || t('error.unable_to_load_roles'));
     roles.value = Array.isArray(payload.roles) ? payload.roles.map(roleFromPayload) : [];
     csrfToken.value = payload.csrf_token || '';
+    draft.markSaved();
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to load roles.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_roles');
   } finally {
     loading.value = false;
   }
@@ -187,12 +204,12 @@ async function saveColumnPreferences(next) {
   body.append('_token', csrfToken.value);
   body.append('visible_columns', JSON.stringify(visibleColumns.value));
   try {
-    const response = await fetch('/admin/users/preferences', { method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin' });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.message || 'Unable to save column preferences.');
+    const response = await requestAdmin('/admin/users/preferences', { method: 'POST', body });
+    const payload = response.payload;
+    if (!response.ok) throw new Error(payload.message || t('error.unable_to_save_column_preferences'));
   } catch (exception) {
     visibleColumns.value = previous;
-    error.value = exception instanceof Error ? exception.message : 'Unable to save column preferences.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_save_column_preferences');
   } finally {
     preferencesSaving.value = false;
   }
@@ -213,7 +230,7 @@ function backToUsers() {
 async function saveUser() {
   if (loading.value || saving.value || !canSave.value) return;
   saving.value = true;
-  mutationStatus.value = 0;
+  mutationStatus.value = 0; conflict.value = false;
   error.value = '';
   success.value = '';
   errors.value = {};
@@ -241,25 +258,28 @@ async function saveUser() {
   const endpoint = editing.value ? `/admin/users/data/${user.value.id}` : '/admin/users/data';
 
   try {
-    const response = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin' });
-    const payload = await response.json().catch(() => ({}));
+    const response = await requestAdmin(endpoint, { method: 'POST', body });
+    const payload = response.payload;
     if (!response.ok) {
       mutationStatus.value = response.status;
+      conflict.value = response.code === 'revision_conflict';
       if (response.status === 422) {
         errors.value = payload.errors || {};
-        if (Object.keys(errors.value).some((field) => field === 'roles' || field.startsWith('roles.'))) activeTab.value = 'roles';
+        activeTab.value = Object.keys(errors.value).some((field) => field === 'roles' || field.startsWith('roles.')) ? 'roles' : 'general';
+        void focusFormError(document.getElementById('users-user-form'));
       }
-      throw new Error(payload.message || 'Unable to save user.');
+      throw new Error(payload.message || t('error.unable_to_save_user'));
     }
     user.value = userFromPayload(payload.user || {});
     actions.value = payload.actions || {};
     roles.value = Array.isArray(payload.roles) ? payload.roles.map(roleFromPayload) : roles.value;
-    success.value = payload.message || 'User saved successfully.';
+    draft.markSaved();
+    success.value = payload.message || t('ui.user_saved_successfully');
     if (!editing.value) {
       window.location.assign(actions.value.temporary_password ? `/admin/users/${user.value.id}/edit` : '/admin/users');
     }
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to save user.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_save_user');
   } finally {
     saving.value = false;
   }
@@ -272,12 +292,17 @@ async function deleteUser(value) {
   body.append('_token', csrfToken.value);
   body.append('access_revision', value.access_revision);
   try {
-    const response = await fetch(`/admin/users/data/${value.id}/delete`, { method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin' });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.message || 'Unable to delete user.');
+    const response = await requestAdmin(`/admin/users/data/${value.id}/delete`, { method: 'POST', body });
+    const payload = response.payload;
+    if (!response.ok) {
+      mutationStatus.value = response.status;
+      conflict.value = response.code === 'revision_conflict';
+      deleteCandidate.value = null;
+      throw new Error(payload.message || t('error.unable_to_delete_user'));
+    }
     window.location.assign('/admin/users');
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to delete user.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_delete_user');
   } finally {
     deleting.value = false;
   }
@@ -290,9 +315,9 @@ function closeCredentialAction() {
 }
 
 async function updateCredentials() {
-  if (saving.value) return;
+  if (saving.value || !draft.allowDiscard()) return;
   saving.value = true;
-  mutationStatus.value = 0;
+  mutationStatus.value = 0; conflict.value = false;
   error.value = '';
   const action = credentialAction.value;
   const body = new FormData();
@@ -307,53 +332,82 @@ async function updateCredentials() {
   closeCredentialAction();
 
   try {
-    const response = await fetch(`/admin/users/data/${user.value.id}/${action}`, {
-      method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin',
+    const response = await requestAdmin(`/admin/users/data/${user.value.id}/${action}`, {
+      method: 'POST', body,
     });
-    const payload = await response.json();
+    const payload = response.payload;
     if (!response.ok) {
       mutationStatus.value = response.status;
-      throw new Error(payload.message || 'Unable to update access.');
+      conflict.value = response.code === 'revision_conflict';
+      throw new Error(payload.message || t('error.unable_to_update_access'));
     }
     await loadUser();
     success.value = payload.message;
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : 'Unable to update access.';
+    error.value = exception instanceof Error ? exception.message : t('error.unable_to_update_access');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function inviteUser() {
+  if (saving.value || loading.value || !actions.value.invite) return;
+  saving.value = true;
+  error.value = '';
+  success.value = '';
+  conflict.value = false;
+  mutationStatus.value = 0;
+  const body = new FormData();
+  body.set('access_revision', String(user.value.access_revision));
+  try {
+    const response = await requestAdmin(`/admin/users/data/${user.value.id}/invite`, { method: 'POST', body });
+    if (!response.ok) {
+      mutationStatus.value = response.status;
+      conflict.value = response.code === 'revision_conflict';
+      throw new Error(response.payload.message || t('error.unable_to_request_an_invitation'));
+    }
+    success.value = response.payload.message || t('ui.invitation_queued_for_delivery');
+  } catch (failure) {
+    error.value = failure instanceof Error ? failure.message : t('error.unable_to_request_an_invitation');
   } finally {
     saving.value = false;
   }
 }
 
 function reloadCurrentPage() {
-  window.location.reload();
+  if (!draft.allowDiscard()) return;
+  if (formMode.value) void loadUser();
+  else void loadUsers();
+  conflict.value = false;
 }
 
 watch([page, pageSize], loadUsers);
 onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()) : loadUsers()));
+const dialogTrigger = shallowRef(null);
 </script>
 
 <template>
   <div class="users-screen">
     <AppConfirmDialog
       :open="Boolean(credentialAction)"
-      :title="credentialAction === 'temporary-password' ? 'Set a temporary password' : 'Change superadministrator membership'"
-      :description="credentialAction === 'temporary-password' ? 'The user must choose a new password before using protected features.' : 'This changes system access and signs the user out.'"
+      :title="credentialAction === 'temporary-password' ? t('ui.set_a_temporary_password') : t('ui.change_superadministrator_membership')"
+      :description="credentialAction === 'temporary-password' ? t('ui.the_user_must_choose_a_new_password_before') : t('ui.this_changes_system_access_and_signs_the_user')"
       :disabled="credentialAction === 'temporary-password' && (!temporaryPassword || temporaryPassword !== temporaryConfirmation)"
       @update:open="!$event && closeCredentialAction()"
       @confirm="updateCredentials"
     >
       <template v-if="credentialAction === 'temporary-password'">
-        <label for="temporary-password">Temporary password</label>
+        <label for="temporary-password">{{ t('ui.temporary_password') }}</label>
         <AppInput id="temporary-password" v-model="temporaryPassword" type="password" autocomplete="new-password" />
-        <label for="confirm-temporary-password">Confirm temporary password</label>
+        <label for="confirm-temporary-password">{{ t('ui.confirm_temporary_password') }}</label>
         <AppInput id="confirm-temporary-password" v-model="temporaryConfirmation" type="password" autocomplete="new-password" />
       </template>
     </AppConfirmDialog>
     <AppConfirmDialog
-      :open="Boolean(deleteCandidate)"
-      title="Delete user?"
-      :description="deleteCandidate ? `The user “${deleteCandidate.username}” will be deleted.` : ''"
-      confirm-label="Delete"
+      :open="Boolean(deleteCandidate)" :return-focus="() => dialogTrigger"
+      :title="t('ui.delete_user')"
+      :description="deleteCandidate ? t('ui.the_user_username_will_be_deleted', { username: deleteCandidate.username }) : ''"
+      :confirm-label="t('ui.delete')"
       confirm-variant="danger"
       :loading="deleting"
       :disabled="deleting"
@@ -362,23 +416,24 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
       @confirm="deleteUser(deleteCandidate)"
     />
     <Teleport v-if="formMode" to="#admin-page-actions">
-      <CmButton type="submit" form="users-user-form" :loading="saving" :disabled="loading || deleting || !canSave">{{ saving ? 'Saving...' : 'Save user' }}</CmButton>
-      <CmButton v-if="actions.temporary_password" variant="secondary" :disabled="saving" @click="credentialAction = 'temporary-password'">Set temporary password</CmButton>
+      <CmButton type="submit" form="users-user-form" :loading="saving" :disabled="loading || deleting || !canSave">{{ saving ? t('ui.saving') : t('ui.save_user') }}</CmButton>
+      <CmButton v-if="actions.temporary_password" variant="secondary" :disabled="saving" @click="credentialAction = 'temporary-password'">{{ t('ui.set_temporary_password') }}</CmButton>
+      <CmButton v-if="actions.invite" variant="secondary" :disabled="saving || loading" @click="inviteUser">{{ t('ui.send_invitation') }}</CmButton>
       <CmButton v-if="actions.manage_superadministrator" variant="secondary" :disabled="saving || !canChangeSystemMembership" @click="credentialAction = 'superadministrator'">
-        {{ actions.superadministrator ? 'Revoke superadministrator' : 'Grant superadministrator' }}
+        {{ actions.superadministrator ? t('ui.revoke_superadministrator') : t('ui.grant_superadministrator') }}
       </CmButton>
-      <CmButton variant="secondary" :disabled="saving || deleting" @click="backToUsers">Back</CmButton>
+      <CmButton variant="secondary" :disabled="saving || deleting" @click="backToUsers">{{ t('ui.back') }}</CmButton>
     </Teleport>
     <Teleport v-else-if="can('users.create')" to="#admin-page-actions">
-      <CmButton variant="primary" :disabled="loading || saving" @click="newUser">New user</CmButton>
+      <CmButton variant="primary" :disabled="loading || saving" @click="newUser">{{ t('ui.new_user') }}</CmButton>
     </Teleport>
 
-    <CmAlert v-if="error" tone="danger" title="Users">
+    <CmAlert v-if="error" tone="danger" :title="t('ui.users')">
       {{ error }}
-      <a v-if="mutationStatus === 401" href="/admin/login">Sign in again</a>
-      <CmButton v-if="mutationStatus === 409" variant="secondary" @click="reloadCurrentPage">Reload user</CmButton>
+      <a v-if="mutationStatus === 401" href="/admin/login">{{ t('ui.sign_in_again') }}</a>
+      <CmButton v-if="conflict" variant="secondary" @click="reloadCurrentPage">{{ t('ui.reload_user') }}</CmButton>
     </CmAlert>
-    <CmAlert v-if="success" tone="success" title="Users">
+    <CmAlert v-if="success" tone="success" :title="t('ui.users')">
       {{ success }}
     </CmAlert>
 
@@ -390,12 +445,12 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
         row-key="id"
         striped
         column-dividers
-        :loading="loading"
+        :loading="loading" :failed="listFailed"
         pagination
         :page="page"
         :page-size="pageSize"
         :total-rows="totalRows"
-        empty-text="No users found"
+        :empty-text="t('ui.no_users_found')"
         @update:page="page = $event"
         @update:page-size="pageSize = $event"
       >
@@ -409,14 +464,14 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
           />
         </template>
         <template #cell-actions="{ row }">
-          <AppDropdown v-if="canEdit || row.actions?.delete" placement="bottom-start">
+          <AppDropdown :label="t('ui.actions')" v-if="canEdit || row.actions?.delete" placement="bottom-start">
             <template #trigger>
-              <AppIconButton :icon="bars" variant="ghost" size="sm" :aria-label="`Actions for ${row.username}`" :title="`Actions for ${row.username}`" />
+              <AppIconButton :icon="bars" variant="ghost" size="sm" :aria-label="t('ui.actions_for_username', { username: row.username })" :title="t('ui.actions_for_username', { username: row.username })" />
             </template>
-            <AppMenu>
-              <AppMenuItem v-if="canEdit" label="Edit" :icon="pencil" @select="editUser(row)" />
-              <AppMenuItem v-if="row.actions?.delete" label="Delete" :icon="trash" tone="danger" @select="deleteCandidate = row" />
-            </AppMenu>
+
+              <AppMenuItem v-if="canEdit" :label="t('ui.edit')" :icon="pencil" @select="editUser(row)" />
+              <AppMenuItem v-if="row.actions?.delete" :label="t('ui.delete')" :icon="trash" tone="danger" @select="dialogTrigger = $event; deleteCandidate = row" />
+
           </AppDropdown>
         </template>
         <template #cell-username="{ row }">
@@ -424,7 +479,7 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
           <span v-else>{{ row.username }}</span>
         </template>
         <template #cell-is_active="{ value }">
-          <span :class="['users-screen__status', { 'users-screen__status--active': value }]">{{ value ? 'Yes' : 'No' }}</span>
+          <span :class="['users-screen__status', { 'users-screen__status--active': value }]">{{ value ? t('ui.yes') : t('ui.no') }}</span>
         </template>
         <template #cell-created_at="{ value }">{{ formatDateTime(value) }}</template>
         <template #cell-updated_at="{ value }">{{ formatDateTime(value) }}</template>
@@ -433,31 +488,32 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
 
     <form id="users-user-form" v-else class="users-screen__form" novalidate @submit.prevent="saveUser">
       <CmCard>
-        <CmTabs id="user-form-tabs" v-model="activeTab" :items="userFormTabs">
+        <CmTabs id="user-form-tabs" v-model="activeTab" :items="userFormTabs" :scroll-controls="false">
           <template #panel="{ activeValue }">
             <AppFormLayout v-if="activeValue === 'general'" mode="responsive" label-width="minmax(14rem, 25%)">
-          <CmField class="users-screen__active-field" label="Active">
+          <CmField class="users-screen__active-field" :label="t('ui.active')">
             <template #default="{ controlId }"><CmCheckbox :id="controlId" v-model="user.is_active" :disabled="saving || (editing && (!actions.edit_status))" /></template>
           </CmField>
-          <CmField class="users-screen__activity-field" label="Active from" :error="firstError('active_from')">
+          <CmField class="users-screen__activity-field" :label="t('ui.active_from')" :error="firstError('active_from')">
             <template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="user.active_from" type="datetime-local" :max="activeFromMax" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || (editing && (!actions.edit_status || actions.superadministrator))" /></template>
           </CmField>
-          <CmField class="users-screen__activity-field" label="Active until" :error="firstError('active_until')">
+          <CmField class="users-screen__activity-field" :label="t('ui.active_until')" :error="firstError('active_until')">
             <template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="user.active_until" type="datetime-local" :min="activeUntilMin" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || (editing && (!actions.edit_status || actions.superadministrator))" /></template>
           </CmField>
-          <CmField label="Username" :error="firstError('username')" required>
+          <CmField :label="t('ui.username')" :error="firstError('username')" required>
             <template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="user.username" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || (editing && (!actions.edit_identity))" required /></template>
           </CmField>
-          <CmField label="Email" :error="firstError('email')" required>
+          <CmField :label="t('ui.email')" :error="firstError('email')" required>
             <template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="user.email" type="email" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || (editing && (!actions.edit_identity))" required /></template>
           </CmField>
-          <p v-if="user.temporary_password">Password setup pending.</p>
+          <p v-if="user.temporary_password">{{ t('ui.password_setup_pending') }}</p>
+          <p v-if="editing">{{ user.email_verified ? t('ui.email_confirmed') : t('ui.email_unconfirmed') }}</p>
             </AppFormLayout>
             <div v-else-if="activeValue === 'roles'" class="users-screen__roles">
-              <CmAlert v-if="firstError('roles')" tone="danger" title="Roles">{{ firstError('roles') }}</CmAlert>
-              <AppDataTable :columns="roleColumns" :rows="roles" row-key="id" striped column-dividers empty-text="No roles available">
+              <CmAlert v-if="firstError('roles')" tone="danger" :title="t('ui.roles')">{{ firstError('roles') }}</CmAlert>
+              <AppDataTable :columns="roleColumns" :rows="roles" row-key="id" striped column-dividers :empty-text="t('ui.no_roles_available')">
                 <template #cell-selected="{ row: role }">
-                  <CmCheckbox v-model="role.selected" :aria-label="`Select role ${role.name}`" :disabled="saving || role.locked" />
+                  <CmCheckbox v-model="role.selected" :aria-label="t('ui.select_role_name', { name: role.name })" :disabled="saving || role.locked" />
                 </template>
                 <template #cell-id="{ value }">
                   <span class="users-screen__role-id">{{ value }}</span>
@@ -465,20 +521,20 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
                 <template #cell-name="{ row: role }">
                   <div class="users-screen__role-name">
                     <a class="users-screen__role-link" :href="`/admin/roles/${role.id}/edit`">{{ role.name }}</a>
-                    <span v-if="!role.is_active" class="users-screen__role-inactive">Inactive</span>
+                    <span v-if="!role.is_active" class="users-screen__role-inactive">{{ t('ui.inactive') }}</span>
                   </div>
                 </template>
                 <template #cell-period="{ row: role }">
                   <div class="users-screen__role-period">
                     <CmField :error="firstError(`roles.${role.id}.active_from`)">
                       <template #default="{ controlId, describedBy, invalid }">
-                        <AppInput :id="controlId" v-model="role.active_from" type="datetime-local" :max="membershipStartMax(role)" aria-label="Membership starts at" size="sm" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.locked || !role.selected" />
+                        <AppInput :id="controlId" v-model="role.active_from" type="datetime-local" :max="membershipStartMax(role)" :aria-label="t('ui.membership_starts_at')" size="sm" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.locked || !role.selected" />
                       </template>
                     </CmField>
                     <span class="users-screen__role-period-separator" aria-hidden="true">—</span>
                     <CmField :error="firstError(`roles.${role.id}.active_until`)">
                       <template #default="{ controlId, describedBy, invalid }">
-                        <AppInput :id="controlId" v-model="role.active_until" type="datetime-local" :min="membershipEndMin(role)" aria-label="Membership ends at" size="sm" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.locked || !role.selected" />
+                        <AppInput :id="controlId" v-model="role.active_until" type="datetime-local" :min="membershipEndMin(role)" :aria-label="t('ui.membership_ends_at')" size="sm" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.locked || !role.selected" />
                       </template>
                     </CmField>
                   </div>
@@ -493,7 +549,7 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
 </template>
 
 <style scoped>
-.users-screen { display: grid; gap: var(--cm-space-6); }
+.users-screen { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cm-space-6); }
 .users-screen__status { color: var(--cm-color-text-muted); }
 .users-screen__status--active { color: var(--cm-color-status-success-subtle-foreground); }
 .users-screen__user-link { color: var(--cm-color-text-link); text-decoration: none; }

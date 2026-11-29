@@ -57,7 +57,7 @@
         "post-update-cmd": "@assets:ui",
         "test": [
             "@assets:ui",
-            "npm run build:admin",
+            "npm run build",
             "phpunit"
         ],
         "test:unit": "phpunit --testsuite unit",

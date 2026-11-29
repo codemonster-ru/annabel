@@ -69,7 +69,13 @@ class AdminPasswordResetController
             'email' => 'required|email',
         ]);
 
-        if ($this->mailer->available() && strlen($validated['email']) <= 254) {
+        if (!$this->mailer->available()) {
+            return $this->json([
+                'message' => 'Email recovery is unavailable. Contact your administrator.',
+                'code' => 'email_recovery_unavailable',
+            ], 503);
+        }
+        if (strlen($validated['email']) <= 254) {
             try {
                 $this->queue->submit($validated['email']);
             } catch (\Throwable) {

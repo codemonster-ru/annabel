@@ -1,5 +1,6 @@
 <?php
 
+use Codemonster\Cms\Modules\Admin\Controllers\AdminAccountEmailController;
 use Codemonster\Cms\Modules\Admin\Controllers\AdminAuthController;
 use Codemonster\Cms\Modules\Admin\Controllers\AdminCredentialsController;
 use Codemonster\Cms\Modules\Admin\Controllers\AdminPasswordResetController;
@@ -43,3 +44,29 @@ router()->post('/admin/confirm-password', [AdminCredentialsController::class, 'c
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'admin.access')
     ->middleware(AdminThrottle::class, 'confirm');
+
+router()->post('/admin/account/locale', [AdminCredentialsController::class, 'locale'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'admin.access');
+
+router()->post('/admin/users/data/{id}/invite', [AdminAccountEmailController::class, 'invite'])
+    ->where('id', '\\d+')
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'admin.access')
+    ->middleware(AdminThrottle::class, 'account-email-request');
+router()->post('/admin/account/verify-email', [AdminAccountEmailController::class, 'requestVerification'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'admin.access')
+    ->middleware(AdminThrottle::class, 'account-email-request');
+router()->get('/admin/invitation', [AdminAccountEmailController::class, 'invitation'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(AdminThrottle::class, 'account-email-view');
+router()->post('/admin/invitation', [AdminAccountEmailController::class, 'accept'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(AdminThrottle::class, 'account-email-consume');
+router()->get('/admin/verify-email', [AdminAccountEmailController::class, 'verification'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(AdminThrottle::class, 'account-email-view');
+router()->post('/admin/verify-email', [AdminAccountEmailController::class, 'verify'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(AdminThrottle::class, 'account-email-consume');

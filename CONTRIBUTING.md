@@ -27,8 +27,10 @@ local sibling sources and where framework integration belongs.
 - For public API changes, run `composer api:contract` and `composer api:snapshot`.
   For an intentional signature change, update the snapshot with
   `composer api:snapshot:update` and describe the migration in the pull request.
-- For CMS changes, use Node.js 22 as in [CI](./.github/workflows/tests.yml). Run
-  `composer install:cms`, `composer test:cms`, and `composer analyse:cms`.
+- For CMS changes, use Node.js 24.19.0 and npm 11.17.0, as pinned in the
+  [CMS toolchain](./applications/annabel-cms/.nvmrc) and checked in
+  [CI](./.github/workflows/tests.yml). Run `composer install:cms`,
+  `composer test:cms`, and `composer analyse:cms`.
   For changes that affect a starter application's boot or request flow, run
   `composer test:ecosystem`.
 

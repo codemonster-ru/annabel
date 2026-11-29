@@ -17,6 +17,8 @@ final class AuthenticatedUser
         public readonly int $authVersion = 0,
         public readonly bool $superadministrator = false,
         public readonly bool $temporaryPassword = false,
+        public readonly ?string $adminLocale = null,
+        public readonly bool $emailVerified = false,
     ) {
     }
 

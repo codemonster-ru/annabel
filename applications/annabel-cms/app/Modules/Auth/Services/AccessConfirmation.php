@@ -37,7 +37,9 @@ final class AccessConfirmation
             || ($record['version'] ?? null) !== $actor->authVersion || !is_int($record['time'] ?? null)
             || $record['time'] > $now || $now - $record['time'] >= $seconds
         ) {
-            throw new HttpException(403, 'Confirm your password before making this change.');
+            throw new HttpException(403, 'Confirm your password before making this change.', [
+                'X-Annabel-Error-Code' => 'recent_confirmation_required',
+            ]);
         }
     }
 }

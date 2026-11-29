@@ -78,6 +78,8 @@ final class AccessState
             $user->auth_version,
             $system,
             $user->temporary_password,
+            $user->admin_locale,
+            $user->email_verified_at !== null,
         );
     }
 }

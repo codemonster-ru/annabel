@@ -139,6 +139,9 @@ composer analyse:cms
 The public CMS manifest uses stable Packagist constraints. Its
 `composer.dev.json` is reserved for monorepo development.
 
+See the [CMS architecture documentation](docs/cms-architecture.md) for the
+architecture baseline, audit, registers, and development roadmap.
+
 ## Docker
 
 Build and start the complete monorepo development stack:

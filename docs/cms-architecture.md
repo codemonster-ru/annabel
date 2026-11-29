@@ -1,18 +1,31 @@
 # Annabel CMS Architecture
 
+This page describes the current implementation. The
+[architecture baseline](cms/architecture-baseline.md) records the approved
+direction for future work.
+
+- [Architecture audit, 28 November 2026](cms/architecture-audit-2026-11-28.md)
+- [Security register](cms/security-register.md)
+- [Technical debt register](cms/technical-debt-register.md)
+- [Standards registry](cms/standards-registry.md)
+- [Development roadmap](cms/development-roadmap.md)
+
 ## Module Lifecycle
 
 Every directory under `applications/annabel-cms/app/Modules` must contain a
 `module.php` manifest. The module manager performs the following deterministic
 lifecycle:
 
-1. Discover and validate manifests.
-2. Remove explicitly disabled modules.
+1. Discover modules, load their PHP manifests, and validate the returned data.
+2. Apply explicit exclusions and, when registry state is available, filter
+   non-system modules by their installation and enabled state.
 3. Resolve and sort dependencies.
-4. Register view namespaces.
-5. Register service providers.
-6. Register routes.
-7. Boot service providers.
+4. Register database paths and view namespaces.
+5. Register service providers and routes.
+6. Boot service providers.
+
+See [S3 in the security register](cms/security-register.md#s3-module-discovery-and-registry-failure)
+for discovery and registry failure behavior.
 
 A minimal manifest:
 
@@ -68,10 +81,10 @@ warnings or stale filenames.
 
 ## Horizontal Scaling
 
-File sessions are suitable for one application node. Multi-node deployments
-must use `SESSION_DRIVER=redis` so authentication and CSRF state are shared. The
-application remains stateless apart from the configured database and session
-backend.
+File sessions are suitable for one application node. `SESSION_DRIVER=redis`
+shares authentication and CSRF session state across nodes. Setup also uses a
+local installation marker, so a multi-node deployment must account for that
+state separately. See the [deployment decision](cms/architecture-baseline.md#open-decisions).
 
 The default file driver stores data in `storage/sessions`. The container
 entrypoint creates this directory for the PHP-FPM user. Do not share a global

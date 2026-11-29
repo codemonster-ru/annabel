@@ -49,8 +49,10 @@ final class DatabaseTarget
      * @return array<int, mixed> */
     public static function tls(string $ca): array
     {
-        if (defined('Pdo\\Mysql::ATTR_SSL_CA')) {
-            return [\Pdo\Mysql::ATTR_SSL_CA => $ca, \Pdo\Mysql::ATTR_SSL_VERIFY_SERVER_CERT => true];
+        $caAttribute = 'Pdo\\Mysql::ATTR_SSL_CA';
+        $verifyAttribute = 'Pdo\\Mysql::ATTR_SSL_VERIFY_SERVER_CERT';
+        if (defined($caAttribute) && defined($verifyAttribute)) {
+            return [(int) constant($caAttribute) => $ca, (int) constant($verifyAttribute) => true];
         }
 
         return [PDO::MYSQL_ATTR_SSL_CA => $ca, PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true];

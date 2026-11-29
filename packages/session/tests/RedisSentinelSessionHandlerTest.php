@@ -74,6 +74,14 @@ class RedisSentinelSessionTestClient
         return true;
     }
 
+    public function hSet(string $key, string $field, string $value): int
+    {
+        $this->calls[] = ['hSet', $key, $field, $value];
+        $this->store[$key] = [$field => $value];
+
+        return 1;
+    }
+
     public function del(string $key): int
     {
         $this->calls[] = ['del', $key];

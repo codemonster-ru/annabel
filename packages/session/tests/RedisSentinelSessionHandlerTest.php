@@ -45,7 +45,17 @@ class RedisSentinelSessionTestClient
     {
         $this->calls[] = ['get', $key];
 
-        return $this->store[$key] ?? null;
+        return $this->store[$key] ?? false;
+    }
+
+    public function clearLastError(): bool
+    {
+        return true;
+    }
+
+    public function getLastError(): ?string
+    {
+        return null;
     }
 
     public function set(string $key, mixed $value, mixed $options = null): \Redis|string|bool

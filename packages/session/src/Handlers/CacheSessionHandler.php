@@ -70,11 +70,9 @@ class CacheSessionHandler implements SessionHandlerInterface
 
     public function destroy(string $id): bool
     {
-        $this->retry(function () use ($id) {
+        return $this->retry(function () use ($id) {
             return $this->cache->delete($this->prefix . $id);
-        });
-
-        return true;
+        }) === true;
     }
 
     public function gc(int $max_lifetime): int|false

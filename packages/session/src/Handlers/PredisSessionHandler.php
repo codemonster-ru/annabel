@@ -44,7 +44,11 @@ class PredisSessionHandler implements SessionHandlerInterface
             return $this->client->get($this->prefix . $id);
         });
 
-        return is_string($value) ? $value : '';
+        if ($value === null) {
+            return '';
+        }
+
+        return is_string($value) ? $value : false;
     }
 
     public function write(string $id, string $data): bool
@@ -66,11 +70,9 @@ class PredisSessionHandler implements SessionHandlerInterface
 
     public function destroy(string $id): bool
     {
-        $this->retry(function () use ($id) {
+        return is_int($this->retry(function () use ($id) {
             return $this->client->del([$this->prefix . $id]);
-        });
-
-        return true;
+        }));
     }
 
     public function gc(int $max_lifetime): int|false

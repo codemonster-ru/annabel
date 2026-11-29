@@ -29,6 +29,21 @@ Standalone package documentation:
 Annabel framework documentation:
 [Annabel getting started guide](https://docs.codemonster.net/annabel/getting-started)
 
+## Session lifecycle
+
+`Store::regenerateId()` keeps the session data and removes the old record by
+default. Pass `false` to retain the old record. `Store::invalidate()` always
+clears the data and requires the old record to be removed. A replacement cookie
+is sent after its record is written. Applications that require logout to win
+against concurrent requests must serialize the full session lifecycle per
+incoming ID. File replacement and individual Redis commands are atomic.
+
+Custom handlers should return an empty string for an absent session and `false`
+for a failed read, write, or deletion. Failed operations fail the request when
+their exception reaches the application boundary. Malformed or undecryptable
+payloads raise `UnreadableSession`, which extends `RuntimeException`. A record
+successfully decrypted with a previous key is rewritten using the primary key.
+
 ## Support and contributing
 
 Read the [contribution guide](https://github.com/codemonster-ru/annabel/blob/main/CONTRIBUTING.md) before proposing a change. Report vulnerabilities through the [security policy](https://github.com/codemonster-ru/annabel/blob/main/SECURITY.md).

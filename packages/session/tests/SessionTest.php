@@ -3,6 +3,7 @@
 use Codemonster\Session\Handlers\ArraySessionHandler;
 use Codemonster\Session\Session;
 use Codemonster\Session\Store;
+use Codemonster\Session\UnreadableSession;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
 
@@ -18,7 +19,6 @@ final class SessionTest extends TestCase
     {
         $reflection = new \ReflectionClass(Session::class);
         $property = $reflection->getProperty('store');
-        $property->setAccessible(true);
         $property->setValue(null, null);
     }
 
@@ -26,8 +26,6 @@ final class SessionTest extends TestCase
     {
         $reflection = new \ReflectionClass($store);
         $property = $reflection->getProperty('id');
-        $property->setAccessible(true);
-
         $id = $property->getValue($store);
         $this->assertIsString($id);
 
@@ -79,8 +77,6 @@ final class SessionTest extends TestCase
 
         $reflection = new \ReflectionClass(Session::class);
         $property = $reflection->getProperty('store');
-        $property->setAccessible(true);
-
         $this->assertNull($property->getValue());
     }
 
@@ -96,7 +92,8 @@ final class SessionTest extends TestCase
 
     public function testRegenerateRotatesIdAndKeepsData(): void
     {
-        Session::start('array');
+        $handler = new ArraySessionHandler();
+        Session::start(customHandler: $handler);
         Session::put('user', 'Vasya');
 
         $store = Session::store();
@@ -109,6 +106,23 @@ final class SessionTest extends TestCase
 
         $this->assertNotSame($firstId, $secondId);
         $this->assertSame('Vasya', Session::get('user'));
+        $this->assertSame('', $handler->read($firstId));
+        $this->assertSame('{"user":"Vasya"}', $handler->read($secondId));
+    }
+
+    public function testRegenerateCanKeepTheOldRecord(): void
+    {
+        $handler = new ArraySessionHandler();
+        $store = new Store($handler);
+        $store->put('value', 42);
+        $oldId = $this->getStoreId($store);
+
+        $store->regenerateId(destroyOld: false);
+
+        $newId = $this->getStoreId($store);
+        $this->assertNotSame($oldId, $newId);
+        $this->assertSame('{"value":42}', $handler->read($oldId));
+        $this->assertSame('{"value":42}', $handler->read($newId));
     }
 
     public function testInvalidateRotatesIdAndClearsData(): void
@@ -128,6 +142,32 @@ final class SessionTest extends TestCase
         $this->assertSame([], Session::all());
         $this->assertSame('', $handler->read($firstId));
         $this->assertNotSame('', $handler->read($secondId));
+    }
+
+    public function testInvalidateUsesItsOwnRotationWhenRegenerateIdIsOverridden(): void
+    {
+        $handler = new ArraySessionHandler();
+        $store = new class ($handler) extends Store {
+            public int $regenerations = 0;
+
+            public function regenerateId(bool $destroyOld = true): void
+            {
+                $this->regenerations++;
+                parent::regenerateId($destroyOld);
+            }
+        };
+        $store->regenerateId();
+        $store->put('value', 42);
+        $oldId = $this->getStoreId($store);
+
+        $store->invalidate();
+        $store->put('fresh', true);
+
+        $newId = $this->getStoreId($store);
+        $this->assertSame(1, $store->regenerations);
+        $this->assertNotSame($oldId, $newId);
+        $this->assertSame('', $handler->read($oldId));
+        $this->assertSame('{"fresh":true}', $handler->read($newId));
     }
 
     public function testInvalidCookieIdIsRejected(): void
@@ -164,7 +204,6 @@ final class SessionTest extends TestCase
 
             $reflection = new \ReflectionClass($store);
             $property = $reflection->getProperty('cookieOptions');
-            $property->setAccessible(true);
 
             $options = $property->getValue($store);
             $this->assertIsArray($options);
@@ -182,7 +221,6 @@ final class SessionTest extends TestCase
 
         $reflection = new \ReflectionClass($store);
         $property = $reflection->getProperty('cookieOptions');
-        $property->setAccessible(true);
 
         $options = $property->getValue($store);
         $this->assertIsArray($options);
@@ -465,6 +503,150 @@ final class SessionTest extends TestCase
 
         $store4 = new Store($handler, $id, [], ['key' => $oldKey]);
         $store4->start();
+    }
+
+    public function testReadingWithPreviousKeyReencryptsForTheNewKey(): void
+    {
+        if (!extension_loaded('sodium')) {
+            $this->markTestSkipped('ext-sodium is required for encryption.');
+        }
+        $handler = new ArraySessionHandler();
+        $old = bin2hex(random_bytes(32));
+        $new = bin2hex(random_bytes(32));
+        $id = bin2hex(random_bytes(16));
+        $original = new Store($handler, $id, [], ['key' => $old]);
+        $original->put('user', 42);
+
+        (new Store($handler, $id, [], ['key' => $new, 'previous_keys' => [$old]]))->start();
+        $reopened = new Store($handler, $id, [], ['key' => $new]);
+        $reopened->start();
+        self::assertSame(42, $reopened->get('user'));
+
+        $this->expectException(UnreadableSession::class);
+        (new Store($handler, $id, [], ['key' => $old]))->start();
+    }
+
+    public function testFailedHandlerWriteCannotSucceedSilently(): void
+    {
+        $handler = new class () extends ArraySessionHandler {
+            public function write(string $id, string $data): bool
+            {
+                return false;
+            }
+        };
+
+        $store = new Store($handler);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Unable to persist session data.');
+        $store->regenerateId();
+    }
+
+    public function testInvalidateStopsBeforeWritingWhenTheOldRecordCannotBeRemoved(): void
+    {
+        $handler = new class () extends ArraySessionHandler {
+            public int $writes = 0;
+
+            public function write(string $id, string $data): bool
+            {
+                $this->writes++;
+
+                return parent::write($id, $data);
+            }
+
+            public function destroy(string $id): bool
+            {
+                return false;
+            }
+        };
+        $store = new Store($handler);
+        $store->put('value', 42);
+        $oldId = $this->getStoreId($store);
+
+        try {
+            $store->invalidate();
+            self::fail('Invalidation must report a failed deletion.');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Unable to invalidate the previous session ID.', $error->getMessage());
+        }
+
+        self::assertSame(1, $handler->writes);
+        self::assertSame($oldId, $this->getStoreId($store));
+    }
+
+    public function testFailedReplacementWriteCannotRestoreTheInvalidatedId(): void
+    {
+        $handler = new class () extends ArraySessionHandler {
+            public bool $failWrites = false;
+
+            public function write(string $id, string $data): bool
+            {
+                return !$this->failWrites && parent::write($id, $data);
+            }
+        };
+        $store = new Store($handler);
+        $store->put('value', 42);
+        $oldId = $this->getStoreId($store);
+        $handler->failWrites = true;
+
+        try {
+            $store->invalidate();
+            self::fail('Invalidation must report a failed replacement write.');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Unable to persist session data.', $error->getMessage());
+        }
+
+        $handler->failWrites = false;
+        $store->put('fresh', true);
+
+        self::assertSame('', $handler->read($oldId));
+        self::assertSame('{"fresh":true}', $handler->read($this->getStoreId($store)));
+    }
+
+    public function testHandlerReadFailureIsReportedSeparatelyFromInvalidData(): void
+    {
+        $handler = new class () extends ArraySessionHandler {
+            public function read(string $id): string|false
+            {
+                return false;
+            }
+        };
+        $store = new Store($handler);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Unable to read session data.');
+        $store->start();
+    }
+
+    public function testStartPreservesAnExceptionFromAnOverriddenDecoder(): void
+    {
+        $handler = new ArraySessionHandler();
+        $store = new class ($handler) extends Store {
+            protected function decryptPayload(string $payload): string
+            {
+                throw new \UnexpectedValueException('Custom decoder failure.');
+            }
+        };
+        $store->put('value', 42);
+
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Custom decoder failure.');
+        $store->start();
+    }
+
+    public function testInvalidJsonPreservesTheRuntimeExceptionContract(): void
+    {
+        $handler = new ArraySessionHandler();
+        $store = new Store($handler);
+        $handler->write($this->getStoreId($store), '{');
+
+        try {
+            $store->start();
+            self::fail('An invalid payload must be rejected.');
+        } catch (\RuntimeException $error) {
+            self::assertInstanceOf(UnreadableSession::class, $error);
+            self::assertSame('Invalid session payload.', $error->getMessage());
+            self::assertInstanceOf(\JsonException::class, $error->getPrevious());
+        }
     }
 
     public function testPlaintextIsMigratedWhenAllowed(): void

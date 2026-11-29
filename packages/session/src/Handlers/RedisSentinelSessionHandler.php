@@ -67,10 +67,13 @@ class RedisSentinelSessionHandler implements SessionHandlerInterface
     public function read(string $id): string|false
     {
         $value = $this->retry(function () use ($id) {
-            return $this->redis->get($this->prefix . $id);
+            $this->redis->clearLastError();
+            $value = $this->redis->get($this->prefix . $id);
+
+            return $value === false && $this->redis->getLastError() === null ? '' : $value;
         });
 
-        return is_string($value) ? $value : '';
+        return is_string($value) ? $value : false;
     }
 
     public function write(string $id, string $data): bool
@@ -92,11 +95,9 @@ class RedisSentinelSessionHandler implements SessionHandlerInterface
 
     public function destroy(string $id): bool
     {
-        $this->retry(function () use ($id) {
+        return is_int($this->retry(function () use ($id) {
             return $this->redis->del($this->prefix . $id);
-        });
-
-        return true;
+        }));
     }
 
     public function gc(int $max_lifetime): int|false

@@ -34,6 +34,14 @@ final class CacheSessionHandlerTest extends TestCase
         $handler = new CacheSessionHandler($cache, 'sess_', 0, 1, 0);
         $this->assertTrue($handler->write('abc', 'value'));
     }
+
+    public function testDestroyReportsCacheFailure(): void
+    {
+        $cache = $this->createMock(CacheInterface::class);
+        $cache->expects($this->once())->method('delete')->with('sess_abc')->willReturn(false);
+
+        $this->assertFalse((new CacheSessionHandler($cache))->destroy('abc'));
+    }
 }
 
 /**

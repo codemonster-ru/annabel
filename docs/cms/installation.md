@@ -65,6 +65,10 @@ uses published Session `v2.2.0`. The extracted candidate passed Composer
 platform checks on PHP 8.4.28 and 8.5.13. Its full Web profile used PHP-FPM
 8.5.13 with MySQL 8.4.13/InnoDB. [Exact lock and acceptance record](security-hardening.md#local-acceptance-record)
 
+The tracked CMS production lock pins UI Razor `v2.0.0` and keeps the same
+effective minimum of PHP 8.4.1. Install from that lock. Qualify any alternate
+lock independently against the intended PHP version.
+
 ## Generate a permission
 
 Open the shipped [offline permission tool](../../applications/annabel-cms/tools/setup-permission.html)
@@ -238,6 +242,15 @@ it against a second independent build. Test from a fresh extraction with only PH
 the HTTP server and MySQL on the deployment machine.
 Run `composer check-platform-reqs --no-dev` against the installed packages
 on the intended PHP runtime in the build or acceptance environment.
+
+Publish the full UI Razor asset set with `php bin/publish-code-monster-ui-assets`
+as the operator while staging each fresh release. Serve `public/css/` and
+`public/vendor/codemonster-ui/` from that release. Use `text/css` for CSS,
+`font/woff2` for WOFF2 and `application/javascript` for `.mjs`. Retain the
+previous directory intact. Under maintenance, switch the web root and
+PHP-FPM together, use fresh private Razor caches and restart workers. To roll
+back, select the previous release with its matching database backup,
+configuration and private installation state, then restart PHP-FPM again.
 
 Stage 3 migrations add revision columns to Pages and Settings and create
 account email state. Apply these migrations during the existing closed

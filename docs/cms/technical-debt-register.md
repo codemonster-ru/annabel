@@ -36,6 +36,13 @@ The sample measures local resolver work with the container filesystem cache
 in its ordinary state. Stage 5 still needs a cold-cache and PHP-FPM request
 budget. Manifest and bundle integrity checks remain active.
 
+The stage 4 asset publisher delivers one verified UI Razor cohort in each
+release. Stage 5 still needs a common policy for publisher ownership,
+dependency and URL resolution, cache lifetime across release switches,
+missing or corrupt assets, and rollback. D4 remains open. Measure cold and
+warm PHP-FPM requests and the delivered CSS, fonts and ESM before setting
+budgets. [Stage 4 evidence](ui-razor-2-acceptance.md)
+
 ## Development verification follow-ups
 
 - **Resolved locally — refresh CMS development dependencies.** The earlier

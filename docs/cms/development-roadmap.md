@@ -65,6 +65,11 @@ Production qualification remains specific to the deployment host.
 
 ## 4. CodeMonster UI Razor 2.0
 
+**CLOSED for the locally qualified profile.** Published UI Razor `v2.0.0`
+passed clean Composer consumption and CMS deployment and rollback acceptance.
+The [acceptance record](ui-razor-2-acceptance.md) records both distribution
+digests, regression evidence, and the remaining commercial hosting gates.
+
 - **Dependencies.** Stage 1, CodeMonster UI canonical contracts and published
   npm outputs, and the standalone `codemonster-ru/ui-razor` source/release path.
   Adapter work can proceed independently of Admin behavior in stage 3.

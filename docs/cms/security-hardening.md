@@ -33,6 +33,14 @@ styles and listed resources. Only the front controller should be executable
 through the web server. Keep runtime state and executable caches outside
 server aliases and static file roots.
 
+Pages responses, including the public 404, set their own CSP for same-origin
+resources. Script and style elements must load external resources. Inline
+style attributes, object embeds and base URLs are disabled. Forms post to the
+same origin. The policy applies to Pages only. Admin, Setup and optional
+module routes retain their own response contracts. Enable a Vanilla controller
+on a public route only after qualifying its DOM and asset behavior with that
+route's CSP. [UI Razor CSP matrix](https://github.com/codemonster-ru/ui-razor/blob/f9ae6da64dc62b2311b52b4670575cb851320ec9/docs/csp.md)
+
 ## Ingress and sessions
 
 Set `CMS_ORIGIN` to the installed site's exact HTTPS origin with the port

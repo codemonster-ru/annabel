@@ -25,6 +25,11 @@ record work to agree or qualify before implementation.
   those styles and renders without a client runtime. [Pages controller](../../applications/annabel-cms/app/Modules/Pages/Controllers/PageController.php) ·
   [Razor view](../../applications/annabel-cms/app/Modules/Pages/views/show.razor.php) ·
   [Published UI Razor asset manifest](https://github.com/codemonster-ru/ui-razor/blob/cc5cecd0c12bc1278deea477a5b3f1ec050ceb2b/resources/assets/manifest.json)
+- The stage 4 CMS candidate locks published UI Razor `v2.0.0`. Pages use
+  server-rendered components with system theme selection and external styles.
+  The Composer package supplies a single versioned CSS, tokens, icons, fonts
+  and ESM asset set. Admin and Setup retain their separate Vite bundles.
+  [Stage 4 evidence](ui-razor-2-acceptance.md)
 - Local module installation and updates operate on code already delivered to
   the deployment. The module registry tracks enablement and installed version.
   Themes, CMS block schemas, a generalized asset registry, remote package

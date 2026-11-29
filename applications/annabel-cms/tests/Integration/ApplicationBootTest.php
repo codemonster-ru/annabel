@@ -141,6 +141,9 @@ class ApplicationBootTest extends TestCase
             'site' => (object) ['locale' => 'en', 'site_name' => 'Annabel'],
         ]);
 
+        self::assertStringContainsString('data-cm-theme="system"', $html);
+        self::assertStringContainsString('href="/css/pages.css"', $html);
+        self::assertStringNotContainsString('<style', $html);
         self::assertStringContainsString('class="cm-container cm-container--md cms-page"', $html);
         self::assertStringContainsString('class="cm-card"', $html);
         self::assertStringContainsString('&lt;Welcome&gt;', $html);

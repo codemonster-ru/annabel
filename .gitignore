@@ -26,6 +26,7 @@ composer.local.json
 composer.local.lock
 composer.dev.lock
 **/composer.lock
+!/applications/annabel-cms/composer.lock
 **/composer.local.json
 **/composer.local.lock
 **/composer.dev.lock

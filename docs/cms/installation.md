@@ -10,15 +10,16 @@ Composer packages and developer tools outside the document root.
 
 1. Extract a production distribution containing published Composer packages
    and both compiled Admin and Setup bundles. Give PHP read access to the
-   code. Set the application directory to operator-owned and prevent writes
-   by unrelated users. PHP must be able to replace `.env` in that directory
-   during installation.
-2. Create `storage/sessions` and `storage/app/setup` as private directories
-   with mode `0700` under the PHP deployment identity. Use the same identity
-   for the installation CLI, or explicitly arrange equivalent isolation and
-   permissions. Store `.env` and setup files with mode `0600`. Keep the setup
-   directory and its lock file on the same local filesystem for all Setup
-   workers and across deployment switches.
+   operator-owned release and deployment configuration. Protect the release,
+   its parent directories and extension storage from writes by the PHP
+   identity. If present, give PHP read access to the deployment `.env`.
+2. Provision private storage/sessions, storage/cache, storage/logs and
+   storage/app/setup directories with mode 0700 under the PHP identity. Run
+   Setup CLI with that identity. Store `environment.json` and other Setup files
+   in storage/app/setup with mode 0600. Keep that state on the same local
+   filesystem for all workers and across release switches. See the
+   [S3 deployment procedure](module-admission.md#protected-release-and-worker-switching) for the shared
+   module operation lock and protected parent directories.
 3. Prepare a dedicated empty schema. The installation account must be able
    to inspect all objects in that schema and perform the shipped migrations
    and seeders. Use schema-scoped privileges. A separate runtime account
@@ -48,12 +49,13 @@ archive requires the PHP version allowed by all packages in its production
 lock. Composer checks this when it loads the application, before Setup can
 display its CMS source and server requirements.
 
-The locally accepted S2 candidate locks `symfony/event-dispatcher` at
-`v8.2.0`, which requires PHP 8.4.1 or newer. It is a transitive dependency
-of `symfony/mailer`, which allows multiple major versions of the dispatcher.
-Web and CLI installation from the candidate were exercised on PHP 8.5.9.
-The declared minimum is a package requirement. The local runtime evidence
-covers PHP 8.5.9.
+The locally accepted S3 archive locks `symfony/event-dispatcher` at `v8.2.0`,
+which requires PHP 8.4.1 or newer. Its parent `symfony/mailer` allows multiple
+major versions. On PHP 8.2 and 8.3, a dry-run with the CMS production manifest
+resolved `symfony/event-dispatcher` `v7.4.17`. The S3 lock passed the Composer
+platform check and CLI bootstrap on PHP 8.4.28 and 8.5.13. Full S3 Web acceptance
+used PHP-FPM 8.5.13 with MySQL 8.4.13/InnoDB. Any lock intended for distribution
+on older PHP needs its own runtime qualification.
 
 ## Generate a permission
 
@@ -113,9 +115,11 @@ The server uses the PHP code and prebuilt assets in the distribution.
 Preconfigure the database and session settings in a private `.env` and run
 under the deployment identity. Send the administrator password on protected
 stdin. Deployments may supply database settings through the process
-environment if they agree with the persisted target. The installation records
-a local identifier in `.env`, so preserve that file and its private mount
-across restarts.
+environment for the initial installation. Setup stores the confirmed database
+settings and installation identifier as private data in
+`storage/app/setup/environment.json`. That file supplies the configured database
+target and credentials after Setup. Existing installations without this file
+continue to read their settings from `.env` or the process environment.
 
 ```sh
 php bin/setup status
@@ -156,7 +160,9 @@ can report ready, installing, recovery or installed. The protected
 `installed.json` records the attempt, phase, target, plan digest, and revision.
 The InnoDB table `annabel_installation` records ownership, confirmed progress,
 a pending migration, the first administrator's ID and database completion.
-Preserve `.env`, `installed.json` and the matching database together.
+Preserve the operator configuration, private Setup directory and matching
+database together. The private directory includes `installed.json` and, for
+new installations, `environment.json`.
 The PHP host and schema locks are cooperative. Stop other migration,
 maintenance and schema-writing jobs during Setup.
 

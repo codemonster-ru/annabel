@@ -76,7 +76,7 @@ final class CmsInstaller
                 $authorize();
             }
             $local = $this->state->data();
-            if (($local === null && env('CMS_INSTALLATION_ID') !== null)
+            if (($local === null && config('database.installation_id') !== null)
                 || ($local !== null && ($local['phase'] !== 'configure' || $local['target'] !== $target))
             ) {
                 throw new SetupFailure('recovery_required');
@@ -201,7 +201,7 @@ final class CmsInstaller
                 $objects = array_column($this->probe->objects($db), 'name');
                 $record = in_array(InstallationJournal::TABLE, $objects, true) ? InstallationJournal::read($db) : null;
                 if ($record === null) {
-                    if (!$adoptLegacy || isset($current['id']) || env('CMS_INSTALLATION_ID') !== null || in_array(InstallationJournal::TABLE, $objects, true)) {
+                    if (!$adoptLegacy || isset($current['id']) || config('database.installation_id') !== null || in_array(InstallationJournal::TABLE, $objects, true)) {
                         throw new SetupFailure('recovery_required');
                     }
                     $this->verify($db, null, legacy: true);
@@ -211,7 +211,7 @@ final class CmsInstaller
                     $this->insertJournal($db, ['id' => $id, 'plan' => $plan], 'complete');
                 } else {
                     if ($record['phase'] !== 'complete' || ($current['id'] ?? $record['installation_id']) !== $record['installation_id']
-                        || (env('CMS_INSTALLATION_ID') !== null && env('CMS_INSTALLATION_ID') !== $record['installation_id'])
+                        || (config('database.installation_id') !== null && config('database.installation_id') !== $record['installation_id'])
                     ) {
                         throw new SetupFailure('recovery_required');
                     }
@@ -462,7 +462,7 @@ final class CmsInstaller
     private function effectiveConfiguration(array $local): array
     {
         $config = config('database.connections.mysql');
-        if (!is_array($config) || config('database.default') !== 'mysql' || env('CMS_INSTALLATION_ID') !== $local['id']
+        if (!is_array($config) || config('database.default') !== 'mysql' || config('database.installation_id') !== $local['id']
             || DatabaseTarget::from($config) !== $local['target']
         ) {
             throw new SetupFailure('configuration_mismatch');

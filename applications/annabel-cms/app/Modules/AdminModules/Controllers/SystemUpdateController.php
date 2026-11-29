@@ -2,6 +2,7 @@
 
 namespace Codemonster\Cms\Modules\AdminModules\Controllers;
 
+use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
@@ -29,7 +30,10 @@ class SystemUpdateController
 
     public function data(Request $request): Response
     {
-        $records = $this->installations->records() ?? [];
+        $records = $this->installations->records();
+        if ($records === null) {
+            throw new HttpException(503, 'The module registry is unavailable.');
+        }
         $components = [];
 
         foreach ($this->modules->availableDefinitions() as $module) {
@@ -41,6 +45,7 @@ class SystemUpdateController
             $components[] = [
                 'name' => $module->name,
                 'installed_version' => $record['installed_version'] ?? null,
+                'release_version' => $module->version,
                 'available_version' => null,
             ];
         }

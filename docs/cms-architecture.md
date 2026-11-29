@@ -12,45 +12,16 @@ direction for future work.
 
 ## Module Lifecycle
 
-Every directory under `applications/annabel-cms/app/Modules` must contain a
-`module.php` manifest. The module manager performs the following deterministic
-lifecycle:
+The CMS reads internal module.json declarations as data. The release catalog
+defines the system inventory. Optional artifacts require local operator
+admission and an enabled installation record matching the approved version
+and digest. The CMS resolves the verified dependency graph before registering
+the resulting request-local plan.
 
-1. Discover modules, load their PHP manifests, and validate the returned data.
-2. Apply explicit exclusions and admit non-system modules with a verified
-   enabled installation record.
-3. Resolve and sort dependencies.
-4. Register database paths and view namespaces.
-5. Register service providers and routes.
-6. Boot service providers.
-
-See [S3 in the security register](cms/security-register.md#s3-module-discovery-and-registry-failure)
-for discovery and registry failure behavior.
-
-A minimal manifest:
-
-```php
-<?php
-
-return [
-    'name' => 'Example',
-    'version' => '1.0.0',
-    'dependencies' => ['Core'],
-    'provider' => ExampleModuleServiceProvider::class,
-    'routes' => 'routes/web.php',
-    'views' => 'views',
-    'assets' => [],
-    'permissions' => [
-        [
-            'code' => 'example.manage',
-            'name' => 'Manage examples',
-            'category' => 'Examples',
-            'sort_order' => 100,
-            'delegation' => 'delegable',
-        ],
-    ],
-];
-```
+The [module admission and boot contract](cms/module-admission.md) describes
+profiles, lifecycle operations, diagnostics, and migration. See
+[S3 in the security register](cms/security-register.md#s3-module-discovery-and-registry-failure)
+for the current acceptance status.
 
 Modules may depend on another module's public contracts. They should not depend
 on its controllers, persistence models, or concrete services.

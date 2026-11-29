@@ -6,6 +6,7 @@ use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Models\Role;
 use Codemonster\Cms\Modules\Auth\Models\User;
+use Codemonster\Cms\Modules\Core\ModuleDefinition;
 
 final class AccessAdministration
 {
@@ -326,8 +327,9 @@ final class AccessAdministration
     ): void {
         $this->transaction->run(function () use ($session, $module, $action, $restoreGrants, $transition): void {
             $actor = $this->confirmedAdministrator($session);
-            $codes = $this->permissions->declaredModuleCodes($module);
-            $grants = $codes === [] ? [] : db()->table('role_permission')->whereIn('permission', $codes)->get();
+            $codes = $action === 'enable' ? $this->permissions->declaredModuleCodes($module) : [];
+            $grants = $action === 'disable' ? $this->moduleAssignments($module)
+                : ($codes === [] ? [] : db()->table('role_permission')->whereIn('permission', $codes)->get());
             if ($action === 'enable') {
                 if (!$this->permissions->hasAdmittedVersion($module)) {
                     throw new HttpException(409, 'Update the module to its admitted version before enabling it.');
@@ -352,24 +354,31 @@ final class AccessAdministration
         }
         $this->transaction->run(function () use ($session, $module, $action): void {
             $actor = $this->confirmedAdministrator($session);
-            $this->permissions->declaredModuleCodes($module);
+            $this->permissions->declaredModuleCodes($module, installed: false);
             $grants = $this->retireModuleAssignments($module);
             $this->transaction->audit($actor->id, 'module.prepare_' . $action, 'module:' . $module, ['revoked' => $grants]);
         });
     }
 
     /** @return list<array<string, mixed>> */
-    private function retireModuleAssignments(string $module): array
+    private function moduleAssignments(string $module): array
     {
-        $namespace = strtolower($module);
+        $namespace = ModuleDefinition::permissionNamespace($module);
         if ($this->permissions->hasReservedNamespace($namespace)) {
             return [];
         }
         $prefix = $namespace . '.';
-        $grants = db()->select(
+
+        return db()->select(
             'SELECT role_id, permission FROM role_permission WHERE LEFT(permission, ?) = ?',
             [strlen($prefix), $prefix],
         );
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function retireModuleAssignments(string $module): array
+    {
+        $grants = $this->moduleAssignments($module);
         foreach ($grants as $grant) {
             db()->table('role_permission')->where('role_id', $grant['role_id'])->where('permission', $grant['permission'])->delete();
         }

@@ -68,7 +68,7 @@ final class OperatorAuthorization
         $permission['target'] = DatabaseTarget::from($permission['target']);
         if ($state === null) {
             $configured = config('database.connections.mysql');
-            if (($permission['purpose'] ?? null) !== 'fresh' || env('CMS_INSTALLATION_ID') !== null
+            if (($permission['purpose'] ?? null) !== 'fresh' || config('database.installation_id') !== null
                 || (is_array($configured) && ($configured['database'] ?? '') !== '' && DatabaseTarget::from($configured) !== $permission['target'])
             ) {
                 throw new SetupFailure('setup_closed', 404);

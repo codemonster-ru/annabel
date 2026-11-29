@@ -16,10 +16,36 @@ const dataColumns = [
   { key: 'name', header: 'Name', verticalAlign: 'middle' },
   { key: 'author', header: 'Developer', verticalAlign: 'middle' },
   { key: 'version', header: 'Version', verticalAlign: 'middle' },
-  { key: 'is_installed', header: 'Status', verticalAlign: 'middle' },
+  { key: 'is_installed', header: 'Installation', verticalAlign: 'middle' },
+  { key: 'admission', header: 'Admission', verticalAlign: 'middle' },
   { key: 'is_enabled', header: 'Active', verticalAlign: 'middle' },
   { key: 'dependencies', header: 'Dependencies', verticalAlign: 'middle' },
 ];
+
+const admissionLabels = {
+  admitted: 'Admitted',
+  blocked: 'Blocked',
+  discovered: 'Awaiting admission',
+  legacy: 'Legacy confirmation required',
+  recovery_required: 'Recovery required',
+};
+
+const diagnostics = {
+  artifact_digest_mismatch: 'The admitted files have changed.',
+  artifact_unavailable: 'The admitted files are unavailable.',
+  missing_or_invalid_artifact_entry: 'An admitted file or directory is missing or invalid.',
+  invalid_candidate_metadata: 'The candidate metadata is invalid or uses the legacy format.',
+  incompatible_cms: 'The module is incompatible with this CMS version.',
+  installed_schema_mismatch: 'The installed migration history does not match the admitted artifact.',
+  installed_artifact_mismatch: 'The installed version and admitted files do not match.',
+  legacy_admission_required: 'An operator must verify and adopt this installation.',
+  duplicate_module_id: 'More than one candidate uses this module ID.',
+  module_namespace_collision: 'An admitted package uses a conflicting PHP namespace.',
+  module_route_collision: 'An admitted package uses a conflicting route.',
+  release_module_id_reserved: 'This ID belongs to the CMS release.',
+  unavailable_dependency: 'A required module is missing, inactive or incompatible.',
+  cyclic_dependency: 'The module has a cyclic dependency.',
+};
 
 const rows = ref([]);
 const columns = computed(() => (
@@ -88,7 +114,7 @@ async function runAction(module, action) {
   if (action === 'enable') body.append('restore_permissions', '1');
 
   try {
-    const response = await fetch(`/admin/settings/modules/data/${encodeURIComponent(module.name)}/${action}`, {
+    const response = await fetch(`/admin/settings/modules/data/${module.name.split('/').map(encodeURIComponent).join('/')}/${action}`, {
       method: 'POST',
       headers: { Accept: 'application/json' },
       credentials: 'same-origin',
@@ -143,6 +169,7 @@ watch([page, pageSize], loadModules);
     <CmAlert v-if="error" tone="danger" title="Modules">{{ error }}</CmAlert>
     <CmAlert v-if="success" tone="success" title="Modules">{{ success }}</CmAlert>
     <AppDataTable
+      class="modules-screen__table"
       :columns="columns"
       :rows="rows"
       row-key="name"
@@ -219,6 +246,10 @@ watch([page, pageSize], loadModules);
           {{ value?.name || 'Unknown' }}
         </span>
       </template>
+      <template #cell-admission="{ row }">
+        <div>{{ admissionLabels[row.admission] || 'Unknown' }}</div>
+        <small v-if="row.diagnostic">{{ diagnostics[row.diagnostic] || 'The artifact could not be verified.' }}</small>
+      </template>
       <template #cell-is_installed="{ value }">
         <span :class="['modules-screen__status', { 'modules-screen__status--installed': value }]">
           {{ value ? 'Installed' : 'Not installed' }}
@@ -242,7 +273,14 @@ watch([page, pageSize], loadModules);
 <style scoped>
 .modules-screen {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
   gap: var(--cm-space-6);
+}
+
+.modules-screen__table {
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
 }
 
 .modules-screen__empty {

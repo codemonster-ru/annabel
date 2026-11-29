@@ -8,6 +8,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessAdministration;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\ModuleManifest;
 use Codemonster\Cms\Modules\Core\Services\ModuleActivationManager;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstaller;
@@ -42,32 +43,53 @@ class ModuleListController
     public function data(Request $request): Response
     {
         $modules = [];
-        $records = $this->installations->records() ?? [];
-        $states = array_map(
-            static fn (array $record): bool => $record['is_enabled'],
-            $records,
-        );
+        $records = $this->installations->records();
+        if ($records === null) {
+            throw new HttpException(503, 'The module registry is unavailable.');
+        }
+        $inventory = $this->modules->availableDefinitions();
+        $issues = $this->modules->issues();
+        $manageable = $this->users->current()?->superadministrator === true;
+        $pending = array_filter($records, static fn (array $record): bool => ($record['pending_operation'] ?? null) !== null);
+        $mutable = $manageable && $pending === [];
+        $schemaWindow = $mutable && config('cms.module_schema_maintenance') === true;
 
-        foreach ($this->modules->availableDefinitions() as $module) {
-            if ($module->system) {
+        foreach (array_keys($inventory + $records + $issues) as $name) {
+            if ($this->modules->isReleaseModule($name)) {
                 continue;
             }
-
-            $record = $records[$module->name] ?? null;
-
+            $module = $inventory[$name] ?? null;
+            $record = $records[$name] ?? null;
+            $installed = $record['installed_version'] ?? null;
+            $digest = $record['artifact_digest'] ?? null;
+            $admitted = $module?->digest !== null;
+            $installedUnavailable = $digest !== null && $this->modules->verified($name, $digest) === null;
+            $issue = $issues[$name] ?? ($installedUnavailable ? 'installed_artifact_mismatch' : null);
+            $canInstall = $admitted && $this->installer->canInstall($module, $records);
+            if ($issue === null && $admitted && $record === null && !$canInstall) {
+                $issue = 'unavailable_dependency';
+            }
             $modules[] = [
-                'name' => $module->name,
-                'version' => $module->version,
-                'installed_version' => $record['installed_version'] ?? null,
-                'dependencies' => $module->dependencies,
-                'author' => $module->author,
-                'is_installed' => array_key_exists($module->name, $states),
-                'is_enabled' => $states[$module->name] ?? false,
-                'can_enable' => $this->activation->canEnable($module, $states),
-                'can_disable' => $this->activation->canDisable($module, $states),
-                'can_install' => $this->installer->canInstall($module, $states),
-                'can_uninstall' => $this->installer->canUninstall($module, $states),
-                'can_update' => $this->updater->canUpdate($module, $records),
+                'name' => $name,
+                'version' => $module?->version,
+                'installed_version' => $installed,
+                'dependencies' => $module->dependencies ?? [],
+                'author' => $module?->author,
+                'admission' => match (true) {
+                    ($record['pending_operation'] ?? null) !== null => 'recovery_required',
+                    $issue !== null && (!$admitted || $installedUnavailable) => 'blocked',
+                    $record !== null && $digest === null => 'legacy',
+                    $admitted => 'admitted',
+                    default => 'discovered',
+                },
+                'diagnostic' => $issue,
+                'is_installed' => $installed !== null,
+                'is_enabled' => $record['is_enabled'] ?? false,
+                'can_enable' => $mutable && $this->activation->canEnable($name, $records),
+                'can_disable' => $mutable && $this->activation->canDisable($name, $records),
+                'can_install' => $schemaWindow && $canInstall,
+                'can_uninstall' => $mutable && $this->installer->canUninstall($name, $records),
+                'can_update' => $schemaWindow && $admitted && $this->updater->canUpdate($module, $records),
             ];
         }
 
@@ -116,21 +138,15 @@ class ModuleListController
 
     public function update(string $name): Response
     {
-        if (config('cms.module_schema_maintenance') === true) {
-            $module = $this->modules->availableDefinitions()[$name] ?? null;
-            if ($module === null || !$this->updater->canUpdate($module, $this->installations->records() ?? [])) {
-                throw new HttpException(422, 'The module cannot be updated.');
-            }
-        }
-        $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'update');
+        $this->assertManagementRequest($name, schema: true);
         try {
-            $this->updater->update($name);
+            $this->updater->update($name, fn () => $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'update'));
         } catch (\RuntimeException $exception) {
             if ($exception instanceof HttpException) {
                 throw $exception;
             }
 
-            return Response::json(['message' => $exception->getMessage()], 422);
+            return $this->operationFailure($exception);
         }
 
         return Response::json(['message' => 'Module updated successfully.']);
@@ -138,6 +154,7 @@ class ModuleListController
 
     private function changeState(string $name, bool $enabled, bool $restoreGrants = false): Response
     {
+        $this->assertManagementRequest($name);
         try {
             $this->access->changeModuleState(
                 $this->actor(),
@@ -151,7 +168,7 @@ class ModuleListController
                 throw $exception;
             }
 
-            return Response::json(['message' => $exception->getMessage()], 422);
+            return $this->operationFailure($exception);
         }
 
         return Response::json([
@@ -161,16 +178,10 @@ class ModuleListController
 
     private function changeInstallation(string $name, bool $installed): Response
     {
+        $this->assertManagementRequest($name, schema: $installed);
         try {
             if ($installed) {
-                if (config('cms.module_schema_maintenance') === true) {
-                    $module = $this->modules->availableDefinitions()[$name] ?? null;
-                    if ($module === null || !$this->installer->canInstall($module, $this->installations->states() ?? [])) {
-                        throw new HttpException(422, 'The module cannot be installed.');
-                    }
-                }
-                $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'install');
-                $this->installer->install($name);
+                $this->installer->install($name, fn () => $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'install'));
             } else {
                 $this->access->changeModuleState(
                     $this->actor(),
@@ -185,12 +196,32 @@ class ModuleListController
                 throw $exception;
             }
 
-            return Response::json(['message' => $exception->getMessage()], 422);
+            return $this->operationFailure($exception);
         }
 
         return Response::json([
             'message' => sprintf('Module %s successfully.', $installed ? 'installed' : 'uninstalled'),
         ]);
+    }
+
+    private function operationFailure(\RuntimeException $error): Response
+    {
+        $code = $error->getMessage();
+        if (preg_match('/\A[a-z_]+\z/D', $code) === 1) {
+            return Response::json(['message' => 'The module operation could not complete.', 'code' => $code], 422);
+        }
+
+        return Response::json(['message' => 'The module operation requires operator review.'], 503);
+    }
+
+    private function assertManagementRequest(string $name, bool $schema = false): void
+    {
+        if (!ModuleManifest::validId($name) || $this->modules->isReleaseModule($name)) {
+            throw new HttpException(422, 'The optional module ID is invalid.');
+        }
+        if (($schema && config('cms.module_schema_maintenance') !== true) || !$this->modules->hasExclusiveLock()) {
+            throw new HttpException(409, 'A module management operation is unavailable.');
+        }
     }
 
     private function actor(): AuthenticatedUser

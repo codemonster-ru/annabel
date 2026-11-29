@@ -1,11 +1,32 @@
 <?php
 
 use Codemonster\Annabel\Application;
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Modules\Core\ModuleServiceProvider;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Installation\SetupFailure;
 
 require_once __DIR__ . '/../vendor/autoload.php';
+
+$cmsProfile ??= ($cmsSetup ?? false) ? ModuleProfile::Setup : ModuleProfile::Maintenance;
+foreach (['packages.php', 'config.php', 'routes.php'] as $cache) {
+    $path = __DIR__ . '/cache/' . $cache;
+    if (file_exists($path) || is_link($path)) {
+        throw new ModuleBootFailure('unsafe_cms_bootstrap_cache');
+    }
+}
+
+if ($cmsProfile === ModuleProfile::Maintenance && PHP_SAPI === 'cli') {
+    $command = $_SERVER['argv'][1] ?? null;
+    if (in_array($command, ['config:cache', 'route:cache', 'optimize'], true)) {
+        throw new ModuleBootFailure('global_cms_bootstrap_caches_disabled');
+    }
+    if (in_array($command, ['migrate', 'migrate:rollback', 'seed'], true)) {
+        $cmsOperationLock ??= new ModuleOperationLock(dirname(__DIR__), exclusive: true);
+    }
+}
 
 $app = new Application(dirname(__DIR__));
 $app->getContainer()->instance(Application::class, $app);
@@ -15,7 +36,7 @@ if (isset($cmsInstalledState) && !($cmsInstalledState['legacy'] ?? false) && !In
 }
 
 $core = new ModuleServiceProvider($app);
-$core->register();
-$core->boot(systemOnly: $cmsSetup ?? false);
+$core->register($cmsOperationLock ?? null);
+$core->boot(profile: $cmsProfile);
 
 return $app;

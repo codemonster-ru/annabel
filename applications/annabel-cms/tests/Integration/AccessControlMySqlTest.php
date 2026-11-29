@@ -67,7 +67,7 @@ final class AccessControlMySqlTest extends TestCase
 
         $installer = new CmsInstaller(
             $this->app,
-            new EnvironmentFile($this->directory . '/.env'),
+            new EnvironmentFile($this->directory . '/environment.json'),
             $state,
             $this->app->make(ModuleManager::class),
             $this->app->make(AdminAccountCreator::class),
@@ -78,7 +78,7 @@ final class AccessControlMySqlTest extends TestCase
         );
         $database = (array) config('database.connections.mysql');
         $status = $installer->start(DatabaseTarget::from($database), $database);
-        $_ENV['CMS_INSTALLATION_ID'] = $status['installation_id'];
+        config(['database.installation_id' => $status['installation_id']]);
         $this->firstAdminPassword = bin2hex(random_bytes(24));
         $administrator = [
             'username' => 'first-admin',
@@ -99,7 +99,7 @@ final class AccessControlMySqlTest extends TestCase
             $this->server->exec('DROP DATABASE ' . $this->database);
         }
         if (isset($this->directory)) {
-            foreach (['.env', 'installed.json', 'installed.json.lock', 'worker.log'] as $file) {
+            foreach (['environment.json', 'installed.json', 'installed.json.lock', 'worker.log'] as $file) {
                 if (is_file($this->directory . '/' . $file)) {
                     unlink($this->directory . '/' . $file);
                 }
@@ -279,41 +279,54 @@ final class AccessControlMySqlTest extends TestCase
     public function testModulePermissionsRequireTheAdmittedVersionAndExplicitRestoration(): void
     {
         $core = $this->app->make(ModuleManager::class);
+        $digest = str_repeat('a', 64);
         $extension = new ModuleDefinition('Example', '1.2.0', $this->directory, metadata: [
             'permissions' => [
                 ['code' => 'example.read', 'name' => 'Example reader', 'category' => 'Test', 'delegation' => 'delegable'],
                 ['code' => 'example.manage', 'name' => 'Example manager', 'category' => 'Test'],
             ],
-        ]);
-        (new \ReflectionProperty(ModuleManager::class, 'modules'))->setValue(
-            $core,
-            $core->definitions() + [$extension->name => $extension],
-        );
-        (new \ReflectionProperty(ModuleManager::class, 'availableModules'))->setValue(
-            $core,
-            $core->availableDefinitions() + [$extension->name => $extension],
-        );
+        ], digest: $digest);
+        (new \ReflectionProperty(ModuleManager::class, 'verified'))->setValue($core, [$digest => $extension]);
+        $active = new \ReflectionProperty(ModuleManager::class, 'modules');
+        $system = $core->definitions();
         db()->table('module_installations')->insert([
-            'name' => 'Example', 'installed_version' => '1.1.0', 'is_enabled' => 1, 'installed_at' => gmdate('Y-m-d H:i:s'),
+            'name' => 'Example', 'installed_version' => '1.1.0', 'artifact_digest' => $digest,
+            'is_enabled' => 1, 'installed_at' => gmdate('Y-m-d H:i:s'),
         ]);
         $catalog = $this->app->make(PermissionRegistry::class);
+        self::assertFalse($catalog->hasAdmittedVersion('Example'));
         self::assertFalse($catalog->has('example.read'));
+
         db()->table('module_installations')->where('name', 'Example')->update(['installed_version' => '1.2.0']);
+        $active->setValue($core, $system + ['Example' => $extension]);
         $catalog->refresh();
+        self::assertTrue($catalog->hasAdmittedVersion('Example'));
         self::assertTrue($catalog->isDelegable('example.read'));
         self::assertFalse($catalog->isDelegable('example.manage'));
 
         $role = $this->role('example-reader', ['example.read']);
         $this->login('first-admin', $this->firstAdminPassword);
-        $path = '/admin/settings/modules/data/Example/';
-        self::assertSame(200, $this->call('POST', $path . 'disable')->getStatusCode());
+        $csrf = $this->app->make(\Codemonster\Security\Csrf\CsrfTokenManager::class)->token();
+        self::assertSame(200, $this->call('POST', '/admin/confirm-password', ['_token' => $csrf, 'password' => $this->firstAdminPassword])->getStatusCode());
+        $identity = $this->app->make(\Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface::class)->current(true);
+        $administration = $this->app->make(\Codemonster\Cms\Modules\Auth\Services\AccessAdministration::class);
+        $registry = $this->app->make(\Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry::class);
+        $administration->changeModuleState($identity, 'Example', 'disable', false, fn () => $registry->disable('Example'));
+        $active->setValue($core, $system);
         self::assertFalse($catalog->has('example.read'));
         self::assertTrue(db()->table('role_permission')->where('role_id', $role)->exists());
-        self::assertSame(409, $this->call('POST', $path . 'enable')->getStatusCode());
-        self::assertSame(200, $this->call('POST', $path . 'enable', ['restore_permissions' => '1'])->getStatusCode());
+        try {
+            $administration->changeModuleState($identity, 'Example', 'enable', false, fn () => $registry->enable('Example'));
+            self::fail('Retained grants require explicit restoration.');
+        } catch (\Codemonster\Annabel\Http\Exceptions\HttpException $failure) {
+            self::assertSame(409, $failure->getStatusCode());
+        }
+        $administration->changeModuleState($identity, 'Example', 'enable', true, fn () => $registry->enable('Example'));
+        $active->setValue($core, $system + ['Example' => $extension]);
         self::assertTrue($catalog->has('example.read'));
-        self::assertSame(200, $this->call('POST', $path . 'disable')->getStatusCode());
-        self::assertSame(200, $this->call('POST', $path . 'uninstall')->getStatusCode());
+        $administration->changeModuleState($identity, 'Example', 'disable', false, fn () => $registry->disable('Example'));
+        $active->setValue($core, $system);
+        $administration->changeModuleState($identity, 'Example', 'uninstall', false, fn () => $registry->uninstall('Example'));
         self::assertFalse(db()->table('role_permission')->where('role_id', $role)->exists());
         self::assertFalse($catalog->has('example.read'));
     }

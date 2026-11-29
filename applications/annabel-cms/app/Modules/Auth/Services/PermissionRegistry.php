@@ -3,6 +3,7 @@
 namespace Codemonster\Cms\Modules\Auth\Services;
 
 use Codemonster\Annabel\Http\Exceptions\HttpException;
+use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 
@@ -49,15 +50,7 @@ final class PermissionRegistry
         }
 
         $permissions = [];
-        $optional = array_filter($this->modules->definitions(), static fn ($module): bool => !$module->system);
-        $records = $optional === [] ? [] : ($this->installations->records() ?? []);
-
         foreach ($this->modules->definitions() as $module) {
-            if (!$module->system && (!(bool) ($records[$module->name]['is_enabled'] ?? false)
-                || $records[$module->name]['installed_version'] !== $module->version)
-            ) {
-                continue;
-            }
             $declared = $module->metadata['permissions'] ?? [];
 
             if (!is_array($declared)) {
@@ -65,7 +58,7 @@ final class PermissionRegistry
             }
 
             foreach ($declared as $permission) {
-                $permission = $this->parse($permission, $module->name, $module->system);
+                $permission = self::validateDeclaration($permission, $module->name, $module->system);
 
                 if (isset($permissions[$permission['code']])) {
                     throw new \RuntimeException("Duplicate permission code: {$permission['code']}");
@@ -94,9 +87,10 @@ final class PermissionRegistry
     }
 
     /** @return list<string> */
-    public function declaredModuleCodes(string $name): array
+    public function declaredModuleCodes(string $name, bool $installed = true): array
     {
-        $module = $this->modules->availableDefinitions()[$name] ?? null;
+        $digest = $installed ? ($this->installations->records()[$name]['artifact_digest'] ?? null) : null;
+        $module = $installed && $digest === null ? null : $this->modules->verified($name, $digest);
         $declarations = $module?->metadata['permissions'] ?? [];
         if ($module === null || $module->system || !is_array($declarations)) {
             throw new HttpException(422, 'The optional module definition is unavailable.');
@@ -104,7 +98,7 @@ final class PermissionRegistry
 
         $codes = [];
         foreach ($declarations as $permission) {
-            $code = $this->parse($permission, $module->name, false)['code'];
+            $code = self::validateDeclaration($permission, $module->name, false)['code'];
             if (in_array($code, $codes, true)) {
                 throw new \RuntimeException("Duplicate permission code: {$code}");
             }
@@ -121,10 +115,11 @@ final class PermissionRegistry
 
     public function hasAdmittedVersion(string $name): bool
     {
-        $module = $this->modules->availableDefinitions()[$name] ?? null;
-        $records = $this->installations->records();
+        $record = $this->installations->records()[$name] ?? null;
+        $digest = $record['artifact_digest'] ?? null;
+        $module = $digest === null ? null : $this->modules->verified($name, $digest);
 
-        return $module !== null && ($records[$name]['installed_version'] ?? null) === $module->version;
+        return $module !== null && $record['installed_version'] === $module->version && $record['pending_operation'] === null;
     }
 
     public function has(string $code): bool
@@ -138,7 +133,7 @@ final class PermissionRegistry
     }
 
     /** @return array{code: string, name: string, category: string, sort_order: int, delegation: 'delegable'|'restricted'} */
-    private function parse(mixed $permission, string $module, bool $system): array
+    public static function validateDeclaration(mixed $permission, string $module, bool $system): array
     {
         if (!is_array($permission)) {
             throw new \RuntimeException("Permission declaration must be an array: {$module}");
@@ -165,7 +160,7 @@ final class PermissionRegistry
         }
         $prefix = explode('.', $code, 2)[0];
         if ((isset(self::OWNERS[$prefix]) && self::OWNERS[$prefix] !== $module)
-            || (!$system && !str_starts_with($code, strtolower($module) . '.'))
+            || (!$system && !str_starts_with($code, ModuleDefinition::permissionNamespace($module) . '.'))
         ) {
             throw new \RuntimeException("Reserved permission namespace: {$prefix}");
         }

@@ -27,3 +27,6 @@ Thumbs.db
 *.log
 storage/
 var/
+
+# Local optional extension storage
+/extensions/

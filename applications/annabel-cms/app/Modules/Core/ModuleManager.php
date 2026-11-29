@@ -4,15 +4,12 @@ namespace Codemonster\Cms\Modules\Core;
 
 use Codemonster\Annabel\Application;
 use Codemonster\Annabel\Contracts\ServiceProviderInterface;
+use Codemonster\Cms\Modules\Admin\Middleware\RequirePermission;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
+use Codemonster\Cms\Support\Installation\Middleware\RequireInstalled;
 
 class ModuleManager
 {
-    private const SETUP_MODULES = [
-        'Admin', 'AdminModules', 'AdminPages', 'AdminSettings', 'AdminUsers',
-        'Auth', 'Core', 'Pages', 'Settings', 'Setup',
-    ];
-
     /** @var array<string, ModuleDefinition> */
     private array $modules = [];
 
@@ -22,47 +19,270 @@ class ModuleManager
     /** @var array<string, ServiceProviderInterface> */
     private array $providers = [];
 
-    private bool $booted = false;
+    private bool $started = false;
+
+    /** @var array<string, ModuleDefinition> */
+    private array $system = [];
+    /** @var array<string, ModuleDefinition> */
+    private array $verified = [];
+    /** @var array<string, string> */
+    private array $issues = [];
+    private ?ModuleLoadPlan $plan = null;
+    private ?\Closure $autoload = null;
+    private int $planningNanoseconds = 0;
 
     public function __construct(
         private Application $app,
+        private readonly ?ModuleOperationLock $operationLock = null,
     ) {
     }
 
     /**
      * @param array<int, string> $exclude
      */
-    public function bootAll(array $exclude = [], bool $systemOnly = false): void
+    public function bootAll(array $exclude = [], bool $systemOnly = false, ?ModuleProfile $profile = null): void
     {
-        if ($this->booted) {
-            return;
+        if ($this->started) {
+            throw new ModuleBootFailure('module_boot_already_started');
         }
+        $this->started = true;
+        $planningStarted = hrtime(true);
+        $profile ??= $systemOnly ? ModuleProfile::Setup : ModuleProfile::Maintenance;
+        $base = $this->app->getBasePath();
+        $this->system = ModuleLoadPlan::resolve(ReleaseCatalog::definitions($base))->modules;
+        $this->availableModules = $this->system;
+        $selected = match ($profile) {
+            ModuleProfile::Setup, ModuleProfile::Recovery => array_intersect_key($this->system, array_flip(['Core', 'Auth', 'Setup'])),
+            ModuleProfile::Runtime, ModuleProfile::Management => array_diff_key($this->system, ['Setup' => true]),
+            ModuleProfile::Maintenance => $this->system,
+        };
 
-        $excluded = array_fill_keys($exclude, true);
-        $modules = [];
-
-        $this->availableModules = $this->discover($systemOnly);
-        $states = $systemOnly ? [] : $this->app->make(ModuleInstallationRegistry::class)->states();
-
-        foreach ($this->availableModules as $name => $module) {
-            if (isset($excluded[$name])) {
-                continue;
+        if ($profile === ModuleProfile::Runtime || $profile === ModuleProfile::Management) {
+            $registry = $this->app->make(ModuleInstallationRegistry::class);
+            $records = $registry->snapshot($profile === ModuleProfile::Management);
+            $registry->assertReleaseSchema();
+            $catalog = new AdmissionCatalog($base);
+            $entries = $catalog->entries();
+            $wanted = [];
+            if ($profile === ModuleProfile::Runtime && config('cms.module_schema_maintenance') === true) {
+                throw new ModuleBootFailure('module_maintenance');
+            }
+            if ($profile === ModuleProfile::Runtime) {
+                foreach ($records as $id => $record) {
+                    if ($record['is_enabled'] && !isset($this->system[$id]) && $record['artifact_digest'] !== null) {
+                        $wanted[$record['artifact_digest']] = true;
+                    }
+                }
+                $entries = array_intersect_key($entries, $wanted);
+            }
+            $this->verified = $catalog->verify($entries, $this->issues);
+            $this->checkOwnership();
+            if ($profile === ModuleProfile::Management) {
+                $candidates = $catalog->discover($this->issues);
+                foreach ($candidates as $candidate) {
+                    if (!ModuleManifest::supports((string) config('cms.version'), $candidate->compatibility)) {
+                        $this->issues[$candidate->name] = 'incompatible_cms';
+                    }
+                    if ($this->isReleaseModule($candidate->name)) {
+                        $this->issues['candidate:' . $candidate->name] = 'release_module_id_reserved';
+                        continue;
+                    }
+                    $this->availableModules[$candidate->name] ??= $candidate;
+                }
+                foreach ($this->verified as $module) {
+                    $current = $this->availableModules[$module->name] ?? null;
+                    if ($current === null || (!$current->system && ($current->digest === null
+                        || version_compare($module->version, $current->version, '>')))) {
+                        $this->availableModules[$module->name] = $module;
+                    }
+                }
             }
 
-            if (!$module->system && ($states[$name] ?? false) !== true) {
-                continue;
+            $eligible = $this->eligible($records);
+            $this->issues += $eligible->issues;
+            if ($profile === ModuleProfile::Runtime) {
+                $selected += $eligible->modules;
+                unset($selected['Setup']);
             }
-
-            $modules[$name] = $module;
         }
 
-        $this->modules = $this->sortByDependencies($modules);
-        $this->registerDatabasePaths();
-        $this->registerViews();
-        $this->registerProviders();
-        $this->registerRoutes();
-        $this->bootProviders();
-        $this->booted = true;
+        $plan = ModuleLoadPlan::resolve(array_diff_key($selected, array_fill_keys($exclude, true)), $this->issuesFor($selected));
+        $this->planningNanoseconds = hrtime(true) - $planningStarted;
+        $this->modules = $plan->modules;
+        try {
+            $this->registerDatabasePaths();
+            if ($profile !== ModuleProfile::Recovery) {
+                $this->registerViews();
+                $this->registerSystemRoutes();
+            }
+            if (array_filter($this->modules, static fn (ModuleDefinition $module): bool => !$module->system) !== []) {
+                $this->autoload = ModuleAutoload::register($this->modules);
+            }
+            $this->registerProviders();
+            $this->registerOptionalRoutes();
+            $this->bootProviders();
+            $this->plan = $plan;
+        } catch (\Throwable $error) {
+            if ($this->autoload !== null) {
+                spl_autoload_unregister($this->autoload);
+            }
+            $this->modules = [];
+            throw new ModuleBootFailure('module_registration_failed', previous: $error);
+        }
+    }
+
+    public function planningNanoseconds(): int
+    {
+        return $this->planningNanoseconds;
+    }
+
+    /** @return array<string, string> */
+    public function issues(): array
+    {
+        return $this->issues + ($this->plan->issues ?? []);
+    }
+
+    public function verified(string $name, ?string $digest = null): ?ModuleDefinition
+    {
+        if ($digest !== null) {
+            $module = $this->verified[$digest] ?? null;
+
+            return $module?->name === $name ? $module : null;
+        }
+        $module = $this->availableModules[$name] ?? null;
+
+        return $module?->digest !== null ? $module : null;
+    }
+
+    public function hasExclusiveLock(): bool
+    {
+        return $this->operationLock?->exclusive === true;
+    }
+
+    public function isReleaseModule(string $name): bool
+    {
+        return in_array(strtolower($name), array_map('strtolower', ReleaseCatalog::MODULES), true);
+    }
+
+    /** @param array<string, array<string, mixed>> $records */
+    public function hasInstalledDependent(string $name, array $records, bool $enabledOnly = false): bool
+    {
+        foreach ($records as $id => $record) {
+            $digest = $record['artifact_digest'] ?? null;
+            if ($digest === null || ($enabledOnly && !$record['is_enabled'])) {
+                continue;
+            }
+            $module = $this->verified($id, $digest);
+            if ($module !== null && in_array($name, $module->dependencies, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @param array<string, array<string, mixed>> $records */
+    public function eligible(array $records, ?string $enable = null): ModuleLoadPlan
+    {
+        $selected = array_diff_key($this->system, ['Setup' => true]);
+        $issues = [];
+        foreach ($records as $id => $record) {
+            if (isset($this->system[$id]) || (!$record['is_enabled'] && $id !== $enable)) {
+                continue;
+            }
+            $digest = $record['artifact_digest'] ?? null;
+            $module = $digest === null ? null : $this->verified($id, $digest);
+            if ($module === null || $module->version !== $record['installed_version'] || ($record['pending_operation'] ?? null) !== null) {
+                $issues[$id] = $this->issues[$id] ?? ($digest === null ? 'legacy_admission_required' : 'installed_artifact_mismatch');
+                continue;
+            }
+            $selected[$id] = $module;
+        }
+
+        $issues += $this->app->make(ModuleInstallationRegistry::class)->schemaIssues($selected);
+
+        return ModuleLoadPlan::resolve($selected, $issues);
+    }
+
+    /** @param array<string, array<string, mixed>> $records */
+    public function schemaPlan(ModuleDefinition $target, array $records): ModuleLoadPlan
+    {
+        $available = array_diff_key($this->system, ['Setup' => true]);
+        foreach ($records as $id => $record) {
+            $digest = $record['artifact_digest'] ?? null;
+            $module = $digest === null ? null : $this->verified($id, $digest);
+            if ($module !== null && $module->version === $record['installed_version'] && ($record['pending_operation'] ?? null) === null) {
+                $available[$id] = $module;
+            }
+        }
+        $available[$target->name] = $target;
+        $needed = [];
+        $collect = static function (string $id) use (&$collect, &$needed, $available): void {
+            if (isset($needed[$id]) || !isset($available[$id])) {
+                return;
+            }
+            $needed[$id] = $available[$id];
+            foreach ($available[$id]->dependencies as $dependency) {
+                $collect($dependency);
+            }
+        };
+        $collect($target->name);
+
+        $issues = $this->app->make(ModuleInstallationRegistry::class)->schemaIssues(array_diff_key($needed, [$target->name => true]));
+
+        return ModuleLoadPlan::resolve($needed, $issues);
+    }
+
+    private function checkOwnership(): void
+    {
+        $invalid = [];
+        $namespaces = [];
+        $routes = [];
+        foreach ($this->verified as $digest => $module) {
+            if (!ModuleManifest::supports((string) config('cms.version'), $module->compatibility)) {
+                $this->issues[$module->name] = 'incompatible_cms';
+                unset($this->verified[$digest]);
+                continue;
+            }
+            foreach ($this->system as $id => $system) {
+                if (strcasecmp($id, $module->name) === 0) {
+                    $invalid[$module->name] = 'release_module_id_reserved';
+                }
+            }
+            $namespace = strtolower((string) $module->namespace) . '\\';
+            foreach ($namespaces as $other => $owner) {
+                if ((str_starts_with($namespace, $other) || str_starts_with($other, $namespace))
+                    && ($owner !== $module->name || $namespace !== $other)) {
+                    $invalid[$module->name] = $invalid[$owner] = 'module_namespace_collision';
+                }
+            }
+            $namespaces[$namespace] = $module->name;
+            foreach ($module->metadata['server_routes'] ?? [] as $route) {
+                $path = $route['method'] . ' ' . ModuleDefinition::routePrefix($module->name) . $route['path'];
+                foreach (['path:' . $path, 'name:' . $route['name']] as $key) {
+                    if (isset($routes[$key]) && $routes[$key] !== $module->name) {
+                        $invalid[$module->name] = $invalid[$routes[$key]] = 'module_route_collision';
+                    }
+                    $routes[$key] = $module->name;
+                }
+            }
+        }
+        foreach ($this->verified as $digest => $module) {
+            if (isset($invalid[$module->name])) {
+                unset($this->verified[$digest]);
+            }
+        }
+        $this->issues = $invalid + $this->issues;
+    }
+
+    /**
+     * @param array<string, ModuleDefinition> $selected
+     * @return array<string, string>
+     */
+    private function issuesFor(array $selected): array
+    {
+        // The diagnostic inventory may also contain rejected, inactive versions.
+        return array_diff_key($this->issues, $selected);
     }
 
     /**
@@ -132,218 +352,6 @@ class ModuleManager
         return $this->modulePaths('seeds');
     }
 
-    /**
-     * @return array<string, ModuleDefinition>
-     */
-    private function discover(bool $systemOnly): array
-    {
-        $modules = [];
-        $modulesPath = realpath($this->app->getBasePath() . '/app/Modules')
-            ?: $this->app->getBasePath() . '/app/Modules';
-
-        foreach (glob($modulesPath . '/*', GLOB_ONLYDIR) ?: [] as $modulePath) {
-            if ($systemOnly && !in_array(basename($modulePath), self::SETUP_MODULES, true)) {
-                continue;
-            }
-            $modulePath = realpath($modulePath) ?: $modulePath;
-            $manifestPath = $modulePath . '/module.php';
-
-            if (!is_file($manifestPath)) {
-                throw new \RuntimeException("Module manifest not found: {$manifestPath}");
-            }
-
-            $manifest = require $manifestPath;
-
-            if (!is_array($manifest)) {
-                throw new \RuntimeException("Module manifest must return an array: {$manifestPath}");
-            }
-
-            $module = $this->definition($modulePath, $manifest);
-
-            if (isset($modules[$module->name])) {
-                throw new \RuntimeException("Duplicate module name: {$module->name}");
-            }
-
-            $modules[$module->name] = $module;
-        }
-
-        ksort($modules);
-
-        return $modules;
-    }
-
-    /**
-     * @param array<string, mixed> $manifest
-     */
-    private function definition(string $modulePath, array $manifest): ModuleDefinition
-    {
-        $name = $manifest['name'] ?? null;
-        $version = $manifest['version'] ?? null;
-        $dependencies = $manifest['dependencies'] ?? [];
-        $provider = $manifest['provider'] ?? null;
-        $assets = $manifest['assets'] ?? [];
-        $author = $this->author($manifest['author'] ?? null, is_string($name) ? $name : $modulePath);
-        $system = $manifest['system'] ?? false;
-
-        if (!is_string($name) || $name === '') {
-            throw new \RuntimeException("Module name is required: {$modulePath}");
-        }
-
-        if (!is_string($version) || $version === '') {
-            throw new \RuntimeException("Module version is required: {$name}");
-        }
-
-        if (!is_array($dependencies)) {
-            throw new \RuntimeException("Module dependencies must be strings: {$name}");
-        }
-
-        foreach ($dependencies as $dependency) {
-            if (!is_string($dependency) || $dependency === '') {
-                throw new \RuntimeException("Module dependencies must be non-empty strings: {$name}");
-            }
-        }
-
-        if ($provider !== null && (!is_string($provider) || !is_subclass_of($provider, ServiceProviderInterface::class))) {
-            throw new \RuntimeException("Invalid service provider for module: {$name}");
-        }
-
-        if (!is_array($assets)) {
-            throw new \RuntimeException("Module assets must be an array: {$name}");
-        }
-
-        if (!is_bool($system)) {
-            throw new \RuntimeException("Module system flag must be a boolean: {$name}");
-        }
-
-        $routes = $this->optionalPath($manifest, 'routes', 'routes/web.php', $name);
-        $views = $this->optionalPath($manifest, 'views', 'views', $name);
-        $migrations = $this->optionalPath($manifest, 'migrations', null, $name);
-        $seeds = $this->optionalPath($manifest, 'seeds', null, $name);
-
-        $metadata = array_diff_key($manifest, array_flip([
-            'name',
-            'version',
-            'dependencies',
-            'provider',
-            'routes',
-            'views',
-            'migrations',
-            'seeds',
-            'assets',
-            'author',
-            'system',
-        ]));
-
-        return new ModuleDefinition(
-            $name,
-            $version,
-            $modulePath,
-            array_values($dependencies),
-            $provider,
-            $routes,
-            $views,
-            $migrations,
-            $seeds,
-            $assets,
-            $metadata,
-            $author,
-            $system,
-        );
-    }
-
-    /**
-     * @return array{name: string, url?: string}|null
-     */
-    private function author(mixed $value, string $module): ?array
-    {
-        if ($value === null) {
-            return null;
-        }
-
-        if (!is_array($value)) {
-            throw new \RuntimeException("Module author must be an array: {$module}");
-        }
-
-        $name = $value['name'] ?? null;
-        $url = $value['url'] ?? null;
-
-        if (!is_string($name) || $name === '') {
-            throw new \RuntimeException("Module author name is required: {$module}");
-        }
-
-        if ($url !== null && (!is_string($url) || filter_var($url, FILTER_VALIDATE_URL) === false)) {
-            throw new \RuntimeException("Module author URL must be valid: {$module}");
-        }
-
-        return array_filter([
-            'name' => $name,
-            'url' => $url,
-        ], static fn (mixed $item): bool => $item !== null);
-    }
-
-    /**
-     * @param array<string, mixed> $manifest
-     */
-    private function optionalPath(array $manifest, string $key, ?string $default, string $module): ?string
-    {
-        if (!array_key_exists($key, $manifest)) {
-            return $default;
-        }
-
-        $value = $manifest[$key];
-
-        if ($value === null) {
-            return null;
-        }
-
-        if (!is_string($value) || $value === '') {
-            throw new \RuntimeException("Module {$key} path must be a non-empty string or null: {$module}");
-        }
-
-        return $value;
-    }
-
-    /**
-     * @param array<string, ModuleDefinition> $modules
-     * @return array<string, ModuleDefinition>
-     */
-    private function sortByDependencies(array $modules): array
-    {
-        $sorted = [];
-        $visiting = [];
-
-        $visit = function (string $name) use (&$visit, &$sorted, &$visiting, $modules): void {
-            if (isset($sorted[$name])) {
-                return;
-            }
-
-            if (isset($visiting[$name])) {
-                throw new \RuntimeException("Circular module dependency detected at: {$name}");
-            }
-
-            $module = $modules[$name] ?? null;
-
-            if (!$module) {
-                throw new \RuntimeException("Required module is disabled or missing: {$name}");
-            }
-
-            $visiting[$name] = true;
-
-            foreach ($module->dependencies as $dependency) {
-                $visit($dependency);
-            }
-
-            unset($visiting[$name]);
-            $sorted[$name] = $module;
-        };
-
-        foreach (array_keys($modules) as $name) {
-            $visit($name);
-        }
-
-        return $sorted;
-    }
-
     private function registerDatabasePaths(): void
     {
         config([
@@ -360,7 +368,7 @@ class ModuleManager
     {
         $paths = [];
 
-        foreach ($this->modules as $module) {
+        foreach ($this->system as $module) {
             $path = $module->resolve($module->{$property});
 
             if ($path !== null && is_dir($path)) {
@@ -377,7 +385,7 @@ class ModuleManager
             $viewsPath = $module->resolve($module->views);
 
             if ($viewsPath && is_dir($viewsPath)) {
-                $this->app->getView()->addNamespace(strtolower($module->name), $viewsPath);
+                $this->app->getView()->addNamespace(ModuleDefinition::permissionNamespace($module->name), $viewsPath);
             }
         }
     }
@@ -389,6 +397,9 @@ class ModuleManager
                 continue;
             }
 
+            if (!is_subclass_of($module->provider, ServiceProviderInterface::class)) {
+                throw new \RuntimeException('invalid_module_provider');
+            }
             $provider = new $module->provider($this->app);
             $provider->register();
             $this->app->addProvider($provider);
@@ -396,13 +407,28 @@ class ModuleManager
         }
     }
 
-    private function registerRoutes(): void
+    private function registerSystemRoutes(): void
     {
         foreach ($this->modules as $module) {
             $routesPath = $module->resolve($module->routes);
 
-            if ($routesPath && is_file($routesPath)) {
+            if ($module->system && $routesPath !== null) {
                 require $routesPath;
+            }
+        }
+    }
+
+    private function registerOptionalRoutes(): void
+    {
+        foreach ($this->modules as $module) {
+            foreach ($module->metadata['server_routes'] ?? [] as $route) {
+                $registered = router()->add($route['method'], ModuleDefinition::routePrefix($module->name) . $route['path'], [
+                    $route['class'], $route['action'],
+                ]);
+                $registered->name($route['name'])->middleware(RequireInstalled::class);
+                if (isset($route['permission'])) {
+                    $registered->middleware(RequirePermission::class, $route['permission']);
+                }
             }
         }
     }

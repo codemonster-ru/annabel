@@ -64,28 +64,28 @@ reporting and follow-up on unresolved findings.
 - **Severity and conditions.** High for boot integrity. Critical if PHP from
   authors outside the deployment trust boundary becomes discoverable. Source
   behavior is confirmed. An external PHP upload path was outside the evidence.
-- **Affected systems and evidence.** `ModuleManager::discover` executes PHP
-  manifests before filtering. `ModuleInstallationRegistry::records` returns
-  `null` on read failure. The S1 changes keep optional providers and routes
-  disabled in this case and exclude optional permissions without a matching
-  enabled version. PHP manifest discovery still precedes this filter. [Discovery](../../applications/annabel-cms/app/Modules/Core/ModuleManager.php#L136-L156) ·
-  [Boot filter](../../applications/annabel-cms/app/Modules/Core/ModuleManager.php#L39-L63) ·
-  [Registry read](../../applications/annabel-cms/app/Modules/Core/Services/ModuleInstallationRegistry.php#L32-L38) ·
-  [Initial registry migration](../../applications/annabel-cms/app/Modules/Core/database/migrations/2026_08_03_000001_create_module_installations_table.php#L16-L23) ·
-  [Normal installer](../../applications/annabel-cms/app/Modules/Core/Services/ModuleInstaller.php#L23-L35)
-- **Proposed direction.** Distinguish first installation, available registry,
-  and registry outage. Admit trusted package versions before executing extension
-  code. Establish a representation that can be inspected without execution
-  before extending discovery beyond the bundled trusted deployment. Coordinate
-  version and schema activation with [D1](technical-debt-register.md#register).
-- **Acceptance.** Presence on disk alone cannot admit an optional extension.
-  Disabled, uninstalled, or unapproved versions execute no module code at
-  runtime. An outage preserves the approved boot policy with an observable
-  operational error. First installation admits only its intended module set.
-- **Regression tests.** Cover local module discovery with inert test fixtures,
-  disabled and unregistered artifacts, version mismatch, unavailable registry,
-  first installation, and a valid enabled module with dependencies. Assert
-  which providers, routes, and migration paths become visible.
+- **Implementation.** CMS reads module.json metadata and derives system
+  identity from the release catalog. Optional execution requires an
+  operator-approved artifact and an enabled record with matching version and
+  digest. Runtime selection, registration, Setup, management and recovery
+  use explicit profiles. Pending schema operations and global registry
+  failure block ordinary runtime.
+- **CLOSED for the local single-host profile (29 November 2026).** Linux
+  PHP-FPM 8.5.13 under UID 33 read the release, catalog and admitted artifacts
+  owned by operator UID 10001. Actual writes, publication, link-based writes and
+  directory replacement were denied. Web Setup, Admin, the public site and the
+  reference optional module passed on MySQL 8.4.13/InnoDB. With OPcache timestamp
+  validation disabled, the approved update selected the new digest. A worker
+  restart cleared the old cache. Disabling and restoring the previous matching
+  catalog and database produced the expected routes and cache contents.
+- **Regressions.** CMS PHPUnit passed 86 tests and 650 assertions with MySQL.
+  Updates from S2 and from v1.1.0 through S1 and S2 preserved existing login,
+  permissions, data, migration history and deployment configuration.
+- **Production acceptance remains open.** Qualify the actual hosting and runtime
+  topology, remote MySQL with TLS, and PHP versions outside the exercised
+  profiles. The candidate lock requires PHP 8.4.1 or later. See the
+  [S3 deployment procedure](module-admission.md#protected-release-and-worker-switching)
+  and [PHP evidence](installation.md#php-requirements).
 
 ## S4. Execution of templates and Admin JavaScript
 

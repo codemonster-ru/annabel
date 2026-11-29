@@ -32,7 +32,7 @@ final class InstallationJournal
     {
         try {
             $target = config('database.connections.mysql');
-            if (!is_array($target) || config('database.default') !== 'mysql' || env('CMS_INSTALLATION_ID') !== $state['id']
+            if (!is_array($target) || config('database.default') !== 'mysql' || config('database.installation_id') !== $state['id']
                 || array_intersect_key($target, $state['target']) !== $state['target']
             ) {
                 return false;

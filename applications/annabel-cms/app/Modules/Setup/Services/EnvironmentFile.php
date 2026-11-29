@@ -4,56 +4,64 @@ namespace Codemonster\Cms\Modules\Setup\Services;
 
 use Codemonster\Cms\Support\Installation\PrivateFile;
 use Codemonster\Cms\Support\Installation\SetupFailure;
-use Codemonster\Env\Env;
 
-class EnvironmentFile
+final class EnvironmentFile
 {
-    public function __construct(private string $path)
+    public const PATH = 'storage/app/setup/environment.json';
+
+    private const KEYS = [
+        'CMS_INSTALLATION_ID', 'DB_CONNECTION', 'DB_HOST', 'DB_PORT',
+        'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD',
+    ];
+
+    public function __construct(private readonly string $path)
     {
+    }
+
+    /** @return array<string, string>|null */
+    public function read(): ?array
+    {
+        if (is_link(dirname($this->path))) {
+            throw new SetupFailure('configuration_unreadable');
+        }
+        $values = PrivateFile::read($this->path);
+
+        return $values === null ? null : self::validate($values);
     }
 
     /** @param array<string, string> $values */
     public function write(#[\SensitiveParameter] array $values): void
     {
-        if (is_link($this->path) || (file_exists($this->path) && !is_file($this->path))) {
+        if (file_exists($this->path) && !is_file($this->path)) {
             throw new SetupFailure('configuration_unwritable', 503);
         }
-        $contents = is_file($this->path) ? @file_get_contents($this->path, false, null, 0, 65537) : '';
-        if (!is_string($contents) || strlen($contents) > 65536) {
-            throw new SetupFailure('configuration_unwritable', 503);
+        PrivateFile::write($this->path, self::validate($values));
+    }
+
+    /**
+     * @param array<string, mixed> $values
+     * @return array<string, string>
+     */
+    private static function validate(#[\SensitiveParameter] array $values): array
+    {
+        if (count($values) !== count(self::KEYS)) {
+            throw new SetupFailure('configuration_invalid', 422);
         }
-        $temporary = dirname($this->path) . '/.env-setup-' . bin2hex(random_bytes(16));
-        try {
-            PrivateFile::replace($temporary, $contents);
-            $placeholder = bin2hex(random_bytes(32));
-            $staged = array_replace($values, ['DB_PASSWORD' => $placeholder]);
-            Env::write($temporary, $staged, false);
-            $candidate = file_get_contents($temporary);
-            if ($candidate === false) {
-                throw new SetupFailure('configuration_unwritable', 503);
-            }
-            // The published dotenv writer does not escape interpolation in passwords.
-            $password = strtr($values['DB_PASSWORD'], [
-                '\\' => '\\\\', '"' => '\\"', '$' => '\\$', "\r" => '\\r', "\n" => '\\n',
-            ]);
-            $candidate = str_replace('DB_PASSWORD=' . $placeholder, 'DB_PASSWORD="' . $password . '"', $candidate, $replaced);
-            if ($replaced !== 1) {
+        $validated = [];
+        foreach (self::KEYS as $key) {
+            $value = $values[$key] ?? null;
+            if (!is_string($value)) {
                 throw new SetupFailure('configuration_invalid', 422);
             }
-            $parsed = Env::parse($candidate, strict: true);
-            foreach ($parsed as [$name, $value, $references]) {
-                if (array_key_exists($name, $values) && ($value !== $values[$name] || $references !== [])) {
-                    throw new SetupFailure('configuration_invalid', 422);
-                }
-            }
-            if (array_diff_assoc($values, Env::parseToArray($candidate, strict: true)) !== []) {
-                throw new SetupFailure('configuration_invalid', 422);
-            }
-            PrivateFile::replace($this->path, $candidate);
-        } finally {
-            if (is_file($temporary)) {
-                @unlink($temporary);
-            }
+            $validated[$key] = $value;
         }
+        if ($validated['DB_CONNECTION'] !== 'mysql'
+            || preg_match('/\A[a-f0-9]{32}\z/', $validated['CMS_INSTALLATION_ID']) !== 1
+            || !ctype_digit($validated['DB_PORT'])
+        ) {
+            throw new SetupFailure('configuration_invalid', 422);
+        }
+
+        return $validated;
     }
 }

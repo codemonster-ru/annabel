@@ -14,27 +14,27 @@ router()->get('/admin/settings/modules/data', [ModuleListController::class, 'dat
     ->middleware(RequirePermission::class, 'modules.view');
 
 router()->post('/admin/settings/modules/data/{name}/enable', [ModuleListController::class, 'enable'])
-    ->where('name', '[A-Za-z][A-Za-z0-9_-]*')
+    ->where('name', '[A-Za-z][A-Za-z0-9_-]*(?:/[A-Za-z][A-Za-z0-9_-]*)?')
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'modules.manage');
 
 router()->post('/admin/settings/modules/data/{name}/disable', [ModuleListController::class, 'disable'])
-    ->where('name', '[A-Za-z][A-Za-z0-9_-]*')
+    ->where('name', '[A-Za-z][A-Za-z0-9_-]*(?:/[A-Za-z][A-Za-z0-9_-]*)?')
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'modules.manage');
 
 router()->post('/admin/settings/modules/data/{name}/install', [ModuleListController::class, 'install'])
-    ->where('name', '[A-Za-z][A-Za-z0-9_-]*')
+    ->where('name', '[A-Za-z][A-Za-z0-9_-]*(?:/[A-Za-z][A-Za-z0-9_-]*)?')
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'modules.manage');
 
 router()->post('/admin/settings/modules/data/{name}/uninstall', [ModuleListController::class, 'uninstall'])
-    ->where('name', '[A-Za-z][A-Za-z0-9_-]*')
+    ->where('name', '[A-Za-z][A-Za-z0-9_-]*(?:/[A-Za-z][A-Za-z0-9_-]*)?')
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'modules.manage');
 
 router()->post('/admin/settings/modules/data/{name}/update', [ModuleListController::class, 'update'])
-    ->where('name', '[A-Za-z][A-Za-z0-9_-]*')
+    ->where('name', '[A-Za-z][A-Za-z0-9_-]*(?:/[A-Za-z][A-Za-z0-9_-]*)?')
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'modules.manage');
 

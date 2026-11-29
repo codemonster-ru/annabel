@@ -121,14 +121,14 @@ marker or incomplete post-installation configuration is an S2 recovery case.
 
 ## Module permissions
 
-Declare powers in `module.php`. Optional modules use the lower-case module
-name followed by a dot as the namespace, for example `example.read`. Each code
+Declare powers in the internal `module.json` descriptor. Optional permission
+namespaces derive from the stable module ID, as in `example--demo.read`. Each code
 is unique and fits the existing 120-character storage limit. The optional
-metadata `delegation => 'delegable'` enables delegated grants. Omission means
+metadata `"delegation": "delegable"` enables delegated grants. Omission means
 `restricted`. Reserved core namespaces stay with their existing owners.
 An optional module must have a verified enabled record for the version loaded
-by the application. Its stored permission codes confer no authority while
-disabled, unavailable, or mismatched.
+and digest selected by the module load plan. Its stored codes confer no
+authority while disabled, unavailable, or mismatched.
 
 Enable or disable through the superadministrator action with recent password
 confirmation. Enabling requires explicit consent when retained grants will

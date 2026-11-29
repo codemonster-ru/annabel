@@ -2,6 +2,7 @@
 <?php
 
 use Codemonster\Annabel\Application;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
 use Codemonster\Cms\Modules\Setup\Services\DatabaseTarget;
 use Codemonster\Cms\Support\Installation\PrivateFile;
@@ -55,6 +56,7 @@ try {
         exit(2);
     }
 
+    $cmsOperationLock = new ModuleOperationLock($root, exclusive: false);
     $cmsSetup = true;
     require $root . '/bootstrap/app.php';
     $installer = app(CmsInstaller::class);

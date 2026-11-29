@@ -1,0 +1,421 @@
+<?php
+
+namespace Codemonster\Cms\Tests\Integration;
+
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use PDO;
+use PHPUnit\Framework\TestCase;
+
+final class ModuleAdmissionMySqlTest extends TestCase
+{
+    private string $root;
+    private string $database;
+    private PDO $server;
+    /** @var array<string, string> */
+    private array $environment;
+
+    protected function setUp(): void
+    {
+        $candidate = getenv('ANNABEL_S3_CANDIDATE');
+        if (!is_string($candidate) || !is_file($candidate . '/vendor/autoload.php')) {
+            self::markTestSkipped('Set ANNABEL_S3_CANDIDATE to a built production CMS candidate.');
+        }
+
+        $this->root = sys_get_temp_dir() . '/annabel-s3-test-' . bin2hex(random_bytes(6));
+        self::assertTrue(mkdir($this->root, 0700));
+        $this->copyTree($candidate, $this->root, ['tests', 'node_modules', 'extensions', 'storage', '.env']);
+        $this->root = realpath($this->root);
+        $host = getenv('ANNABEL_S1_MYSQL_HOST') ?: '127.0.0.1';
+        $port = getenv('ANNABEL_S1_MYSQL_PORT') ?: '3306';
+        $user = getenv('ANNABEL_S1_MYSQL_USER') ?: 'root';
+        $password = getenv('ANNABEL_S1_MYSQL_PASSWORD') ?: '';
+        $this->server = new PDO("mysql:host={$host};port={$port}", $user, $password);
+        $this->database = 'annabel_s3_' . bin2hex(random_bytes(6));
+        $this->server->exec('CREATE DATABASE ' . $this->database);
+        $this->server->exec('USE ' . $this->database);
+        $this->environment = [
+            'DB_CONNECTION' => 'mysql', 'DB_HOST' => $host, 'DB_PORT' => $port, 'DB_DATABASE' => $this->database,
+            'DB_USERNAME' => $user, 'DB_PASSWORD' => $password, 'SESSION_DRIVER' => 'file',
+            'SESSION_PATH' => $this->root . '/storage/sessions',
+            'SESSION_ENCRYPTION_KEY' => base64_encode(random_bytes(32)), 'APP_DEBUG' => 'false',
+        ];
+        mkdir($this->root . '/storage/sessions', 0700, true);
+        mkdir($this->root . '/extensions/candidates', 0755, true);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->server, $this->database)) {
+            $this->server->exec('DROP DATABASE ' . $this->database);
+        }
+        if (!isset($this->root) || !is_dir($this->root)) {
+            return;
+        }
+        chmod($this->root, 0700);
+        $walk = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($this->root, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::SELF_FIRST,
+        );
+        $paths = [];
+        foreach ($walk as $entry) {
+            $paths[] = $entry->getPathname();
+            if (!$entry->isLink() && $entry->isDir()) {
+                chmod($entry->getPathname(), 0700);
+            }
+        }
+        foreach (array_reverse($paths) as $path) {
+            is_dir($path) && !is_link($path) ? rmdir($path) : unlink($path);
+        }
+        rmdir($this->root);
+    }
+
+    public function testReferenceModuleAndClosedRuntimeUsingSeparateProcesses(): void
+    {
+        $this->stage('demo');
+        mkdir($this->root . '/extensions/candidates/legacy');
+        file_put_contents($this->root . '/extensions/candidates/legacy/module.php', '<?php return [];');
+        mkdir($this->root . '/app/Modules/Legacy');
+        file_put_contents($this->root . '/app/Modules/Legacy/Unadmitted.php', '<?php namespace Codemonster\Cms\Modules\Legacy; final class Unadmitted {}');
+
+        mkdir($this->root . '/bootstrap/providers');
+        file_put_contents($this->root . '/bootstrap/providers/UnusedProvider.php', '<?php return null;');
+        $setup = $this->worker('setup');
+        self::assertSame([], $setup['files']);
+        self::assertSame([], $setup['discovery_files']);
+        foreach (['packages.php', 'config.php', 'routes.php'] as $cache) {
+            $path = $this->root . '/bootstrap/cache/' . $cache;
+            file_put_contents($path, '<?php return [];');
+            $this->worker('setup', expected: 'unsafe_cms_bootstrap_cache');
+            unlink($path);
+        }
+        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        self::assertSame([], $this->worker('runtime')['files']);
+        foreach (['enable' => 'activation', 'disable' => 'deactivation', 'update' => 'update'] as $command => $reason) {
+            $this->worker($command, 'Core', expected: 'module_' . $reason . '_unavailable');
+        }
+        $this->stage('missing-dependency', static function (array $data): array {
+            $data['id'] = 'example/incomplete';
+            $data['namespace'] = 'AnnabelExtension\\Example\\Incomplete';
+            $data['requires'] = ['example/absent' => '*'];
+            unset($data['provider'], $data['permissions'], $data['server_routes'], $data['admin']);
+
+            return $data;
+        });
+        $this->admit('missing-dependency');
+        $this->worker('install', 'example/incomplete', expected: 'module_install_unavailable');
+
+        $inventory = $this->worker('inventory');
+        self::assertSame('invalid_candidate_metadata', $inventory['issues']['candidate:legacy']);
+        self::assertSame([], $inventory['files']);
+        $this->cli(['-r', <<<'PHP'
+            require 'vendor/autoload.php';
+            $class = \Codemonster\Cms\Modules\Legacy\Unadmitted::class;
+            if (class_exists($class)) {
+                exit(1);
+            }
+            require 'app/Modules/Legacy/Unadmitted.php';
+            exit(class_exists($class, false) ? 0 : 1);
+            PHP,
+        ]);
+
+        $digest = $this->admit('demo');
+        self::assertSame([], $this->worker('runtime')['files']);
+        self::assertContains('2026_11_29_201001_create_s3_demo_table.php', $this->worker('install', 'example/demo')['files']);
+        self::assertSame('reference', $this->server->query('SELECT value FROM s3_demo')->fetchColumn());
+        self::assertFalse($this->worker('runtime')['permission']);
+
+        $this->worker('enable', 'example/demo');
+        $this->benchmarkAndCheckDependents();
+        $active = $this->worker('runtime');
+        self::assertTrue($active['permission']);
+        self::assertContains('Provider.php', $active['files']);
+        self::assertStringContainsString('S3 reference', $active['rendered']);
+
+        $probe = <<<'PHP'
+            register_shutdown_function(static function (): void {
+                $files = array_filter(get_included_files(), static fn (string $file): bool => str_contains($file, '/extensions/'));
+                echo 'optional_files=', count($files), PHP_EOL;
+            });
+            $argv = ['bin/recover-administrator', $argv[1]];
+            $argc = count($argv);
+            require 'bin/recover-administrator';
+            PHP;
+        $admin = (string) $this->server->query("SELECT id FROM users WHERE username = 's3admin'")->fetchColumn();
+        $recovery = $this->cli(['-r', $probe, $admin], bin2hex(random_bytes(24)) . "\n");
+        self::assertStringContainsString("optional_files=0\n", $recovery);
+
+        $this->server->exec("UPDATE module_installations SET installed_version = '9.9.9' WHERE name = 'example/demo'");
+        self::assertSame([], $this->worker('runtime')['files']);
+        $this->server->exec("UPDATE module_installations SET installed_version = '1.0.0' WHERE name = 'example/demo'");
+
+        $provider = $this->root . '/extensions/admitted/' . $digest . '/src/Provider.php';
+        chmod($provider, 0644);
+        $original = file_get_contents($provider);
+        file_put_contents($provider, "\n", FILE_APPEND);
+        $tampered = $this->worker('runtime');
+        self::assertSame([], $tampered['files']);
+        self::assertSame('artifact_digest_mismatch', $tampered['issues']['example/demo']);
+        file_put_contents($provider, $original);
+        chmod($provider, 0444);
+
+        $this->stage('demo-v2', static function (array $manifest, string $path): array {
+            $manifest['version'] = '1.1.0';
+            $source = $path . '/database/migrations/2026_11_29_201002_extend_s3_demo_table.php';
+            file_put_contents($source, <<<'MIGRATION'
+                <?php
+                use Codemonster\Database\Migrations\Migration;
+                use Codemonster\Database\Schema\Blueprint;
+
+                return new class () extends Migration {
+                    public function up(): void
+                    {
+                        schema()->table('s3_demo', static fn (Blueprint $table) => $table->string('note')->nullable());
+                    }
+
+                    public function down(): void {}
+                };
+                MIGRATION);
+
+            return $manifest;
+        });
+        $this->admit('demo-v2');
+        $this->worker('update', 'example/demo');
+        self::assertFalse($this->worker('runtime')['permission']);
+        self::assertSame('1.1.0', $this->server->query("SELECT installed_version FROM module_installations WHERE name = 'example/demo'")->fetchColumn());
+        self::assertSame('note', $this->server->query("SHOW COLUMNS FROM s3_demo LIKE 'note'")->fetchColumn());
+
+        $this->worker('enable', 'example/demo');
+        $this->worker('disable', 'example/demo');
+        self::assertSame([], $this->worker('runtime')['files']);
+        $this->worker('uninstall', 'example/demo');
+        self::assertSame('reference', $this->server->query('SELECT value FROM s3_demo')->fetchColumn());
+
+        $this->server->exec('RENAME TABLE module_installations TO registry_saved');
+        $this->worker('runtime', expected: 'module_registry_missing');
+        $this->server->exec('RENAME TABLE registry_saved TO module_installations');
+    }
+
+    public function testPartialDdlAndConcurrentControlFailClosed(): void
+    {
+        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $this->stage('collision', static function (array $data, string $path): array {
+            $data['id'] = 'example/collision';
+            $data['namespace'] = 'AnnabelExtension\\Example\\Collision';
+            unset($data['provider'], $data['permissions'], $data['server_routes'], $data['admin']);
+            copy(
+                $path . '/database/migrations/2026_11_29_201001_create_s3_demo_table.php',
+                $path . '/database/migrations/2026_11_29_000002_add_module_admission_state.php',
+            );
+
+            return $data;
+        });
+        $this->admit('collision');
+        $this->worker('install', 'example/collision', expected: 'module_migration_identity_conflict');
+        $row = $this->server->query("SELECT 1 FROM module_installations WHERE name = 'example/collision'")->fetchColumn();
+        self::assertFalse($row);
+        $this->stage('partial', static function (array $manifest, string $path): array {
+            $file = $path . '/database/migrations/2026_11_29_201001_create_s3_demo_table.php';
+            $contents = file_get_contents($file);
+            file_put_contents($file, str_replace(
+                "        });\n    }",
+                "        });\n        throw new RuntimeException('fixture_interrupted_ddl');\n    }",
+                $contents,
+            ));
+
+            return $manifest;
+        });
+        $digest = $this->admit('partial');
+        $lock = fopen($this->root . '/storage/app/module-operation.lock', 'c+b');
+        self::assertTrue(flock($lock, LOCK_SH));
+        $this->worker('install', 'example/demo', expected: 'module_operation_busy');
+        fclose($lock);
+        $this->worker('install', 'example/demo', expected: 'fixture_interrupted_ddl');
+
+        $this->worker('runtime', expected: 'module_schema_recovery_required');
+        $record = $this->server->query("SELECT pending_digest, is_enabled FROM module_installations WHERE name = 'example/demo'")->fetch(PDO::FETCH_ASSOC);
+        self::assertSame($digest, $record['pending_digest']);
+        self::assertSame(0, (int) $record['is_enabled']);
+        self::assertSame('s3_demo', $this->server->query("SHOW TABLES LIKE 's3_demo'")->fetchColumn());
+        self::assertSame([], $this->worker('inventory')['files']);
+        $this->worker('install', 'example/demo', expected: 'module_schema_recovery_required');
+    }
+
+    public function testLegacyAdoptionAndProviderFailure(): void
+    {
+        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $this->stage('demo');
+        $digest = $this->admit('demo');
+        $this->worker('install', 'example/demo');
+        $this->server->exec("UPDATE module_installations SET artifact_digest = NULL, is_enabled = 1 WHERE name = 'example/demo'");
+        $this->server->exec("DELETE FROM module_migration_owners WHERE module = 'example/demo'");
+        $legacy = $this->worker('runtime');
+        self::assertSame([], $legacy['files']);
+        self::assertSame('legacy_admission_required', $legacy['issues']['example/demo']);
+        $this->cli(['bin/modules', 'adopt-legacy', 'example/demo', $digest], schema: true);
+        self::assertSame(0, (int) $this->server->query("SELECT is_enabled FROM module_installations WHERE name = 'example/demo'")->fetchColumn());
+        self::assertSame('module.adopt_legacy', $this->server->query("SELECT action FROM access_audit WHERE action = 'module.adopt_legacy'")->fetchColumn());
+        self::assertSame('reference', $this->server->query('SELECT value FROM s3_demo')->fetchColumn());
+
+        $this->stage('broken', static function (array $data, string $path): array {
+            $data['version'] = '1.1.0';
+            $file = $path . '/src/Provider.php';
+            $source = file_get_contents($file);
+            file_put_contents($file, str_replace("'registered');", "'registered');\n        throw new \\RuntimeException('fixture_provider_failure');", $source));
+
+            return $data;
+        });
+        $this->admit('broken');
+        $this->worker('update', 'example/demo');
+        $this->worker('enable', 'example/demo');
+        $this->worker('runtime', expected: 'module_registration_failed');
+        self::assertSame([], $this->worker('inventory')['files']);
+
+        $this->stage('interrupted-update', static function (array $data, string $path): array {
+            $data['version'] = '1.2.0';
+            file_put_contents($path . '/database/migrations/2026_11_29_201003_interrupted_update.php', <<<'MIGRATION'
+                <?php
+                use Codemonster\Database\Migrations\Migration;
+                use Codemonster\Database\Schema\Blueprint;
+
+                return new class () extends Migration {
+                    public function up(): void
+                    {
+                        schema()->table('s3_demo', static fn (Blueprint $table) => $table->string('interrupted')->nullable());
+                        throw new RuntimeException('fixture_update_interrupted');
+                    }
+
+                    public function down(): void {}
+                };
+                MIGRATION);
+
+            return $data;
+        });
+        $pending = $this->admit('interrupted-update');
+        $this->worker('update', 'example/demo', expected: 'fixture_update_interrupted');
+        $this->worker('runtime', expected: 'module_schema_recovery_required');
+        $record = $this->server->query(
+            "SELECT installed_version,pending_digest,previous_enabled,is_enabled FROM module_installations WHERE name = 'example/demo'",
+        )->fetch(PDO::FETCH_ASSOC);
+        self::assertSame('1.1.0', $record['installed_version']);
+        self::assertSame($pending, $record['pending_digest']);
+        self::assertSame(1, (int) $record['previous_enabled']);
+        self::assertSame(0, (int) $record['is_enabled']);
+    }
+
+    private function benchmarkAndCheckDependents(): void
+    {
+        $benchmark = getenv('ANNABEL_S3_BENCHMARK');
+        $baseSamples = [];
+        if (is_string($benchmark)) {
+            for ($i = 0; $i < 12; ++$i) {
+                $baseSamples[] = $this->worker('runtime')['plan_ms'];
+            }
+        }
+        foreach (['second', 'third'] as $handle) {
+            $this->stage($handle, static function (array $data, string $path) use ($handle): array {
+                $data['id'] = 'example/' . $handle;
+                $data['namespace'] = 'AnnabelExtension\\Example\\' . ucfirst($handle);
+                $data['requires'] = ['example/demo' => '1.0.0'];
+                unset($data['provider'], $data['migrations'], $data['seeds'], $data['permissions'], $data['server_routes'], $data['admin']);
+                file_put_contents($path . '/resource.txt', str_repeat('Reference data. ', 8192));
+
+                return $data;
+            });
+            $this->admit($handle);
+            $this->worker('install', 'example/' . $handle);
+            $this->worker('enable', 'example/' . $handle);
+        }
+        $three = $this->worker('runtime');
+        self::assertContains('example/second', $three['loaded']);
+        self::assertContains('example/third', $three['loaded']);
+        $this->worker('disable', 'example/demo', expected: 'module_deactivation_unavailable');
+        $this->worker('disable', 'example/second');
+        $this->worker('disable', 'example/third');
+        $this->worker('disable', 'example/demo');
+        $this->worker('uninstall', 'example/demo', expected: 'module_uninstall_unavailable');
+        $this->worker('enable', 'example/demo');
+        $this->worker('enable', 'example/second');
+        $this->worker('enable', 'example/third');
+        if (is_string($benchmark)) {
+            $samples = [];
+            for ($i = 0; $i < 12; ++$i) {
+                $samples[] = $this->worker('runtime')['plan_ms'];
+            }
+            file_put_contents($benchmark, json_encode(['one' => $baseSamples, 'three' => $samples], JSON_THROW_ON_ERROR) . "\n");
+        }
+        foreach (['second', 'third'] as $handle) {
+            $this->worker('disable', 'example/' . $handle);
+            $this->worker('uninstall', 'example/' . $handle);
+        }
+    }
+
+    private function stage(string $handle, ?\Closure $change = null): void
+    {
+        $target = $this->root . '/extensions/candidates/' . $handle;
+        mkdir($target);
+        $this->copyTree(dirname(__DIR__) . '/fixtures/modules/demo', $target);
+        if ($change !== null) {
+            $data = json_decode(file_get_contents($target . '/module.json'), true, flags: JSON_THROW_ON_ERROR);
+            file_put_contents($target . '/module.json', json_encode($change($data, $target), JSON_THROW_ON_ERROR));
+        }
+    }
+
+    private function admit(string $handle): string
+    {
+        $digest = ArtifactIntegrity::digest($this->root . '/extensions/candidates/' . $handle);
+        $this->cli(['bin/modules', 'admit', $handle, $digest]);
+
+        return $digest;
+    }
+
+    /** @return array<string, mixed> */
+    private function worker(string $command, string $name = '', ?string $expected = null): array
+    {
+        $schema = in_array($command, ['install', 'update'], true);
+        $result = $this->cli([dirname(__DIR__) . '/fixtures/modules/runtime-worker.php', $this->root, $command, $name], schema: $schema, expected: $expected);
+
+        return $expected === null ? json_decode($result, true, flags: JSON_THROW_ON_ERROR) : [];
+    }
+
+    /** @param list<string> $arguments */
+    private function cli(array $arguments, string $input = '', bool $schema = false, ?string $expected = null): string
+    {
+        $process = proc_open(
+            [PHP_BINARY, ...$arguments],
+            [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']],
+            $pipes,
+            $this->root,
+            ['CMS_MODULE_SCHEMA_MAINTENANCE' => $schema ? 'true' : 'false'] + $this->environment + getenv(),
+        );
+        self::assertIsResource($process);
+        fwrite($pipes[0], $input);
+        fclose($pipes[0]);
+        $stdout = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[2]);
+        self::assertSame($expected === null ? 0 : 1, proc_close($process), $stdout . $stderr);
+        if ($expected !== null) {
+            self::assertStringContainsString($expected, $stderr);
+        }
+
+        return $stdout;
+    }
+
+    /** @param list<string> $skip */
+    private function copyTree(string $from, string $to, array $skip = []): void
+    {
+        foreach (new \FilesystemIterator($from, \FilesystemIterator::SKIP_DOTS) as $entry) {
+            if (in_array($entry->getFilename(), $skip, true)) {
+                continue;
+            }
+            $path = $to . '/' . $entry->getFilename();
+            if ($entry->isDir() && !$entry->isLink()) {
+                mkdir($path);
+                $this->copyTree($entry->getPathname(), $path);
+            } else {
+                copy($entry->getPathname(), $path);
+            }
+        }
+    }
+}

@@ -16,7 +16,8 @@ The [secure installation guide](https://github.com/codemonster-ru/annabel/blob/m
 covers the production distribution, browser and CLI installation, and upgrades.
 The CMS source requires PHP 8.2 or newer. A prebuilt distribution also needs
 the PHP version required by its locked Composer packages. The locally accepted
-S2 candidate requires PHP 8.4.1 or newer and was exercised on PHP 8.5.9.
+S3 lock requires PHP 8.4.1 or newer. Check the lock for the distribution
+you deploy with Composer check-platform-reqs.
 For a local development setup, use the [Annabel CMS workspace](https://github.com/codemonster-ru/annabel/tree/main/applications/annabel-cms)
 and the commands in Development.
 
@@ -29,19 +30,13 @@ and the commands in Development.
 - Authentication, role-based admin access, CSRF protection, and configurable sessions.
 - Shared HTTP and console configuration for migrations and seeders.
 
-## Module Structure
+## Module Admission
 
-```text
-app/Modules/Example/
-├── Controllers/
-├── Models/
-├── database/
-├── resources/
-├── routes/
-├── views/
-├── module.php
-└── ModuleServiceProvider.php
-```
+Bundled module metadata is declared in module.json. Optional modules are
+staged outside the application autoloader and approved by exact artifact
+digest. See [module admission and boot safety](../../docs/cms/module-admission.md)
+for the internal format, operator commands, recovery and upgrade. The
+local acceptance archive includes MODULE-ADMISSION.md.
 
 ## Development
 

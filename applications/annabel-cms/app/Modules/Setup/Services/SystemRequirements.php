@@ -177,8 +177,9 @@ class SystemRequirements
     private function filesystemChecks(): array
     {
         return [
-            $this->accessiblePathCheck('env_file', 'Environment file', $this->basePath . '/.env'),
-            $this->accessiblePathCheck('storage', 'Storage directory', $this->basePath . '/storage'),
+            $this->accessiblePathCheck('env_file', 'Deployment environment', $this->basePath . '/.env', writable: false),
+            $this->accessiblePathCheck('storage', 'Storage directory', $this->basePath . '/storage', writable: false),
+            $this->accessiblePathCheck('storage_cache', 'Runtime cache', $this->basePath . '/storage/cache'),
             $this->accessiblePathCheck('storage_sessions', 'Session storage', $this->basePath . '/storage/sessions'),
             $this->accessiblePathCheck('setup_state', 'Installation state storage', $this->basePath . '/storage/app/setup'),
         ];
@@ -187,18 +188,19 @@ class SystemRequirements
     /**
      * @return array{id: string, group: string, label: string, expected: string, actual: string, passed: bool, severity: string, path: string}
      */
-    private function accessiblePathCheck(string $id, string $label, string $path): array
+    private function accessiblePathCheck(string $id, string $label, string $path, bool $writable = true): array
     {
         $target = $this->accessibleTarget($path);
-        $passed = is_readable($target) && is_writable($target);
+        $passed = is_readable($target) && (!$writable || is_writable($target));
+        $expected = $writable ? 'Readable and writable' : 'Readable';
 
         return [
             'id' => 'accessible_' . $id,
             'group' => self::GROUP_FILES,
             'label' => $label,
             'path' => $this->relativePath($path),
-            'expected' => 'Readable and writable',
-            'actual' => $passed ? 'Readable and writable' : 'Not readable and writable',
+            'expected' => $expected,
+            'actual' => $passed ? $expected : 'Unavailable with the required access',
             'passed' => $passed,
             'severity' => self::SEVERITY_REQUIRED,
         ];

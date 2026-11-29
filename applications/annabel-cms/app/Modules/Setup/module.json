@@ -1,0 +1,21 @@
+{
+    "schema_version": 1,
+    "type": "cms-module",
+    "id": "Setup",
+    "version": "1.0.0",
+    "author": {
+        "name": "Codemonster",
+        "url": "https://codemonster.net"
+    },
+    "provider": "Codemonster\\Cms\\Modules\\Setup\\ModuleServiceProvider",
+    "routes": "routes/web.php",
+    "views": "views",
+    "assets": {
+        "vite_config": "vite.config.js",
+        "manifest": "public/setup/assets/.vite/manifest.json",
+        "public_path": "/setup/assets"
+    },
+    "requires": {
+        "Auth": "*"
+    }
+}

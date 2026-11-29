@@ -28,7 +28,11 @@ The complete list of future standards is in the [standards registry](standards-r
   record](security-register.md#s2-authority-and-recovery-during-initial-setup)
   records the qualified topology. Production deployment evidence remains part
   of the release gate.
-- **Open for production.** S3 covers module admission and registry outage. S4 covers the
+- **S3. CLOSED for the locally accepted profile.** The single-host
+  PHP-FPM/MySQL profile passed the filesystem trust boundary, digest switching
+  with OPcache, and recovery gates. The [security register](security-register.md#s3-module-discovery-and-registry-failure)
+  records the evidence and the remaining production deployment gate.
+- **Open for production.** S4 covers the
   trusted executable boundary. S5 covers recovery links, mail, and ingress.
   S6 covers cookie, session, remember-me, and shared throttle policy.
 - **Done when.** The release environment meets the S2–S6 gates in the

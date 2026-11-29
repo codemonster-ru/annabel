@@ -61,7 +61,7 @@ final class SetupLifecycleMySqlTest extends TestCase
         $this->connection()->exec('CREATE TABLE existing_data (id INT PRIMARY KEY); INSERT INTO existing_data VALUES (1)');
         self::assertSame('database_not_empty', $this->runWorker('start')['code']);
         self::assertSame(1, (int) $this->scalar('SELECT COUNT(*) FROM existing_data'));
-        self::assertFileDoesNotExist($this->directory . '/.env');
+        self::assertFileDoesNotExist($this->directory . '/environment.json');
     }
 
     public function testConcurrentProcessesUseOneSchemaOwnerAcrossDirectories(): void
@@ -84,10 +84,10 @@ final class SetupLifecycleMySqlTest extends TestCase
 
     public function testConfigurationFailureLeavesSchemaUnmodified(): void
     {
-        self::assertTrue(mkdir($this->directory . '/.env'));
+        self::assertTrue(mkdir($this->directory . '/environment.json'));
         self::assertSame('configuration_unwritable', $this->runWorker('start')['code']);
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()'));
-        self::assertTrue(rmdir($this->directory . '/.env'));
+        self::assertTrue(rmdir($this->directory . '/environment.json'));
         self::assertSame('migrations', $this->runWorker('start')['phase']);
     }
 

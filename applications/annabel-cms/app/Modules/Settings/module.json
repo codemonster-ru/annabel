@@ -1,0 +1,16 @@
+{
+    "schema_version": 1,
+    "type": "cms-module",
+    "id": "Settings",
+    "version": "1.0.0",
+    "author": {
+        "name": "Codemonster",
+        "url": "https://codemonster.net"
+    },
+    "provider": "Codemonster\\Cms\\Modules\\Settings\\ModuleServiceProvider",
+    "migrations": "database/migrations",
+    "seeds": "database/seeds",
+    "requires": {
+        "Core": "*"
+    }
+}

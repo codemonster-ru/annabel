@@ -10,7 +10,6 @@ use Codemonster\Cms\Modules\Setup\Services\DatabaseTarget;
 use Codemonster\Cms\Modules\Setup\Services\EnvironmentFile;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Installation\SetupFailure;
-use Codemonster\Env\Env;
 use Psr\Log\LoggerInterface;
 
 if (PHP_SAPI !== 'cli' || getenv('ANNABEL_S2_MYSQL_TEST') !== '1') {
@@ -32,8 +31,9 @@ foreach ([
 ] as $key => $value) {
     $_ENV[$key] = $value;
 }
-if (is_file($directory . '/.env')) {
-    $values = Env::parseToArray((string) file_get_contents($directory . '/.env'));
+$environment = new EnvironmentFile($directory . '/environment.json');
+if (is_file($directory . '/environment.json')) {
+    $values = $environment->read();
     if (isset($values['CMS_INSTALLATION_ID'])) {
         $_ENV['CMS_INSTALLATION_ID'] = $values['CMS_INSTALLATION_ID'];
     }
@@ -57,7 +57,7 @@ $state = new class ($directory . '/installed.json', $input['stop_after'] ?? null
 };
 $installer = new CmsInstaller(
     $app,
-    new EnvironmentFile($directory . '/.env'),
+    $environment,
     $state,
     app(ModuleManager::class),
     app(AdminAccountCreator::class),

@@ -2,6 +2,8 @@
 <?php
 
 use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Installation\InstallationState;
 
@@ -17,9 +19,12 @@ if (stream_isatty(STDIN)) {
     exit(2);
 }
 
-require dirname(__DIR__) . '/bootstrap/app.php';
-
 try {
+    $root = dirname(__DIR__);
+    require_once $root . '/vendor/autoload.php';
+    $cmsProfile = ModuleProfile::Recovery;
+    $cmsOperationLock = new ModuleOperationLock($root, exclusive: true);
+    require $root . '/bootstrap/app.php';
     $state = app(InstallationState::class)->data();
     if (($state['phase'] ?? null) !== 'installed'
         || (!($state['legacy'] ?? false) && !InstallationJournal::matchesRuntime($state))

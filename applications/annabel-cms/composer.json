@@ -25,7 +25,18 @@
     },
     "autoload": {
         "psr-4": {
-            "Codemonster\\Cms\\": "app/"
+            "Codemonster\\Cms\\Modules\\Admin\\": "app/Modules/Admin/",
+            "Codemonster\\Cms\\Modules\\AdminModules\\": "app/Modules/AdminModules/",
+            "Codemonster\\Cms\\Modules\\AdminPages\\": "app/Modules/AdminPages/",
+            "Codemonster\\Cms\\Modules\\AdminSettings\\": "app/Modules/AdminSettings/",
+            "Codemonster\\Cms\\Modules\\AdminUsers\\": "app/Modules/AdminUsers/",
+            "Codemonster\\Cms\\Modules\\Auth\\": "app/Modules/Auth/",
+            "Codemonster\\Cms\\Modules\\Core\\": "app/Modules/Core/",
+            "Codemonster\\Cms\\Modules\\Pages\\": "app/Modules/Pages/",
+            "Codemonster\\Cms\\Modules\\Settings\\": "app/Modules/Settings/",
+            "Codemonster\\Cms\\Modules\\Setup\\": "app/Modules/Setup/",
+            "Codemonster\\Cms\\Providers\\": "app/Providers/",
+            "Codemonster\\Cms\\Support\\": "app/Support/"
         }
     },
     "authors": [
@@ -57,6 +68,7 @@
             "/phpstan-bootstrap.php",
             "/phpunit.xml.dist",
             "/stubs",
+            "/extensions",
             "/tests"
         ]
     }

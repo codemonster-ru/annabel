@@ -2,7 +2,11 @@
 
 namespace Codemonster\Cms\Modules\Core\Services;
 
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
+use Codemonster\Cms\Modules\Core\ModuleDefinition;
+use Codemonster\Cms\Modules\Core\ModuleManifest;
 use Codemonster\Database\Contracts\ConnectionInterface;
+use Codemonster\Database\Migrations\MigrationRepository;
 
 class ModuleInstallationRegistry
 {
@@ -25,42 +29,122 @@ class ModuleInstallationRegistry
         return $installed;
     }
 
-    /**
-     * @return array<string, array{is_enabled: bool, installed_version: ?string, installed_at: ?string, updated_at: ?string}>|null
-     *     Null means the installation registry is not available yet.
-     */
+    /** @return array<string, array<string, mixed>>|null */
     public function records(): ?array
     {
         try {
-            $rows = $this->connection->table('module_installations')->get();
-        } catch (\Throwable) {
+            return $this->snapshot(allowPending: true);
+        } catch (ModuleBootFailure) {
             return null;
         }
+    }
 
-        $records = [];
-
-        foreach ($rows as $row) {
-            $name = $row['name'] ?? null;
-
-            if (!is_string($name) || $name === '') {
-                continue;
+    /** @return array<string, array<string, mixed>> */
+    public function snapshot(bool $allowPending = false): array
+    {
+        $columns = ['name', 'is_enabled', 'installed_version', 'artifact_digest', 'installed_at', 'updated_at',
+            'pending_digest', 'pending_operation', 'previous_enabled'];
+        try {
+            $rows = $this->connection->table('module_installations')->select($columns)->get();
+        } catch (\Throwable $error) {
+            $cause = $error;
+            while ($cause->getPrevious() !== null) {
+                $cause = $cause->getPrevious();
             }
+            $code = match ((string) $cause->getCode()) {
+                '42S02' => 'module_registry_missing',
+                '42S22' => 'module_registry_upgrade_required',
+                default => 'module_registry_unavailable',
+            };
+            throw new ModuleBootFailure($code, previous: $error);
+        }
 
-            $installedVersion = $row['installed_version'] ?? null;
-            $installedAt = $row['installed_at'] ?? null;
-            $updatedAt = $row['updated_at'] ?? null;
-
-            $records[$name] = [
-                'is_enabled' => !array_key_exists('is_enabled', $row) || (bool) $row['is_enabled'],
-                'installed_version' => is_string($installedVersion) && $installedVersion !== ''
-                    ? $installedVersion
-                    : null,
-                'installed_at' => is_string($installedAt) && $installedAt !== '' ? $installedAt : null,
-                'updated_at' => is_string($updatedAt) && $updatedAt !== '' ? $updatedAt : null,
-            ];
+        $records = $seen = [];
+        foreach ($rows as $row) {
+            $id = $row['name'] ?? null;
+            $enabled = $row['is_enabled'] ?? null;
+            $version = $row['installed_version'] ?? null;
+            $digest = $row['artifact_digest'] ?? null;
+            $pendingDigest = $row['pending_digest'] ?? null;
+            $operation = $row['pending_operation'] ?? null;
+            $previous = $row['previous_enabled'] ?? null;
+            if (!is_string($id) || !ModuleManifest::validId($id) || isset($seen[strtolower($id)])
+                || !in_array($enabled, [0, 1, '0', '1', false, true], true)
+                || ($version !== null && (!is_string($version) || !ModuleManifest::validVersion($version)))
+                || ($digest !== null && (!$this->validDigest($digest) || $version === null))
+                || ($operation === null && ($pendingDigest !== null || $previous !== null))
+                || ($operation !== null && (!in_array($operation, ['install', 'update'], true)
+                    || !$this->validDigest($pendingDigest) || (bool) $enabled
+                    || !in_array($previous, [0, 1, '0', '1', false, true], true)
+                    || ($operation === 'install' && ($version !== null || $digest !== null || (bool) $previous))
+                    || ($operation === 'update' && $version === null)))
+            ) {
+                throw new ModuleBootFailure('module_registry_corrupt');
+            }
+            if ($operation !== null && !$allowPending) {
+                throw new ModuleBootFailure('module_schema_recovery_required');
+            }
+            $seen[strtolower($id)] = true;
+            unset($row['name']);
+            $row['is_enabled'] = (bool) $enabled;
+            $records[$id] = $row;
         }
 
         return $records;
+    }
+
+    public function assertReleaseSchema(): void
+    {
+        try {
+            $record = $this->connection->table((string) config('database.migrations.table', 'migrations'))
+                ->where('migration', '2026_11_29_000002_add_module_admission_state')->first();
+            if ($record === null) {
+                throw new ModuleBootFailure('module_registry_upgrade_required');
+            }
+        } catch (\Exception $error) {
+            throw new ModuleBootFailure('module_registry_upgrade_required', previous: $error);
+        }
+    }
+
+    /**
+     * @param array<string, ModuleDefinition> $modules
+     * @return array<string, string>
+     */
+    public function schemaIssues(array $modules): array
+    {
+        $optional = array_filter($modules, static fn (ModuleDefinition $module): bool => !$module->system && $module->migrations !== null);
+        if ($optional === []) {
+            return [];
+        }
+
+        try {
+            $repository = new MigrationRepository($this->connection, (string) config('database.migrations.table', 'migrations'));
+            $ran = array_count_values(array_column($repository->getRan(), 'migration'));
+            $owners = array_column($this->connection->table('module_migration_owners')->get(), null, 'migration');
+        } catch (\Exception $error) {
+            throw new ModuleBootFailure('module_schema_history_unavailable', previous: $error);
+        }
+
+        $issues = [];
+        foreach ($optional as $name => $module) {
+            foreach (glob($module->path . '/' . $module->migrations . '/*.php') ?: [] as $file) {
+                $migration = basename($file, '.php');
+                $owner = $owners[strtolower($migration)] ?? null;
+                if (($ran[$migration] ?? 0) !== 1 || ($owner['module'] ?? null) !== $name
+                    || ($owner['digest'] ?? null) !== hash_file('sha256', $file)
+                ) {
+                    $issues[$name] = 'installed_schema_mismatch';
+                    break;
+                }
+            }
+        }
+
+        return $issues;
+    }
+
+    private function validDigest(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A[a-f0-9]{64}\z/D', $value) === 1;
     }
 
     /**
@@ -97,27 +181,64 @@ class ModuleInstallationRegistry
             ->update(['is_enabled' => 0]);
     }
 
-    public function install(string $name, string $version): void
+    public function beginTransition(string $name, string $digest, string $operation): void
     {
-        $now = gmdate('Y-m-d H:i:s');
-
-        $this->connection->table('module_installations')->insert([
-            'name' => $name,
-            'installed_version' => $version,
-            'installed_at' => $now,
-            'updated_at' => $now,
+        $record = $this->snapshot()[$name] ?? null;
+        $pending = [
             'is_enabled' => 0,
-        ]);
+            'pending_digest' => $digest,
+            'pending_operation' => $operation,
+            'previous_enabled' => (int) ($record['is_enabled'] ?? false),
+        ];
+        if ($operation === 'install' && $record === null) {
+            $this->connection->table('module_installations')->insert([
+                'name' => $name, 'installed_at' => gmdate('Y-m-d H:i:s'),
+            ] + $pending);
+
+            return;
+        }
+        if ($operation !== 'update' || $record === null || $record['installed_version'] === null) {
+            throw new ModuleBootFailure('module_schema_state_conflict');
+        }
+        $this->connection->table('module_installations')->where('name', $name)->update($pending);
     }
 
-    public function markUpdated(string $name, string $version): void
+    public function finishTransition(string $name, string $version, string $digest): void
     {
-        $this->connection->table('module_installations')
-            ->where('name', $name)
+        $changed = $this->connection->table('module_installations')->where('name', $name)->where('pending_digest', $digest)
             ->update([
                 'installed_version' => $version,
+                'artifact_digest' => $digest,
+                'updated_at' => gmdate('Y-m-d H:i:s'),
+                'pending_operation' => null,
+                'pending_digest' => null,
+                'previous_enabled' => null,
+                'is_enabled' => 0,
+            ]);
+        if ($changed !== 1) {
+            throw new ModuleBootFailure('module_schema_state_conflict');
+        }
+    }
+
+    public function adoptLegacy(string $name, string $version, string $digest, bool $previouslyEnabled): void
+    {
+        $changed = $this->connection->table('module_installations')->where('name', $name)
+            ->where('installed_version', $version)->whereNull('artifact_digest')
+            ->update([
+                'artifact_digest' => $digest,
+                'is_enabled' => 0,
                 'updated_at' => gmdate('Y-m-d H:i:s'),
             ]);
+        if ($changed !== 1) {
+            throw new ModuleBootFailure('legacy_adoption_state_conflict');
+        }
+        $this->connection->table('access_audit')->insert([
+            'actor' => 'operator',
+            'action' => 'module.adopt_legacy',
+            'target' => 'module:' . $name,
+            'changes' => json_encode(['previous_enabled' => $previouslyEnabled, 'digest' => $digest], JSON_THROW_ON_ERROR),
+            'created_at' => gmdate('Y-m-d H:i:s'),
+        ]);
     }
 
     public function uninstall(string $name): void

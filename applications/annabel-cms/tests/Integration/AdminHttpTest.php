@@ -392,6 +392,7 @@ class AdminHttpTest extends TestCase
             [
                 'name' => 'Setup',
                 'installed_version' => null,
+                'release_version' => '1.0.0',
                 'available_version' => null,
             ],
             $payload['components'][9],

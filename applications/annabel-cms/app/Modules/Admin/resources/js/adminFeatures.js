@@ -1,8 +1,12 @@
 import { defineAsyncComponent } from 'vue';
 
-const featureModules = import.meta.glob('../../../*/resources/js/admin.js', {
-  eager: true,
-});
+import * as admin from './admin.js';
+import * as modules from '../../../AdminModules/resources/js/admin.js';
+import * as pages from '../../../AdminPages/resources/js/admin.js';
+import * as settings from '../../../AdminSettings/resources/js/admin.js';
+import * as users from '../../../AdminUsers/resources/js/admin.js';
+
+const featureModules = { admin, modules, pages, settings, users };
 
 const screens = {};
 

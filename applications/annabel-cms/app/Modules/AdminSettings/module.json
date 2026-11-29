@@ -1,0 +1,42 @@
+{
+    "schema_version": 1,
+    "type": "cms-module",
+    "id": "AdminSettings",
+    "version": "1.0.0",
+    "author": {
+        "name": "Codemonster",
+        "url": "https://codemonster.net"
+    },
+    "routes": "routes/web.php",
+    "permissions": [
+        {
+            "code": "settings.view",
+            "name": "View site settings",
+            "category": "Settings",
+            "sort_order": 500,
+            "delegation": "delegable"
+        },
+        {
+            "code": "settings.update",
+            "name": "Update site settings",
+            "category": "Settings",
+            "sort_order": 510
+        }
+    ],
+    "admin": {
+        "navigation": [
+            {
+                "id": "admin.settings.general",
+                "parent": "settings",
+                "label": "General",
+                "href": "/admin/settings/general",
+                "permission": "settings.view",
+                "order": 50
+            }
+        ]
+    },
+    "requires": {
+        "Admin": "*",
+        "Settings": "*"
+    }
+}

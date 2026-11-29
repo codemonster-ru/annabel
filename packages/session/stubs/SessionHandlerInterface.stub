@@ -1,0 +1,7 @@
+<?php
+
+interface SessionHandlerInterface
+{
+    /** @return string|false */
+    public function read(string $id): string|false;
+}

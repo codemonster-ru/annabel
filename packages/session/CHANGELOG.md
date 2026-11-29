@@ -2,6 +2,16 @@
 
 All significant changes to this project will be documented in this file.
 
+## [2.2.0] - 2026-11-29
+
+- Report failed session reads, writes and deletions. Publish a rotated session
+  cookie after persisting the replacement record. Explicit invalidation removes
+  the old record independently of custom rotation overrides.
+- Re-encrypt session payloads read with a previous key and report unreadable
+  payloads via `UnreadableSession`, a `RuntimeException` subtype.
+- Preserve atomic file replacement when a write or rename fails and treat
+  concurrent deletion of an already removed file as successful.
+
 ## [2.1.0] - 2026-11-27
 
 ### Changed

@@ -36,5 +36,14 @@ final class RedisSessionHandlerIntegrationTest extends TestCase
         $this->assertSame('abc', $store2->get('token'));
 
         $store2->destroy();
+        $this->assertSame('', $handler->read($id));
+
+        try {
+            $redis->hSet('sess_' . $id, 'field', 'value');
+            $this->assertFalse($handler->read($id));
+            $this->assertSame('', $handler->read($id . '-missing'));
+        } finally {
+            $handler->destroy($id);
+        }
     }
 }

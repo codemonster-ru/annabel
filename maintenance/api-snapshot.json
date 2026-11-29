@@ -15040,6 +15040,20 @@
                 }
             }
         },
+        "Codemonster\\Session\\UnreadableSession": {
+            "package": "codemonster-ru/session",
+            "file": "src/UnreadableSession.php",
+            "kind": "class",
+            "abstract": false,
+            "final": true,
+            "extends": [
+                "RuntimeException"
+            ],
+            "implements": [],
+            "constants": [],
+            "properties": [],
+            "methods": []
+        },
         "Codemonster\\Ssr\\SsrBridge": {
             "package": "codemonster-ru/ssr-bridge",
             "file": "src/SsrBridge.php",

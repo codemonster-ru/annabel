@@ -6,6 +6,7 @@ direction for future work.
 
 - [Architecture audit, 28 November 2026](cms/architecture-audit-2026-11-28.md)
 - [Security register](cms/security-register.md)
+- [Security and core hardening](cms/security-hardening.md)
 - [Technical debt register](cms/technical-debt-register.md)
 - [Standards registry](cms/standards-registry.md)
 - [Development roadmap](cms/development-roadmap.md)
@@ -57,10 +58,10 @@ warnings or stale filenames.
 
 ## Horizontal Scaling
 
-File sessions are suitable for one application node. `SESSION_DRIVER=redis`
-shares authentication and CSRF session state across nodes. Setup also uses a
-local installation marker, so a multi-node deployment must account for that
-state separately. See the [deployment decision](cms/architecture-baseline.md#open-decisions).
+The supported CMS web profile uses private file sessions on one node.
+Framework provides Redis session storage for applications that qualify
+shared state. CMS Setup also uses a local installation marker. See the
+[deployment decision](cms/architecture-baseline.md#open-decisions).
 
 The default file driver stores data in `storage/sessions`. The container
 entrypoint creates this directory for the PHP-FPM user. Do not share a global

@@ -16,7 +16,8 @@ The [secure installation guide](https://github.com/codemonster-ru/annabel/blob/m
 covers the production distribution, browser and CLI installation, and upgrades.
 The CMS source requires PHP 8.2 or newer. A prebuilt distribution also needs
 the PHP version required by its locked Composer packages. The locally accepted
-S3 lock requires PHP 8.4.1 or newer. Check the lock for the distribution
+S1–S6 production candidate requires PHP 8.4.1 or newer and locks published
+Session `v2.2.0`. Check the lock for the distribution
 you deploy with Composer check-platform-reqs.
 For a local development setup, use the [Annabel CMS workspace](https://github.com/codemonster-ru/annabel/tree/main/applications/annabel-cms)
 and the commands in Development.

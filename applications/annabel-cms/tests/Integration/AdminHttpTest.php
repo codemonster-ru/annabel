@@ -3,6 +3,7 @@
 namespace Codemonster\Cms\Tests\Integration;
 
 use Codemonster\Annabel\Application;
+use Codemonster\Cms\Modules\Admin\Middleware\AdminThrottle;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatorInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
@@ -473,6 +474,9 @@ class AdminHttpTest extends TestCase
     {
         $app = require dirname(__DIR__, 2) . '/bootstrap/app.php';
         $app->getContainer()->instance(InstallationState::class, new InstalledInstallationState());
+        $throttle = $this->createStub(AdminThrottle::class);
+        $throttle->method('handle')->willReturnCallback(static fn (Request $request, callable $next) => $next($request));
+        $app->getContainer()->instance(AdminThrottle::class, $throttle);
 
         $settings = $this->createStub(SiteSettings::class);
         $settings->method('current')->willReturn(new SiteSetting([

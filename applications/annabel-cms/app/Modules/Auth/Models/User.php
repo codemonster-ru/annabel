@@ -18,6 +18,9 @@ use Codemonster\Database\Relations\BelongsToMany;
  * @property int $access_revision
  * @property bool $temporary_password
  * @property string|null $remember_token
+ * @property int|null $remember_expires_at
+ * @property int|null $remember_auth_until
+ * @property \DateTimeImmutable|null $email_verified_at
  * @property \DateTimeImmutable|null $created_at
  * @property \DateTimeImmutable|null $updated_at
  */
@@ -42,6 +45,8 @@ class User extends Model
         'password',
         'remember_token',
         'auth_version',
+        'remember_expires_at',
+        'remember_auth_until',
     ];
 
     /** @var array<string, string> */
@@ -50,6 +55,8 @@ class User extends Model
         'auth_version' => 'integer',
         'access_revision' => 'integer',
         'temporary_password' => 'boolean',
+        'remember_expires_at' => 'integer',
+        'remember_auth_until' => 'integer',
         'is_active' => 'boolean',
         'active_from' => 'datetime',
         'active_until' => 'datetime',

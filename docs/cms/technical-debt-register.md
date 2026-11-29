@@ -18,16 +18,18 @@ feature enters scope. Security work is tracked in the [security register](securi
 The [roadmap](development-roadmap.md) places the recovery decisions for D1 and
 D2 before an independent extension release, D4 in Asset Management, and D5
 before opening Theme and Component contracts to third-party authors. D6 is
-cleanup once the supported frontend release path is proven.
+cleanup once the supported frontend release path is proven. The
+[hardening contract](security-hardening.md) defines the executable roots
+and cache policy that future lookup and asset work must preserve.
 
 ## Development verification follow-ups
 
 - **Open — refresh previously installed CMS development dependencies.** The
   29 November 2026 audit of the earlier local development install reported
   the advisories below. The fresh resolution of the existing development
-  manifest and the accepted S3 production lock both resolved these packages at
-  `v7.4.24` and passed Composer audit. Close when the affected development
-  environment is refreshed and passes `composer audit:cms`.
+  manifest and the accepted S3 and S1–S6 production locks resolved these
+  packages at `v7.4.24` and passed Composer audit. Close when the affected
+  development environment is refreshed and passes `composer audit:cms`.
 
   | Package | Previously installed | Composer advisory | CVE |
   | --- | --- | --- | --- |
@@ -40,3 +42,5 @@ cleanup once the supported frontend release path is proven.
   [FakeQueryBuilder.php](../../packages/database/tests/Fakes/FakeQueryBuilder.php#L158).
   The same finding reproduced on the S3 base commit `c2f9606`. Close when the
   package test double handles the empty case and its PHPStan check passes.
+  The Session release checks reproduced the finding with cached PHPStan 2.2.2.
+  A fresh PHPStan 2.3.7 resolution passed on Linux and in CI.

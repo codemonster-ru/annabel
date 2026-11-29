@@ -4,9 +4,10 @@ The register follows S1–S6 from the [architecture audit](architecture-audit-20
 Entries remain open until their acceptance criteria are met. **Confirmed** describes source behavior at the audited
 revision. **Conditional** describes impact that requires specific permissions,
 deployment exposure, or a future feature. Production configuration and
-exploitability were outside the audit evidence. Acceptance directions below
-are proposed. Use the project’s [security policy](../../SECURITY.md) for private
-reporting and follow-up on unresolved findings.
+exploitability were outside the audit evidence. Local acceptance applies to the
+profile recorded below. Qualify each production host separately. Use the
+project’s [security policy](../../SECURITY.md) for private reporting and
+follow-up on unresolved findings.
 
 ## S1. Delegated user and role administration
 
@@ -26,7 +27,7 @@ reporting and follow-up on unresolved findings.
 - **Acceptance.** Browser and MySQL checks covered delegation, direct API
   denial, mandatory password replacement, revoked credentials, last-admin
   concurrency, module permission transitions, audit rollback, and operator
-  recovery. S2–S6 retain their production acceptance gates.
+  recovery. The host-specific production acceptance gates still apply.
 
 ## S2. Authority and recovery during initial setup
 
@@ -49,15 +50,17 @@ reporting and follow-up on unresolved findings.
   after partial work and restart, existing data preservation, and a closed
   Setup after installation. External hosting is part of production
   qualification.
-- **Local acceptance.** Closed for one PHP 8.5.9 host with a local filesystem
-  and MySQL 8.4.11/InnoDB over a private Unix socket. Browser and CLI installation
+- **Status.** **CLOSED** for the locally accepted single-host profile.
+  The original S2 acceptance used PHP 8.5.9 with a local filesystem and
+  MySQL 8.4.11/InnoDB over a private Unix socket. Browser and CLI installation
   passed from the candidate with 46 published Composer packages. MySQL
   connection counters remained at zero before Web authorization. Separate PHP
   processes verified schema ownership, interruption at the Auth and database
   completion boundaries, and recovery. Both supported upgrade sources kept
   existing identities and data. Local backup restoration reopened Admin while
-  Setup stayed closed. Remote MySQL TLS, Docker and commercial hosting still
-  require deployment qualification.
+  Setup stayed closed. The final S1–S6 run repeated clean installation and
+  Setup recovery. Qualify remote MySQL TLS, the packaged Docker deployment
+  and commercial hosting separately. [Local acceptance record](security-hardening.md#local-acceptance-record)
 
 ## S3. Module discovery and registry failure
 
@@ -89,6 +92,14 @@ reporting and follow-up on unresolved findings.
 
 ## S4. Execution of templates and Admin JavaScript
 
+- **Status.** **CLOSED** for the locally accepted Linux profile. The production
+  candidate verified isolated caches, release assets, public rendering and both
+  generations of a reference module. Update and backup restore passed with
+  OPcache enabled. [Local acceptance record](security-hardening.md#local-acceptance-record)
+- **Current implementation.** Explicit CMS roots, a private UI Razor cache
+  and bounded Vite references are described in the
+  [hardening contract](security-hardening.md#trusted-templates-and-assets).
+
 - **Severity and conditions.** Critical if an untrusted author can submit
   executable Razor or same-origin Admin JavaScript. Razor’s PHP execution and
   the browser context are confirmed. The audited CMS has build-time Admin screen
@@ -108,7 +119,6 @@ reporting and follow-up on unresolved findings.
   executable sources and browser bundles. Keep editor content in data-only
   contracts. Qualify permissions, scope, and ownership for executable caches
   and assets. Apply encoding or validation appropriate to each output context.
-  A separate runtime for untrusted code is an open owner decision.
 - **Acceptance.** Only deployment-admitted PHP, templates, and JS enter their
   execution contexts. Ordinary author content renders as data. Public uploads
   cannot write to or be resolved from executable roots. Admin and public assets
@@ -121,21 +131,24 @@ reporting and follow-up on unresolved findings.
 
 ## S5. Password reset origin, token use, and revocation
 
-- **Severity and conditions.** High. Request-derived origin, validation before
-  the password update transaction, and remember-token revocation are confirmed.
-  Host-related impact depends on proxy or ingress enforcement. Concurrent use
-  and active-session persistence require runtime regression testing.
-- **Affected systems and evidence.** The historical implementation derived the
-  origin from the request and validated the token before the update transaction.
-  S1 introduced the configured HTTPS origin, transactional token redemption,
-  credential versioning, and protected-account exclusion. S5 still requires
-  acceptance of the production mail and ingress profile. [Reset mailer](../../applications/annabel-cms/app/Modules/Admin/Services/AdminPasswordResetMailer.php#L17-L26) ·
-  [HTTP host](../../packages/http/src/Request.php#L741-L755) ·
-  [Reset controller](../../applications/annabel-cms/app/Modules/Admin/Controllers/AdminPasswordResetController.php#L100-L120) ·
-  [Token service](../../applications/annabel-cms/app/Modules/Auth/Services/PasswordResetTokenService.php)
-- **Proposed direction.** Use configured canonical origin or a qualified trusted
-  proxy policy. Consume the token atomically with the credential change. Define
-  and enforce revocation of remember credentials and sessions after a reset.
+- **Status.** **CLOSED** for the locally accepted Linux profile. The production
+  candidate delivered reset messages over controlled TLS SMTP and handled a
+  rejected message.
+  Concurrent issuance retained one current token. Concurrent redemption
+  succeeded once and revoked the earlier credentials. The CMS still needs a
+  trusted address verification workflow before enabling recovery for new
+  accounts. [Local acceptance record](security-hardening.md#local-acceptance-record)
+- **Current implementation.** Email recovery is opt-in, requires verified
+  email and qualified SMTP, and performs delivery outside the HTTP request.
+  See [email recovery](security-hardening.md#optional-email-recovery).
+
+- **Historical finding.** Reset links previously derived their origin from the
+  request. The original password update validated the token outside its write
+  transaction. S1 added canonical links, transactional redemption, credential
+  versioning, and exclusion of protected accounts.
+- **Evidence.** [Reset mailer](../../applications/annabel-cms/app/Modules/Admin/Services/AdminPasswordResetMailer.php) ·
+  [Reset controller](../../applications/annabel-cms/app/Modules/Admin/Controllers/AdminPasswordResetController.php) ·
+  [Credential transaction](../../applications/annabel-cms/app/Modules/Auth/Services/AccountCredentials.php).
 - **Acceptance.** Generated links use the approved HTTPS origin. Each eligible
   token permits one successful reset. Expired, invalidated and already consumed
   tokens leave credentials unchanged. Revocation matches the approved policy.
@@ -145,27 +158,28 @@ reporting and follow-up on unresolved findings.
 
 ## S6. Production sessions, remember-me, and throttling
 
-- **Severity and conditions.** High for production. Defaults and remember-me
-  behavior are confirmed in source. The effective security profile depends on
-  configuration and topology.
-- **Affected systems and evidence.** CMS defaults Secure session cookies to
-  false. Framework treats an absent session key as unconfigured encryption.
-  Remember-me has a browser expiration, with no server-side TTL or rotation on
-  consumption in the inspected service. The default throttle storage is scoped
-  to a session. Storing sessions in Redis still leaves distinct sessions with
-  distinct limits. [CMS session config](../../applications/annabel-cms/config/session.php) ·
-  [Encryption options](../../packages/framework/src/Providers/SessionServiceProvider.php#L139-L154) ·
-  [Remember service](../../applications/annabel-cms/app/Modules/Auth/Services/RememberMeService.php#L14-L47) ·
-  [Remember cookie](../../applications/annabel-cms/app/Modules/Admin/Services/RememberCookieResponseFactory.php#L17-L23) ·
-  [Throttle binding](../../packages/framework/src/Providers/SecurityServiceProvider.php#L42-L72)
-- **Proposed direction.** Define production cookie and session-storage settings,
-  key rotation and retirement, server-side remember expiry and rotation, and a
-  shared rate limit with an explicit policy for unavailable storage.
+- **Status.** **CLOSED** for the locally accepted Linux profile on 2026-11-29.
+  From a clean extraction with published Session `v2.2.0`, PHP-FPM verified
+  secure cookies, session deadlines, key retirement, concurrent logout and
+  remember restoration, and limits shared across workers. An independent
+  filesystem test verified read, write and invalidation failures under the PHP
+  UID. [Local acceptance record](security-hardening.md#local-acceptance-record)
+- **Current implementation.** The installed web profile checks ingress and
+  session requirements before bootstrap, enforces server deadlines, and uses
+  shared MySQL throttling. See [sessions](security-hardening.md#ingress-and-sessions).
+  The CMS requires Session `^2.2`. The candidate locks published `v2.2.0`.
+
+- **Historical finding.** CMS allowed insecure cookie configuration and an
+  absent encryption key. Remember credentials had a browser expiry. The
+  default throttle counted attempts per session.
+- **Evidence.** [Ingress](../../applications/annabel-cms/app/Support/Ingress.php) ·
+  [Session policy](../../applications/annabel-cms/app/Support/WebSessionPolicy.php) ·
+  [Remember service](../../applications/annabel-cms/app/Modules/Auth/Services/RememberMeService.php) ·
+  [Admin throttle](../../applications/annabel-cms/app/Modules/Admin/Middleware/AdminThrottle.php).
 - **Acceptance.** The release enforces its approved HTTPS cookie flags and
   storage policy. Expired or revoked remember credentials fail server-side.
-  Login and recovery limits are shared across sessions and, where supported,
-  replicas. Misconfiguration cannot silently weaken the qualified profile.
+  Login and recovery limits are shared across sessions and PHP-FPM workers. Misconfiguration cannot silently weaken the qualified profile.
 - **Regression tests.** Cover cookie attributes for the real proxy mode,
   session key rotation, remember expiry, rotation and logout/reset revocation,
-  attempts across separate sessions and replicas, and loss or misconfiguration
+  attempts across separate sessions and PHP-FPM workers, and loss or misconfiguration
   of the rate-limit backend. Preserve ordinary login, logout and CSRF handling.

@@ -3,6 +3,7 @@
 namespace Codemonster\Cms\Modules\Admin\Services;
 
 use Codemonster\Annabel\Application;
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Support\Assets\ViteAssetManifest;
 
 class AdminAssetManager
@@ -20,7 +21,7 @@ class AdminAssetManager
     public function entrypoints(): array
     {
         return (new ViteAssetManifest(
-            $this->app->getBasePath() . '/public/admin/assets',
+            ArtifactIntegrity::path($this->app->getBasePath(), 'public/admin/assets', directory: true),
             '/admin/assets',
             self::ENTRY,
             'resources/images/codemonster-icon.svg',

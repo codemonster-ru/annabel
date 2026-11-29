@@ -4,6 +4,7 @@ namespace Codemonster\Cms\Modules\Admin\Controllers;
 
 use Codemonster\Cms\Modules\Admin\Services\AdminPasswordResetMailer;
 use Codemonster\Cms\Modules\Admin\Services\AdminShellRenderer;
+use Codemonster\Cms\Modules\Admin\Services\PasswordResetQueue;
 use Codemonster\Cms\Modules\Admin\Services\RememberCookieResponseFactory;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
@@ -12,11 +13,10 @@ use Codemonster\Cms\Modules\Auth\Services\PasswordResetTokenService;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 use Codemonster\Validation\Validator;
+use Psr\Log\LoggerInterface;
 
 class AdminPasswordResetController
 {
-    private const PASSWORD_RESET_TTL_SECONDS = 3600;
-
     public function __construct(
         private UserSessionInterface $users,
         private AuthorizationInterface $authorization,
@@ -24,8 +24,10 @@ class AdminPasswordResetController
         private PasswordResetTokenService $tokens,
         private AccountCredentials $credentials,
         private AdminPasswordResetMailer $mailer,
+        private PasswordResetQueue $queue,
         private RememberCookieResponseFactory $rememberCookies,
         private Validator $validator,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -48,9 +50,9 @@ class AdminPasswordResetController
             return $redirect;
         }
 
-        $token = trim((string) $request->input('token'));
+        $token = $request->query('token');
 
-        if ($token === '' || $this->tokens->validRecord($token) === null) {
+        if (!$this->mailer->available() || !is_string($token) || $this->tokens->validRecord($token) === null) {
             return Response::redirect('/admin/forgot-password');
         }
 
@@ -67,10 +69,11 @@ class AdminPasswordResetController
             'email' => 'required|email',
         ]);
 
-        if ($this->mailer->available()) {
-            $reset = $this->credentials->issueReset($validated['email'], self::PASSWORD_RESET_TTL_SECONDS);
-            if ($reset !== null) {
-                $this->mailer->send($reset['user'], $reset['token']);
+        if ($this->mailer->available() && strlen($validated['email']) <= 254) {
+            try {
+                $this->queue->submit($validated['email']);
+            } catch (\Throwable) {
+                $this->logger->warning('CMS password reset queue is unavailable.');
             }
         }
 
@@ -91,6 +94,9 @@ class AdminPasswordResetController
             'password_confirmation' => 'required',
         ]);
 
+        if (!$this->mailer->available()) {
+            throw new \Codemonster\Annabel\Http\Exceptions\HttpException(422, 'The password reset link is invalid or expired.');
+        }
         $this->credentials->recoverOrdinary($validated['token'], $validated['password']);
 
         return $this->rememberCookies->withoutRememberToken($this->json([

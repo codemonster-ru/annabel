@@ -2,6 +2,9 @@
 
 namespace Codemonster\Cms\Support\Assets;
 
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use RuntimeException;
+
 final class ViteAssetManifest
 {
     private const PACKAGE_SCOPE = '@codemonster-ru/';
@@ -37,45 +40,75 @@ final class ViteAssetManifest
      */
     public function entrypoints(string $missingMessage, string $invalidMessage): array
     {
-        $manifest = $this->manifest($missingMessage);
-        $entry = $manifest[$this->entry] ?? null;
-
-        if (!is_array($entry) || !is_string($entry['file'] ?? null)) {
-            throw new \RuntimeException($invalidMessage);
+        if (!is_file($this->publicPath . '/.vite/manifest.json')) {
+            throw new RuntimeException($missingMessage);
         }
 
-        $scriptFile = $this->publicPath . '/' . ltrim($entry['file'], '/');
+        try {
+            $manifest = $this->manifest();
+            foreach ($manifest as $chunk) {
+                $this->validateChunk($chunk, $manifest);
+            }
+            $entry = $manifest[$this->entry] ?? null;
+            if (!is_array($entry) || !is_string($entry['file'] ?? null) || !str_ends_with($entry['file'], '.js')) {
+                throw new RuntimeException('Invalid asset entry.');
+            }
+            if (!$this->isValidBundle($this->publicPath . '/' . $entry['file'])) {
+                throw new RuntimeException('Invalid JavaScript bundle.');
+            }
 
-        if (!$this->isValidBundle($scriptFile)) {
-            throw new \RuntimeException($invalidMessage);
+            return [
+                'script' => $this->url($entry['file']),
+                'styles' => $this->styles($manifest, $this->entry),
+                'favicon' => $this->favicon($manifest),
+            ];
+        } catch (RuntimeException | \JsonException $failure) {
+            throw new RuntimeException($invalidMessage, previous: $failure);
         }
-
-        return [
-            'script' => $this->url($entry['file']),
-            'styles' => $this->styles($manifest, $this->entry),
-            'favicon' => $this->favicon($manifest),
-        ];
     }
 
-    /**
-     * @return array<string, mixed>
-     */
-    private function manifest(string $missingMessage): array
+    /** @return array<string, mixed> */
+    private function manifest(): array
     {
-        $manifestPath = $this->publicPath . '/.vite/manifest.json';
-
-        if (!is_file($manifestPath)) {
-            throw new \RuntimeException($missingMessage);
-        }
-
-        $contents = file_get_contents($manifestPath);
-        $manifest = is_string($contents) ? json_decode($contents, true) : null;
-
+        $path = ArtifactIntegrity::path($this->publicPath, '.vite/manifest.json');
+        $contents = file_get_contents($path);
+        $manifest = is_string($contents) ? json_decode($contents, true, flags: JSON_THROW_ON_ERROR) : null;
         if (!is_array($manifest)) {
-            throw new \RuntimeException("Vite manifest is invalid: {$manifestPath}");
+            throw new RuntimeException('Invalid asset manifest.');
         }
 
         return $manifest;
+    }
+
+    /** @param array<string, mixed> $manifest */
+    private function validateChunk(mixed $chunk, array $manifest): void
+    {
+        if (!is_array($chunk) || !is_string($chunk['file'] ?? null)) {
+            throw new RuntimeException('Invalid manifest chunk.');
+        }
+
+        ArtifactIntegrity::path($this->publicPath, $chunk['file']);
+        foreach (['imports', 'dynamicImports', 'css', 'assets'] as $field) {
+            $references = $chunk[$field] ?? [];
+            if (!is_array($references) || !array_is_list($references)) {
+                throw new RuntimeException('Invalid manifest reference list.');
+            }
+            foreach ($references as $reference) {
+                if (!is_string($reference)) {
+                    throw new RuntimeException('Invalid manifest reference.');
+                }
+                if ($field === 'imports' || $field === 'dynamicImports') {
+                    $dependency = $manifest[$reference] ?? null;
+                    if (!is_array($dependency) || !is_string($dependency['file'] ?? null)
+                        || !str_ends_with($dependency['file'], '.js')
+                    ) {
+                        throw new RuntimeException('Missing JavaScript chunk.');
+                    }
+                } else {
+                    ArtifactIntegrity::path($this->publicPath, $reference);
+                }
+            }
+        }
     }
 
     /**
@@ -150,7 +183,7 @@ final class ViteAssetManifest
 
     private function url(string $file): string
     {
-        return $this->publicUrl . '/' . ltrim($file, '/');
+        return $this->publicUrl . '/' . $file;
     }
 
     private function isValidBundle(string $bundlePath): bool

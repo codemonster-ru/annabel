@@ -93,9 +93,9 @@ A pending account cannot receive new permissions through direct role assignment.
 The temporary password is stored only as a password hash on the server. The
 form clears its secret fields after submission or dismissal.
 
-For ordinary panel users, email reset is available only with a configured
-`CMS_PASSWORD_RESET_ORIGIN` containing the canonical HTTPS origin and a working
-mail transport. Tokens are issued for the current credential version and
+For eligible ordinary panel users with verified email, email reset is
+optional and disabled by default. See [email recovery](security-hardening.md#optional-email-recovery)
+for the canonical HTTPS origin, SMTP transport and maintenance task. Tokens are issued for the current credential version and
 removed atomically during redemption. Protected accounts cannot use public email
 reset. Full invitation delivery is future work. An invitation should bind an
 expiring one-time token to the pending account, its purpose, and its credential

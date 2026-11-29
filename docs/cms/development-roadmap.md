@@ -17,6 +17,8 @@ The complete list of future standards is in the [standards registry](standards-r
 
 ## 2. Security & Core Hardening
 
+**CLOSED for the locally accepted profile.**
+
 - **Dependencies.** Stage 1, the [security register](security-register.md), and
   current CMS install and authorization behavior.
 - **S1. CLOSED.** The [authorization model](authorization.md) passed
@@ -32,14 +34,13 @@ The complete list of future standards is in the [standards registry](standards-r
   PHP-FPM/MySQL profile passed the filesystem trust boundary, digest switching
   with OPcache, and recovery gates. The [security register](security-register.md#s3-module-discovery-and-registry-failure)
   records the evidence and the remaining production deployment gate.
-- **Open for production.** S4 covers the
-  trusted executable boundary. S5 covers recovery links, mail, and ingress.
-  S6 covers cookie, session, remember-me, and shared throttle policy.
-- **Done when.** The release environment meets the S2–S6 gates in the
-  [security register](security-register.md). Fresh installation, failed and
-  restarted setup, restore, and authorization regressions are tested in the
-  supported deployment topology. Full external module lifecycle and migration
-  coordination continue in stages 8 and 9.
+- **S4–S6. CLOSED for the locally accepted profile.** The reproducible
+  candidate with published Session `v2.2.0` passed S1–S6, including clean Web
+  and CLI installation, Setup recovery, upgrades from S3 and v1.1.0, and backup
+  restore. [Local acceptance record](security-hardening.md#local-acceptance-record)
+- **Production qualification remains open.** Apply the S2–S6 gates to the
+  actual deployment environment. Full external module lifecycle and migration
+  coordination continue in stages 8 and 9. [Security register](security-register.md)
 
 ## 3. Administration Modernization
 

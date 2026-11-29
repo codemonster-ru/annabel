@@ -1,12 +1,14 @@
 <?php
 
 use Codemonster\Annabel\Application;
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleBootFailure;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Modules\Core\ModuleServiceProvider;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Installation\SetupFailure;
+use Codemonster\Cms\Support\RuntimeDirectory;
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
@@ -28,7 +30,11 @@ if ($cmsProfile === ModuleProfile::Maintenance && PHP_SAPI === 'cli') {
     }
 }
 
-$app = new Application(dirname(__DIR__));
+// Keep Framework's global fallback inside the release, even with no global views.
+$base = dirname(__DIR__);
+ArtifactIntegrity::path($base, 'resources/views', directory: true);
+RuntimeDirectory::prepare($base, 'storage/cache/views');
+$app = new Application($base);
 $app->getContainer()->instance(Application::class, $app);
 
 if (isset($cmsInstalledState) && !($cmsInstalledState['legacy'] ?? false) && !InstallationJournal::matchesRuntime($cmsInstalledState)) {

@@ -31,7 +31,10 @@ Composer packages and developer tools outside the document root.
    upgrades. Configure the web server to set HTTPS reliably when it
    terminates TLS, and configure trusted proxies only when the ingress
    strips untrusted forwarding headers.
-5. Leave the Framework configuration cache absent during installation.
+5. Set the installed HTTPS origin and provision the two private Razor
+   cache directories and session storage described in the
+   [hardening contract](security-hardening.md).
+6. Leave the Framework configuration cache absent during installation.
    Check the distribution's PHP requirement before opening the wizard.
    A clean installation needs PDO MySQL and sodium.
 
@@ -56,6 +59,11 @@ resolved `symfony/event-dispatcher` `v7.4.17`. The S3 lock passed the Composer
 platform check and CLI bootstrap on PHP 8.4.28 and 8.5.13. Full S3 Web acceptance
 used PHP-FPM 8.5.13 with MySQL 8.4.13/InnoDB. Any lock intended for distribution
 on older PHP needs its own runtime qualification.
+
+The S1–S6 production lock retains PHP 8.4.1 as its effective minimum and
+uses published Session `v2.2.0`. The extracted candidate passed Composer
+platform checks on PHP 8.4.28 and 8.5.13. Its full Web profile used PHP-FPM
+8.5.13 with MySQL 8.4.13/InnoDB. [Exact lock and acceptance record](security-hardening.md#local-acceptance-record)
 
 ## Generate a permission
 
@@ -203,6 +211,10 @@ php bin/setup repair-state --adopt-legacy
 The command checks the current schema, defaults, and a permanent Auth
 superadministrator before recording the existing installation. Verify a real
 sign-in and compare representative retained data before reopening access.
+Run adoption offline as an operator who can atomically replace `.env` and
+update the private Setup state. Restore the PHP worker's ownership of private
+runtime directories and the protected owner and mode of `.env` before service
+resumes.
 To roll back an upgrade, restore code, configuration and database from the
 same verified backup under maintenance.
 
@@ -216,8 +228,11 @@ Composer lock used by the production artifact and install it with
 the production public CSS assets. Include the lock, installed vendor tree,
 Admin and Setup manifests, built assets, offline tool, CLI and operator
 instructions in the archive. Exclude local `.env`, sessions, logs,
-private setup state, development dependencies and `node_modules`.
-Record the archive digest. Test from a fresh extraction with only PHP,
+private setup state, development dependencies and `node_modules`. Exclude
+dependency test directories after checking that the production autoloader
+has no references to them. Normalize archive ordering, timestamps and
+ownership for reproducible builds. Record the archive digest and verify
+it against a second independent build. Test from a fresh extraction with only PHP,
 the HTTP server and MySQL on the deployment machine.
 Run `composer check-platform-reqs --no-dev` against the installed packages
 on the intended PHP runtime in the build or acceptance environment.

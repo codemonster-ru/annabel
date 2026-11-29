@@ -1,21 +1,29 @@
 <?php
 
+use Codemonster\Cms\Modules\Admin\Services\RememberCookieResponseFactory;
+use Codemonster\Cms\Modules\Auth\Services\RememberMeService;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Cms\Support\Ingress;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Installation\SetupFailure;
+use Codemonster\Cms\Support\SessionRequestLock;
+use Codemonster\Cms\Support\WebSessionPolicy;
+use Codemonster\Env\Env;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
+use Codemonster\Session\UnreadableSession;
 
 require __DIR__ . '/../vendor/autoload.php';
 
-$request = Request::capture();
+$request = Request::capture()->withCookieParams($_COOKIE);
 $path = rtrim($request->uri(), '/');
 $setupRequest = $path === '/setup' || str_starts_with($path, '/setup/');
+$resetRequest = in_array($path, ['/admin/forgot-password', '/admin/reset-password'], true);
 $headers = ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer'];
-if ($setupRequest) {
-    ini_set('display_errors', '0');
-    ini_set('zend.exception_ignore_args', '1');
+ini_set('zend.exception_ignore_args', '1');
+ini_set('display_errors', '0');
+if ($setupRequest || $resetRequest) {
     $_ENV['APP_DEBUG'] = $_SERVER['APP_DEBUG'] = 'false';
 }
 
@@ -28,17 +36,31 @@ try {
 
         return;
     }
+    if (is_file(dirname(__DIR__) . '/.env')) {
+        Env::load(dirname(__DIR__) . '/.env');
+    }
     if (!$setupRequest && !$installed) {
         Response::redirect('/setup', 302, $headers)->sendFor($request);
 
         return;
     }
+    if (!class_exists(UnreadableSession::class)) {
+        throw new SetupFailure('session_release_required', 503);
+    }
+    Ingress::accept(
+        $request,
+        env($setupRequest ? 'CMS_SETUP_ORIGIN' : 'CMS_ORIGIN'),
+        env('CMS_TRUSTED_PROXY', ''),
+    );
+    $sessionConfig = require dirname(__DIR__) . '/config/session.php';
+    WebSessionPolicy::requireSafe($sessionConfig, dirname(__DIR__), $setupRequest);
     $moduleManagement = $path === '/admin/settings/modules' || $path === '/admin/settings/modules/data'
         || str_starts_with($path, '/admin/settings/modules/data/');
     $management = $moduleManagement || in_array($path, ['/admin/login', '/admin/logout', '/admin/confirm-password', '/admin/password'], true);
     $exclusive = $moduleManagement && $request->method() === 'POST';
     $cmsProfile = $setupRequest ? ModuleProfile::Setup : ($management ? ModuleProfile::Management : ModuleProfile::Runtime);
     $cmsOperationLock = new ModuleOperationLock(dirname(__DIR__), exclusive: $exclusive);
+    $sessionRequestLock = SessionRequestLock::acquire($sessionConfig['path'], $request->getCookieParams());
     if (!$setupRequest && !$management
         && filter_var($_SERVER['CMS_MODULE_SCHEMA_MAINTENANCE'] ?? $_ENV['CMS_MODULE_SCHEMA_MAINTENANCE'] ?? false, FILTER_VALIDATE_BOOL)
     ) {
@@ -64,7 +86,18 @@ try {
         while (ob_get_level() > $level) {
             ob_end_clean();
         }
-        (new Response('', $setupRequest ? 404 : 503, $headers))->sendFor($request);
+        $response = new Response('', $setupRequest ? 404 : 503, $headers);
+        if ($failure instanceof UnreadableSession) {
+            if (!$setupRequest) {
+                $response = $request->wantsJson() ? Response::json(['message' => 'Sign in again.'], 401, $headers)
+                    : Response::redirect('/admin/login', 303, $headers);
+            }
+            $response = $response->withCookie(SessionRequestLock::COOKIE_NAME, '', [
+                'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => $sessionConfig['cookie']['samesite'],
+                'expires' => 1, 'max_age' => 0,
+            ]);
+        }
+        $response->sendFor($request);
 
         return;
     } finally {
@@ -72,8 +105,13 @@ try {
             ob_end_clean();
         }
     }
+    $app->getContainer()->instance(Request::class, $request);
     $response = $app->handle($request);
-    if ($setupRequest) {
+    if (!$setupRequest && ($replacement = $app->make(RememberMeService::class)->takeReplacement()) !== null) {
+        $rememberCookies = $app->make(RememberCookieResponseFactory::class);
+        $response = $rememberCookies->withRememberToken($response, $replacement['value'], $replacement['expires']);
+    }
+    if ($setupRequest || $resetRequest) {
         foreach ($headers as $name => $value) {
             $response->header($name, $value);
         }
@@ -84,5 +122,10 @@ try {
         && !($exception instanceof \Codemonster\Cms\Modules\Core\ModuleBootFailure)) {
         throw $exception;
     }
-    (new Response('', $setupRequest ? 404 : 503, $headers))->sendFor($request);
+    $status = $exception instanceof SetupFailure && $exception->status === 400 ? 400 : 503;
+    (new Response('', $setupRequest ? 404 : $status, $headers))->sendFor($request);
+} finally {
+    if (isset($sessionRequestLock)) {
+        fclose($sessionRequestLock);
+    }
 }

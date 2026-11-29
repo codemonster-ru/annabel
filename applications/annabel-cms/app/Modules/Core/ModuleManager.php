@@ -382,10 +382,11 @@ class ModuleManager
     private function registerViews(): void
     {
         foreach ($this->modules as $module) {
-            $viewsPath = $module->resolve($module->views);
-
-            if ($viewsPath && is_dir($viewsPath)) {
-                $this->app->getView()->addNamespace(ModuleDefinition::permissionNamespace($module->name), $viewsPath);
+            if ($module->views !== null) {
+                $this->app->getView()->addNamespace(
+                    ModuleDefinition::permissionNamespace($module->name),
+                    ArtifactIntegrity::path($module->path, $module->views, directory: true),
+                );
             }
         }
     }

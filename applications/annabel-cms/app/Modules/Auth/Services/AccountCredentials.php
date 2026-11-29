@@ -29,6 +29,8 @@ final class AccountCredentials
     {
         $user->auth_version = max(1, $user->auth_version + 1);
         $user->remember_token = null;
+        $user->remember_expires_at = null;
+        $user->remember_auth_until = null;
         $this->tokens->deleteForUser((int) $user->id);
     }
 
@@ -75,7 +77,7 @@ final class AccountCredentials
         });
     }
 
-    public function recoverOrdinary(string $token, #[\SensitiveParameter] string $password): void
+    public function recoverOrdinary(#[\SensitiveParameter] string $token, #[\SensitiveParameter] string $password): void
     {
         $this->transaction->run(function () use ($token, $password): void {
             $record = $this->tokens->validRecord($token);
@@ -92,7 +94,8 @@ final class AccountCredentials
 
     private function canReset(User $user): bool
     {
-        return !$user->temporary_password && !$this->policy->isPrivileged($user->id)
+        return $user->email_verified_at instanceof \DateTimeImmutable
+            && !$user->temporary_password && !$this->policy->isPrivileged($user->id)
             && $this->access->identity($user)?->hasPermission(AccessState::PANEL) === true;
     }
 

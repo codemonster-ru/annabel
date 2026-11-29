@@ -136,7 +136,7 @@ class ApplicationBootTest extends TestCase
         $html = $app->getView()->render('pages::show', [
             'title' => '<Welcome>',
             'meta_title' => 'Home',
-            'meta_description' => 'CMS page',
+            'meta_description' => 'A "quoted" description & more',
             'content' => "Safe <content>\nSecond line",
             'site' => (object) ['locale' => 'en', 'site_name' => 'Annabel'],
         ]);
@@ -145,6 +145,7 @@ class ApplicationBootTest extends TestCase
         self::assertStringContainsString('class="cm-card"', $html);
         self::assertStringContainsString('&lt;Welcome&gt;', $html);
         self::assertStringContainsString("Safe &lt;content&gt;\nSecond line", $html);
+        self::assertStringContainsString('content="A &quot;quoted&quot; description &amp; more"', $html);
         self::assertStringNotContainsString('<Welcome>', $html);
         self::assertStringNotContainsString('<content>', $html);
     }

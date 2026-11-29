@@ -276,6 +276,112 @@ final class AccessControlMySqlTest extends TestCase
         self::assertSame(200, $this->call('GET', '/admin/users/data')->getStatusCode());
     }
 
+    public function testResetRevokesExistingSessionAndRememberCredentials(): void
+    {
+        $target = $this->user('reset-user');
+        $this->assign($target, $this->role('reset-reader', ['admin.access', 'pages.view']));
+        $account = db()->table('users')->where('id', $target);
+        $credentials = $this->app->make(AccountCredentials::class);
+        $unverified = $credentials->issueReset('reset-user@example.test', 3600);
+        self::assertNull($unverified);
+        $account->update(['email_verified_at' => gmdate('Y-m-d H:i:s')]);
+        db()->table('users')->where('id', $this->root)->update(['email_verified_at' => gmdate('Y-m-d H:i:s')]);
+        self::assertNull($credentials->issueReset('first@example.test', 3600));
+
+        $this->login('reset-user', 'User-test-password', true);
+        $previousSession = session();
+        self::assertNotNull($account->first()['remember_expires_at']);
+        $first = $credentials->issueReset('reset-user@example.test', 3600);
+        $last = $credentials->issueReset('reset-user@example.test', 3600);
+        self::assertNotNull($first);
+        self::assertNotNull($last);
+        self::assertNull($this->app->make(PasswordResetTokenService::class)->validRecord($first['token']));
+        config([
+            'cms.password_reset_enabled' => true,
+            'cms.origin' => 'https://cms.example.test',
+            'cms.password_reset_origin' => 'https://cms.example.test',
+            'mail.default' => 'smtp',
+            'mail.from.address' => 'noreply@example.test',
+            'mail.mailers.smtp.transport' => 'smtp',
+            'mail.mailers.smtp.dsn' => 'smtps://smtp.example.test',
+        ]);
+        Session::start('array');
+        $this->app->getContainer()->instance('session', Session::store());
+        $page = $this->app->handle(new Request('GET', '/admin/reset-password', ['token' => $last['token']]));
+        self::assertSame(200, $page->getStatusCode());
+        self::assertStringContainsString('"screen":"reset-password"', $page->getContent());
+
+        db()->statement("CREATE TRIGGER reject_reset_audit BEFORE INSERT ON access_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test audit failure'");
+        $failed = false;
+        try {
+            $credentials->recoverOrdinary($last['token'], 'Replacement-password');
+        } catch (\Codemonster\Database\Exceptions\QueryException) {
+            $failed = true;
+        } finally {
+            db()->statement('DROP TRIGGER reject_reset_audit');
+        }
+        self::assertTrue($failed);
+        self::assertSame(1, (int) $account->first()['auth_version']);
+        self::assertNotNull($account->first()['remember_token']);
+        self::assertNotNull($this->app->make(PasswordResetTokenService::class)->validRecord($last['token']));
+
+        $credentials->recoverOrdinary($last['token'], 'Replacement-password');
+        self::assertNull($account->first()['remember_token']);
+        self::assertSame(2, (int) $account->first()['auth_version']);
+        self::assertNull($this->app->make(PasswordResetTokenService::class)->validRecord($last['token']));
+        self::assertSame(1, db()->table('access_audit')->where('action', 'user.password_reset')->count());
+        $this->app->getContainer()->instance('session', $previousSession);
+        self::assertSame(401, $this->call('GET', '/admin/pages/data')->getStatusCode());
+        $this->login('reset-user', 'Replacement-password');
+    }
+
+    public function testRememberRotatesAndPreservesPasswordDeadline(): void
+    {
+        $target = $this->user('remember-user');
+        $this->assign($target, $this->role('remember-reader', ['admin.access', 'pages.view']));
+        $this->login('remember-user', 'User-test-password');
+        $identity = $this->app->make(\Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface::class)->current();
+        self::assertNotNull($identity);
+        $remember = $this->app->make(\Codemonster\Cms\Modules\Auth\Services\RememberMeService::class);
+        $token = $remember->issue($identity, time() + 3600, 86400);
+        self::assertNotNull($token);
+        $replaced = $remember->consume($token);
+        self::assertNotNull($replaced);
+        self::assertNull($remember->consume($token));
+        $again = $remember->consume($replaced['value']);
+        self::assertNotNull($again);
+        self::assertSame($replaced['auth_until'], $again['auth_until']);
+        self::assertSame($replaced['expires'], $again['expires']);
+
+        db()->table('users')->where('id', $target)->update(['remember_auth_until' => time() - 1]);
+        self::assertNull($remember->consume($again['value']));
+        $beforeVersionChange = $remember->issue($identity, time() + 3600, 86400);
+        self::assertNotNull($beforeVersionChange);
+        db()->table('users')->where('id', $target)->update(['auth_version' => $identity->authVersion + 1]);
+        self::assertNull($remember->consume($beforeVersionChange));
+        $this->login('first-admin', $this->firstAdminPassword, true);
+        self::assertNull(db()->table('users')->where('id', $this->root)->first()['remember_token']);
+    }
+
+    public function testAuthThrottleIsSharedAcrossSessionsAndFailsClosed(): void
+    {
+        for ($attempt = 0; $attempt < 6; ++$attempt) {
+            Session::start('array');
+            $this->app->getContainer()->instance('session', Session::store());
+            $response = $this->call('POST', '/admin/login', ['login' => 'unknown-user', 'password' => 'wrong-password']);
+            self::assertSame($attempt < 5 ? 401 : 429, $response->getStatusCode());
+        }
+        self::assertNotEmpty($response->getHeader('Retry-After'));
+
+        db()->statement('RENAME TABLE cms_auth_throttle TO cms_auth_throttle_offline');
+        try {
+            $response = $this->call('POST', '/admin/login', ['login' => 'unknown-other', 'password' => 'wrong-password']);
+            self::assertSame(503, $response->getStatusCode());
+        } finally {
+            db()->statement('RENAME TABLE cms_auth_throttle_offline TO cms_auth_throttle');
+        }
+    }
+
     public function testModulePermissionsRequireTheAdmittedVersionAndExplicitRestoration(): void
     {
         $core = $this->app->make(ModuleManager::class);

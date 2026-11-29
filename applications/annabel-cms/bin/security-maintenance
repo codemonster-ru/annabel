@@ -1,0 +1,47 @@
+#!/usr/bin/env php
+<?php
+
+use Codemonster\Cms\Modules\Admin\Jobs\PasswordResetDelivery;
+use Codemonster\Cms\Modules\Admin\Services\AdminPasswordResetMailer;
+use Codemonster\Cms\Modules\Admin\Services\PasswordResetQueue;
+use Codemonster\Cms\Modules\Auth\Services\PasswordResetTokenService;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Cms\Support\Installation\InstallationState;
+use Psr\Clock\ClockInterface;
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+
+try {
+    ini_set('zend.exception_ignore_args', '1');
+    ini_set('default_socket_timeout', '10');
+    $root = dirname(__DIR__);
+    require_once $root . '/vendor/autoload.php';
+    $cmsOperationLock = new ModuleOperationLock($root, exclusive: false);
+    $cmsInstalledState = (new InstallationState($root . '/storage/app/setup/installed.json'))->data();
+    if (($cmsInstalledState['phase'] ?? null) !== 'installed') {
+        exit(1);
+    }
+
+    $cmsProfile = ModuleProfile::Runtime;
+    $app = require $root . '/bootstrap/app.php';
+    $now = $app->make(ClockInterface::class)->now()->getTimestamp();
+    db()->table('cms_auth_throttle')->where('expires_at', '<=', $now)->delete();
+    db()->table('cms_password_reset_jobs')->where('created_at', '<=', $now - PasswordResetDelivery::MAX_AGE)->delete();
+    db()->table('cms_password_reset_failed')->where('failed_at', '<=', $now - PasswordResetDelivery::MAX_AGE)->delete();
+    $app->make(PasswordResetTokenService::class)->deleteExpired();
+
+    if ($app->make(AdminPasswordResetMailer::class)->available()) {
+        $worker = $app->make(PasswordResetQueue::class)->worker();
+        for ($processed = 0; $processed < 20; ++$processed) {
+            if ($worker->workOnce()->status() === 'idle') {
+                break;
+            }
+        }
+    }
+} catch (Throwable) {
+    fwrite(STDERR, "CMS security maintenance failed. Check deployment and database readiness.\n");
+    exit(1);
+}

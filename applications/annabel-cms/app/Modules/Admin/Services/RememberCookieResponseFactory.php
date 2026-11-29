@@ -14,12 +14,12 @@ class RememberCookieResponseFactory
     ) {
     }
 
-    public function withRememberToken(Response $response, string $value): Response
+    public function withRememberToken(Response $response, #[\SensitiveParameter] string $value, ?int $expires = null): Response
     {
         return $response->withCookie(
             $this->users->rememberCookieName(),
             $value,
-            $this->options($this->clock->now()->getTimestamp() + $this->users->rememberCookieLifetime()),
+            $this->options($expires ?? $this->clock->now()->getTimestamp() + $this->users->rememberCookieLifetime()),
         );
     }
 

@@ -8,6 +8,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Models\User;
 use Codemonster\Http\Request;
 use Codemonster\Security\Csrf\CsrfTokenManager;
+use Psr\Clock\ClockInterface;
 
 class SessionUserService implements UserSessionInterface
 {
@@ -19,6 +20,7 @@ class SessionUserService implements UserSessionInterface
         private RememberMeService $remember,
         private AccessState $access,
         private AccessConfirmation $confirmation,
+        private ClockInterface $clock,
     ) {
     }
 
@@ -29,6 +31,14 @@ class SessionUserService implements UserSessionInterface
             return $this->restoreFromRememberCookie();
         }
 
+        $now = $this->clock->now()->getTimestamp();
+        $authUntil = $session['auth_until'] ?? null;
+        $lastActivity = $session['last_activity'] ?? null;
+        if (!is_int($authUntil) || !is_int($lastActivity) || $now >= $authUntil || $lastActivity > $now) {
+            $this->logout();
+
+            return null;
+        }
         $id = $session['id'] ?? null;
         $version = $session['auth_version'] ?? null;
         $user = is_int($id) || is_string($id) ? User::find($id) : null;
@@ -37,6 +47,15 @@ class SessionUserService implements UserSessionInterface
             $this->logout();
 
             return null;
+        }
+        $idle = self::duration('cms.session_idle_seconds', 1800);
+        if ($now - $lastActivity >= $idle) {
+            return $this->restoreFromRememberCookie($authUntil, (string) $identity->id);
+        }
+
+        if ($lastActivity !== $now) {
+            $session['last_activity'] = $now;
+            session()->put('user', $session);
         }
 
         return $identity;
@@ -50,16 +69,17 @@ class SessionUserService implements UserSessionInterface
             throw new HttpException(401);
         }
 
-        $this->store($identity);
+        $authUntil = $this->clock->now()->getTimestamp() + self::duration('cms.session_absolute_seconds', 86400);
+        $this->store($identity, $authUntil);
 
-        return $remember && !$identity->temporaryPassword ? $this->remember->issue($identity) : null;
+        return $remember && !$identity->temporaryPassword
+            ? $this->remember->issue($identity, $authUntil, $this->rememberCookieLifetime()) : null;
     }
 
     public function logout(): void
     {
-        session()->forgetMany(['user', 'user_checked_at', 'intended_url']);
-        $this->confirmation->forget();
-        session()->regenerateId();
+        $this->remember->takeReplacement();
+        session()->invalidate();
         $this->csrf->regenerateToken();
     }
 
@@ -82,32 +102,44 @@ class SessionUserService implements UserSessionInterface
 
     public function rememberCookieLifetime(): int
     {
-        return self::REMEMBER_TTL_SECONDS;
+        return self::duration('cms.remember_seconds', self::REMEMBER_TTL_SECONDS);
     }
 
-    private function store(AuthenticatedUser $user): void
+    private function store(AuthenticatedUser $user, int $authUntil): void
     {
         session()->regenerateId();
         $this->confirmation->forget();
-        session()->put('user', ['id' => $user->id, 'auth_version' => $user->authVersion]);
+        session()->put('user', [
+            'id' => $user->id,
+            'auth_version' => $user->authVersion,
+            'auth_until' => $authUntil,
+            'last_activity' => $this->clock->now()->getTimestamp(),
+        ]);
         $this->csrf->regenerateToken();
     }
 
-    private function restoreFromRememberCookie(): ?AuthenticatedUser
+    private function restoreFromRememberCookie(?int $sessionDeadline = null, ?string $expectedAccount = null): ?AuthenticatedUser
     {
         $request = app(Request::class);
-        if (!$request instanceof Request) {
+        $cookie = $request instanceof Request ? ($request->getCookieParams()[self::REMEMBER_COOKIE] ?? null) : null;
+        $restored = $this->remember->consume(is_string($cookie) ? $cookie : null, $expectedAccount);
+        if ($restored === null) {
+            if ($sessionDeadline !== null) {
+                $this->logout();
+            }
+
             return null;
         }
 
-        $user = $this->remember->consume($request->getCookieParams()[self::REMEMBER_COOKIE] ?? null);
-        $identity = $user instanceof User ? $this->access->identity($user) : null;
-        if ($identity === null || $identity->temporaryPassword || !$identity->hasPermission(AccessState::PANEL)) {
-            return null;
-        }
+        $deadline = min($sessionDeadline ?? PHP_INT_MAX, $restored['auth_until']);
+        $this->store($restored['user'], $deadline);
+        $this->remember->queueReplacement($restored['value'], $restored['expires']);
 
-        $this->store($identity);
+        return $restored['user'];
+    }
 
-        return $identity;
+    private static function duration(string $key, int $maximum): int
+    {
+        return max(60, min($maximum, (int) config($key, $maximum)));
     }
 }

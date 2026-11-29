@@ -4,7 +4,7 @@ return [
     'driver' => (string) env('SESSION_DRIVER', 'file'),
     'path' => (string) env('SESSION_PATH', dirname(__DIR__) . '/storage/sessions'),
     'cookie' => [
-        'secure' => (bool) env('SESSION_COOKIE_SECURE', false, true),
+        'secure' => (bool) env('SESSION_COOKIE_SECURE', true, true),
         'httponly' => true,
         'samesite' => (string) env('SESSION_COOKIE_SAME_SITE', 'Lax'),
         'lifetime' => (int) env('SESSION_COOKIE_LIFETIME', 86400),

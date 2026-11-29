@@ -32,7 +32,7 @@ final class AccessConfirmation
     {
         $record = session()->get(self::KEY);
         $now = $this->clock->now()->getTimestamp();
-        $seconds = max(1, (int) config('cms.access_confirmation_seconds', 900));
+        $seconds = max(1, min(900, (int) config('cms.access_confirmation_seconds', 900)));
         if (!is_array($record) || ($record['id'] ?? null) !== (string) $actor->id
             || ($record['version'] ?? null) !== $actor->authVersion || !is_int($record['time'] ?? null)
             || $record['time'] > $now || $now - $record['time'] >= $seconds

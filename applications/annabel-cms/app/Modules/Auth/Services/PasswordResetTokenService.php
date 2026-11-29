@@ -35,9 +35,11 @@ class PasswordResetTokenService
     /**
      * @return array<string, mixed>|null
      */
-    public function validRecord(string $token): ?array
+    public function validRecord(#[\SensitiveParameter] string $token): ?array
     {
-        $this->deleteExpired();
+        if (!preg_match('/\A[a-f0-9]{64}\z/D', $token)) {
+            return null;
+        }
 
         $record = db()->table('password_reset_tokens')
             ->where('token_hash', hash('sha256', $token))

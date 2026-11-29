@@ -28,10 +28,10 @@ export function verifyViteBundlePlugin({ name, assetsRoot, entrypoint }) {
           continue;
         }
 
-        const bareImport = [...chunk.imports, ...chunk.dynamicImports]
-          .find((specifier) => specifier.startsWith('@codemonster-ru/'));
-        if (bareImport) {
-          throw new Error(`${name} bundle contains unresolved bare import ${bareImport} in ${chunk.fileName}.`);
+        const missing = [...chunk.imports, ...chunk.dynamicImports, ...(chunk.referencedFiles ?? [])]
+          .find((specifier) => !Object.hasOwn(bundle, specifier));
+        if (missing) {
+          throw new Error(`${name} bundle references missing output ${missing} in ${chunk.fileName}.`);
         }
       }
 

@@ -12,9 +12,9 @@ return [
     'routes' => 'routes/web.php',
     'views' => null,
     'permissions' => [
-        ['code' => 'modules.view', 'name' => 'View modules', 'category' => 'Modules', 'sort_order' => 600],
+        ['code' => 'modules.view', 'name' => 'View modules', 'category' => 'Modules', 'sort_order' => 600, 'delegation' => 'delegable'],
         ['code' => 'modules.manage', 'name' => 'Install, update, enable, and disable modules', 'category' => 'Modules', 'sort_order' => 610],
-        ['code' => 'system_updates.view', 'name' => 'View system updates', 'category' => 'System', 'sort_order' => 700],
+        ['code' => 'system_updates.view', 'name' => 'View system updates', 'category' => 'System', 'sort_order' => 700, 'delegation' => 'delegable'],
     ],
     'admin' => [
         'navigation' => [

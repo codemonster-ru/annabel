@@ -70,7 +70,7 @@ async function login() {
       return;
     }
 
-    window.location.assign('/admin');
+    window.location.assign(payload.redirect || '/admin');
   } catch (e) {
     error.value = 'Unable to sign in. Please try again.';
   } finally {

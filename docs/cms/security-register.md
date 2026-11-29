@@ -1,7 +1,7 @@
 # Annabel CMS Security Register
 
 The register follows S1–S6 from the [architecture audit](architecture-audit-2026-11-28.md#13-security-assessment).
-All entries are open. **Confirmed** describes source behavior at the audited
+Entries remain open until their acceptance criteria are met. **Confirmed** describes source behavior at the audited
 revision. **Conditional** describes impact that requires specific permissions,
 deployment exposure, or a future feature. Production configuration and
 exploitability were outside the audit evidence. Acceptance directions below
@@ -10,30 +10,23 @@ reporting and follow-up on unresolved findings.
 
 ## S1. Delegated user and role administration
 
-- **Severity and conditions.** Critical. The route and mutation behavior is
-  confirmed. Impact arises when a user receives `users.create`, `users.update`,
-  `roles.create`, or `roles.update` without equivalent authority over the target
-  account or grant.
-- **Affected systems and evidence.** AdminUsers route middleware checks the
-  operation code. `UserListController::save` accepts changes to credentials and
-  assignments. `RoleListController` validates that permissions exist.
-  `AuthorizationService::allows` gives the `admin` role system-wide access.
-  [Routes](../../applications/annabel-cms/app/Modules/AdminUsers/routes/web.php#L38-L89) ·
-  [User writes](../../applications/annabel-cms/app/Modules/AdminUsers/Controllers/UserListController.php#L189-L269) ·
-  [Role validation](../../applications/annabel-cms/app/Modules/AdminUsers/Controllers/RoleListController.php#L262-L290) ·
-  [Authorization service](../../applications/annabel-cms/app/Modules/Auth/Services/AuthorizationService.php#L21-L45)
-- **Proposed direction.** Define actor-to-target authorization and explicit
-  grant authority. Separate profile, credentials, assignments, and permission
-  changes where their ownership differs. Define who can manage system roles,
-  modify a privileged account, or remove the last administrator. Decide whether
-  every Admin endpoint must enforce `admin.access` as well as its operation code.
-- **Acceptance.** The server enforces the approved grant and target policies in
-  every mutation path. A rejected request leaves state unchanged. Authorized
-  self-service and administrator workflows retain their approved behavior.
-- **Regression tests.** Cover delegated user and role creation and updates,
-  self-assignment, privileged target password changes, system role edits, last
-  administrator protection, and revoked panel or operation access. Include
-  positive cases for allowable grants and assert persisted state after denial.
+- **Status.** **CLOSED** on 2026-11-29 for the supported single-server
+  MySQL/InnoDB profile. The built Admin, clean installation, and upgrade from
+  CMS v1.1.0 passed local candidate acceptance. See the
+  [acceptance record](authorization.md#s1-acceptance-record).
+- **Historical finding.** The previous AdminUsers route checks grouped changes
+  to credentials, assignments, and role permissions. The previous system-role
+  shortcut bypassed object policy checks. See the
+  [historical audit](architecture-audit-2026-11-28.md#13-security-assessment).
+- **Implemented controls.** Auth evaluates actor, target, and grant in a
+  serialized MySQL transaction. System membership, credential operations,
+  session revocation, the last permanent administrator invariant, module
+  delegation, and the atomic audit are covered by the
+  [S1 authorization contract](authorization.md).
+- **Acceptance.** Browser and MySQL checks covered delegation, direct API
+  denial, mandatory password replacement, revoked credentials, last-admin
+  concurrency, module permission transitions, audit rollback, and operator
+  recovery. S2–S6 retain their production acceptance gates.
 
 ## S2. Authority and recovery during initial setup
 
@@ -41,9 +34,9 @@ reporting and follow-up on unresolved findings.
   by an unauthorized visitor. Source behavior is confirmed. Network reachability
   and external bootstrap controls are deployment facts to verify.
 - **Affected systems and evidence.** Setup routes use the installation-state
-  guard and throttle the final submission. `CmsInstaller` writes configuration,
-  applies schema and seeds, creates the first administrator, then writes a
-  marker. `DatabaseProbe` connects to the requested MySQL and runs a schema
+  guard and throttle the final submission. The installer applies schema and seeds,
+  creates the first administrator under the Auth lock, then writes configuration
+  and the installation marker. `DatabaseProbe` connects to the requested MySQL and runs a schema
   probe. A partial schema can cause a retry to reject the database as nonempty.
   [Setup routes](../../applications/annabel-cms/app/Modules/Setup/routes/web.php) ·
   [Installation guard](../../applications/annabel-cms/app/Modules/Setup/Middleware/RedirectIfInstalled.php#L16-L31) ·
@@ -69,9 +62,9 @@ reporting and follow-up on unresolved findings.
   behavior is confirmed. An external PHP upload path was outside the evidence.
 - **Affected systems and evidence.** `ModuleManager::discover` executes PHP
   manifests before filtering. `ModuleInstallationRegistry::records` returns
-  `null` on any exception, and `ModuleManager::bootAll` then skips filtering
-  optional modules. Initial registration and normal module installation also
-  differ. [Discovery](../../applications/annabel-cms/app/Modules/Core/ModuleManager.php#L136-L156) ·
+  `null` on read failure. The S1 changes keep optional providers and routes
+  disabled in this case and exclude optional permissions without a matching
+  enabled version. PHP manifest discovery still precedes this filter. [Discovery](../../applications/annabel-cms/app/Modules/Core/ModuleManager.php#L136-L156) ·
   [Boot filter](../../applications/annabel-cms/app/Modules/Core/ModuleManager.php#L39-L63) ·
   [Registry read](../../applications/annabel-cms/app/Modules/Core/Services/ModuleInstallationRegistry.php#L32-L38) ·
   [Initial registry migration](../../applications/annabel-cms/app/Modules/Core/database/migrations/2026_08_03_000001_create_module_installations_table.php#L16-L23) ·
@@ -128,11 +121,11 @@ reporting and follow-up on unresolved findings.
   the password update transaction, and remember-token revocation are confirmed.
   Host-related impact depends on proxy or ingress enforcement. Concurrent use
   and active-session persistence require runtime regression testing.
-- **Affected systems and evidence.** `AdminPasswordResetMailer` builds the link
-  from request scheme and host. `Request::host` reads `HTTP_HOST`. Token
-  validation precedes the password-update transaction; the reset path clears
-  remember credentials and reset rows. The audit found no central invalidation
-  of all existing sessions in that path. [Reset mailer](../../applications/annabel-cms/app/Modules/Admin/Services/AdminPasswordResetMailer.php#L17-L26) ·
+- **Affected systems and evidence.** The historical implementation derived the
+  origin from the request and validated the token before the update transaction.
+  S1 introduced the configured HTTPS origin, transactional token redemption,
+  credential versioning, and protected-account exclusion. S5 still requires
+  acceptance of the production mail and ingress profile. [Reset mailer](../../applications/annabel-cms/app/Modules/Admin/Services/AdminPasswordResetMailer.php#L17-L26) ·
   [HTTP host](../../packages/http/src/Request.php#L741-L755) ·
   [Reset controller](../../applications/annabel-cms/app/Modules/Admin/Controllers/AdminPasswordResetController.php#L100-L120) ·
   [Token service](../../applications/annabel-cms/app/Modules/Auth/Services/PasswordResetTokenService.php)

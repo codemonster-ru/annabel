@@ -44,10 +44,7 @@ class ModuleManager
                 continue;
             }
 
-            if ($states !== null
-                && !$module->system
-                && ($states[$name] ?? false) !== true
-            ) {
+            if (!$module->system && ($states[$name] ?? false) !== true) {
                 continue;
             }
 

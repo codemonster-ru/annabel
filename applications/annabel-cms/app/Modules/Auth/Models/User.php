@@ -2,6 +2,7 @@
 
 namespace Codemonster\Cms\Modules\Auth\Models;
 
+use Codemonster\Cms\Modules\Auth\Services\AccessState;
 use Codemonster\Database\ORM\Model;
 use Codemonster\Database\Relations\BelongsToMany;
 
@@ -13,6 +14,9 @@ use Codemonster\Database\Relations\BelongsToMany;
  * @property \DateTimeImmutable|null $active_from
  * @property \DateTimeImmutable|null $active_until
  * @property string $password
+ * @property int $auth_version
+ * @property int $access_revision
+ * @property bool $temporary_password
  * @property string|null $remember_token
  * @property \DateTimeImmutable|null $created_at
  * @property \DateTimeImmutable|null $updated_at
@@ -37,11 +41,15 @@ class User extends Model
     protected array $hidden = [
         'password',
         'remember_token',
+        'auth_version',
     ];
 
     /** @var array<string, string> */
     protected array $casts = [
         'email_verified_at' => 'datetime',
+        'auth_version' => 'integer',
+        'access_revision' => 'integer',
+        'temporary_password' => 'boolean',
         'is_active' => 'boolean',
         'active_from' => 'datetime',
         'active_until' => 'datetime',
@@ -79,6 +87,16 @@ class User extends Model
         return preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/', $username) === 1;
     }
 
+    protected function setIsActiveAttribute(bool|int $value): int
+    {
+        return (int) $value;
+    }
+
+    protected function setTemporaryPasswordAttribute(bool|int $value): int
+    {
+        return (int) $value;
+    }
+
     public function isActiveAt(?\DateTimeInterface $at = null): bool
     {
         if (!$this->is_active) {
@@ -99,154 +117,29 @@ class User extends Model
         return $this->belongsToMany(Role::class, 'role_user', 'user_id', 'role_id');
     }
 
-    /**
-     * @return array<int, string>
-     */
+    /** @return list<string> */
     public function roleCodes(): array
     {
-        $query = Role::activeQueryAt();
-        $query->getBuilder()
-            ->join('role_user', 'roles.id', '=', 'role_user.role_id')
-            ->select('roles.*');
-        $this->applyActiveMembershipWindow($query);
-        $roles = $query
-            ->where('role_user.user_id', $this->id)
-            ->get();
+        $identity = app(AccessState::class)->identity($this);
 
-        $codes = [];
-
-        foreach ($roles as $role) {
-            $code = $role->code;
-
-            if (is_string($code) && $code !== '') {
-                $codes[] = $code;
-            }
-        }
-
-        return $codes;
+        return $identity === null || $identity->temporaryPassword ? [] : array_values($identity->roles);
     }
 
     public function hasRole(string $code): bool
     {
-        if ($code === '') {
-            return false;
-        }
-
-        $query = Role::activeQueryAt();
-        $query->getBuilder()->join('role_user', 'roles.id', '=', 'role_user.role_id');
-        $this->applyActiveMembershipWindow($query);
-
-        return $query
-            ->where('role_user.user_id', $this->id)
-            ->where('roles.code', $code)
-            ->exists();
+        return in_array($code, $this->roleCodes(), true);
     }
 
-    /** @return array<int, string> */
+    /** @return list<string> */
     public function permissionCodes(): array
     {
-        $query = Role::query();
-        $query->getBuilder()
-            ->join('role_permission', 'roles.id', '=', 'role_permission.role_id')
-            ->join('role_user', 'roles.id', '=', 'role_user.role_id')
-            ->select('role_permission.permission');
-        $this->applyActiveRoleWindow($query);
-        $this->applyActiveMembershipWindow($query);
+        $identity = app(AccessState::class)->identity($this);
 
-        $assignments = $query
-            ->where('role_user.user_id', $this->id)
-            ->get();
-        $codes = [];
-
-        foreach ($assignments as $assignment) {
-            $code = $assignment->getAttribute('permission');
-
-            if (is_string($code) && $code !== '') {
-                $codes[$code] = true;
-            }
-        }
-
-        return array_keys($codes);
+        return $identity === null || $identity->temporaryPassword ? [] : array_values($identity->permissions);
     }
 
     public function hasPermission(string $permission): bool
     {
-        return $permission !== '' && in_array($permission, $this->permissionCodes(), true);
-    }
-
-    public function assignRole(string $code): void
-    {
-        if ($code === '') {
-            return;
-        }
-
-        $role = Role::findByCode($code);
-
-        if (!$role instanceof Role) {
-            throw new \RuntimeException('Role not found.');
-        }
-
-        $roleId = $role->id ?? null;
-
-        if (!$roleId) {
-            throw new \RuntimeException('Role not found or missing id.');
-        }
-
-        $exists = db()
-            ->table('role_user')
-            ->where('user_id', $this->id)
-            ->where('role_id', $roleId)
-            ->exists();
-
-        if (!$exists) {
-            db()->table('role_user')->insert([
-                'user_id' => $this->id,
-                'role_id' => $roleId,
-            ]);
-        }
-    }
-
-    /**
-     * @template TModel of \Codemonster\Database\ORM\Model
-     * @param \Codemonster\Database\ORM\ModelQuery<TModel> $query
-     */
-    private function applyActiveMembershipWindow(\Codemonster\Database\ORM\ModelQuery $query, ?\DateTimeInterface $at = null): void
-    {
-        $date = \DateTimeImmutable::createFromInterface(
-            $at ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
-        )
-            ->setTimezone(new \DateTimeZone('UTC'))
-            ->format('Y-m-d H:i:s');
-
-        $query
-            ->where(static function (\Codemonster\Database\Query\QueryBuilder $builder) use ($date): void {
-                $builder->whereNull('role_user.active_from')
-                    ->orWhere('role_user.active_from', '<=', $date);
-            })
-            ->where(static function (\Codemonster\Database\Query\QueryBuilder $builder) use ($date): void {
-                $builder->whereNull('role_user.active_until')
-                    ->orWhere('role_user.active_until', '>=', $date);
-            });
-    }
-
-    /** @param \Codemonster\Database\ORM\ModelQuery<Role> $query */
-    private function applyActiveRoleWindow(\Codemonster\Database\ORM\ModelQuery $query, ?\DateTimeInterface $at = null): void
-    {
-        $date = \DateTimeImmutable::createFromInterface(
-            $at ?? new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
-        )
-            ->setTimezone(new \DateTimeZone('UTC'))
-            ->format('Y-m-d H:i:s');
-
-        $query
-            ->where('roles.is_active', 1)
-            ->where(static function (\Codemonster\Database\Query\QueryBuilder $builder) use ($date): void {
-                $builder->whereNull('roles.active_from')
-                    ->orWhere('roles.active_from', '<=', $date);
-            })
-            ->where(static function (\Codemonster\Database\Query\QueryBuilder $builder) use ($date): void {
-                $builder->whereNull('roles.active_until')
-                    ->orWhere('roles.active_until', '>=', $date);
-            });
+        return in_array($permission, $this->permissionCodes(), true);
     }
 }

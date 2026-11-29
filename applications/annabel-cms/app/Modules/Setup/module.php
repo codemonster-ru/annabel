@@ -10,7 +10,7 @@ return [
         'name' => 'Codemonster',
         'url' => 'https://codemonster.net',
     ],
-    'dependencies' => ['Core'],
+    'dependencies' => ['Auth'],
     'provider' => ModuleServiceProvider::class,
     'routes' => 'routes/web.php',
     'views' => 'views',

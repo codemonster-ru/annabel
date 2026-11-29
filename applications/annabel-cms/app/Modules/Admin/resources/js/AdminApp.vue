@@ -41,9 +41,10 @@ const screenError = computed(() => (
       :csrf-token="csrfToken"
     />
     <ResetPasswordScreen
-      v-else-if="!authenticated && screen === 'reset-password'"
+      v-else-if="!authenticated && ['reset-password', 'change-password'].includes(screen)"
       :csrf-token="csrfToken"
       :reset-token="resetToken"
+      :changing-password="screen === 'change-password'"
     />
     <AdminShellScreen
       v-else

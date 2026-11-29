@@ -19,19 +19,26 @@ The complete list of future standards is in the [standards registry](standards-r
 
 - **Dependencies.** Stage 1, the [security register](security-register.md), and
   current CMS install and authorization behavior.
-- **Decisions.** Approve actor/target/grant and session revocation policy,
-  first-install authority, supported ingress and MySQL topology, public error
-  behavior, and the safe boot policy for unavailable installation state.
-- **Done when.** S1, S2, S5, and S6 have approved acceptance results. The
-  deployment model enforces the trust boundary from S4 and has explicit behavior
-  for S3. Fresh MySQL install, failure and restart, restore, and authorization
-  regressions cover the release environment. Full external module lifecycle
-  and migration coordination continue in stages 8 and 9.
+- **S1. CLOSED.** The [authorization model](authorization.md) passed
+  [local acceptance](authorization.md#s1-acceptance-record) on a single CMS
+  server with MySQL/InnoDB, including a clean install and upgrade from v1.1.0.
+- **Open for production.** S2 covers first-install authority and restart or
+  recovery. S3 covers module admission and registry outage. S4 covers the
+  trusted executable boundary. S5 covers recovery links, mail, and ingress.
+  S6 covers cookie, session, remember-me, and shared throttle policy.
+- **Done when.** The release environment meets the S2–S6 gates in the
+  [security register](security-register.md). Fresh installation, failed and
+  restarted setup, restore, and authorization regressions are tested in the
+  supported deployment topology. Full external module lifecycle and migration
+  coordination continue in stages 8 and 9.
 
 ## 3. Administration Modernization
 
 - **Dependencies.** Stage 1. Build and UI verification can proceed alongside
   stage 2. Production acceptance depends on the applicable stage 2 controls.
+- **Follow-up.** Add optional invitation delivery using the S1 activation
+  contract after recovery origin and token handling are qualified. Keep
+  provisioning with temporary passwords available without SMTP.
 - **Decisions.** Select the npm and Node versions for both Vite builds, the
   supported upgrade source, and the Admin screen and icon compatibility scope.
 - **Done when.** Admin and Setup build from a clean checkout with the approved

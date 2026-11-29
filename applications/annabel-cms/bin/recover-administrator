@@ -1,0 +1,34 @@
+#!/usr/bin/env php
+<?php
+
+use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
+use Codemonster\Cms\Support\Installation\InstallationState;
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+if (($argc !== 2 && !($argc === 3 && $argv[2] === '--restore-system')) || preg_match('/\A[1-9][0-9]*\z/', $argv[1]) !== 1) {
+    fwrite(STDERR, "Usage: php bin/recover-administrator USER_ID [--restore-system] (new password on stdin)\n");
+    exit(2);
+}
+if (stream_isatty(STDIN)) {
+    fwrite(STDERR, "Supply the password through a protected pipe. Do not put it in arguments or command history.\n");
+    exit(2);
+}
+
+require dirname(__DIR__) . '/bootstrap/app.php';
+
+try {
+    if (!app(InstallationState::class)->isInstalled()) {
+        throw new RuntimeException('Installation requires operator review.');
+    }
+    $input = fgets(STDIN, 1024);
+    if ($input === false) {
+        throw new RuntimeException('A replacement password is required.');
+    }
+    app(AccountCredentials::class)->recoverPrivileged((int) $argv[1], rtrim($input, "\r\n"), $argc === 3);
+    fwrite(STDOUT, "Privileged account credentials recovered. Sign in with the new password.\n");
+} catch (Throwable) {
+    fwrite(STDERR, "Recovery failed. Verify the selected account and the installation state.\n");
+    exit(1);
+}

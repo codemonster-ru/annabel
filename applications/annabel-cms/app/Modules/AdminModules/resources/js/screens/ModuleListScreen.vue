@@ -10,7 +10,7 @@ import AppMenu from '../../../../Admin/resources/js/components/AppMenu.vue';
 import { ban, bars, checkCircle, download, refresh, trash } from '@codemonster-ru/ui-icons';
 
 const props = defineProps({ user: { type: Object, default: null } });
-const canManage = computed(() => props.user?.roles?.includes('admin') || props.user?.permissions?.includes('modules.manage'));
+const canManage = computed(() => props.user?.permissions?.includes('modules.manage'));
 
 const dataColumns = [
   { key: 'name', header: 'Name', verticalAlign: 'middle' },
@@ -36,6 +36,7 @@ const totalRows = ref(0);
 const loading = ref(true);
 const changingModule = ref('');
 const uninstallCandidate = ref(null);
+const enableCandidate = ref(null);
 const csrfToken = ref('');
 const error = ref('');
 const success = ref('');
@@ -84,6 +85,7 @@ async function runAction(module, action) {
   success.value = '';
   const body = new FormData();
   body.append('_token', csrfToken.value);
+  if (action === 'enable') body.append('restore_permissions', '1');
 
   try {
     const response = await fetch(`/admin/settings/modules/data/${encodeURIComponent(module.name)}/${action}`, {
@@ -100,6 +102,7 @@ async function runAction(module, action) {
 
     success.value = payload.message || 'Module state updated successfully.';
     if (action === 'uninstall') uninstallCandidate.value = null;
+    if (action === 'enable') enableCandidate.value = null;
     await loadModules();
   } catch (exception) {
     error.value = exception instanceof Error ? exception.message : 'Unable to change module state.';
@@ -115,9 +118,20 @@ watch([page, pageSize], loadModules);
 <template>
   <div class="modules-screen">
     <AppConfirmDialog
+      :open="Boolean(enableCandidate)"
+      title="Enable module?"
+      description="Existing role permissions for this installed module will become effective again."
+      confirm-label="Enable"
+      confirm-variant="primary"
+      :loading="Boolean(changingModule)"
+      :close-on-confirm="false"
+      @update:open="enableCandidate = $event ? enableCandidate : null"
+      @confirm="runAction(enableCandidate, 'enable')"
+    />
+    <AppConfirmDialog
       :open="Boolean(uninstallCandidate)"
       title="Uninstall module?"
-      :description="uninstallCandidate ? `The module “${uninstallCandidate.name}” will be uninstalled. Its data will be preserved.` : ''"
+      :description="uninstallCandidate ? `The module “${uninstallCandidate.name}” will be uninstalled. Its data will be preserved and its role permissions will be removed.` : ''"
       confirm-label="Uninstall"
       confirm-variant="danger"
       :loading="Boolean(changingModule)"
@@ -166,7 +180,7 @@ watch([page, pageSize], loadModules);
               v-if="row.can_enable"
               label="Activate"
               :icon="checkCircle"
-              @select="runAction(row, 'enable')"
+              @select="enableCandidate = row"
             />
             <AppMenuItem
               v-if="row.can_install"

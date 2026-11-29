@@ -2,11 +2,15 @@
 
 namespace Codemonster\Cms\Modules\Admin\Controllers;
 
+use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Services\AdminShellRenderer;
 use Codemonster\Cms\Modules\Admin\Services\RememberCookieResponseFactory;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatorInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
+use Codemonster\Cms\Modules\Auth\Services\AccessConfirmation;
+use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
+use Codemonster\Database\Exceptions\QueryException;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 use Codemonster\Validation\Validator;
@@ -20,6 +24,8 @@ class AdminAuthController
         private AdminShellRenderer $renderer,
         private RememberCookieResponseFactory $rememberCookies,
         private Validator $validator,
+        private AccessConfirmation $confirmation,
+        private AccessTransaction $transaction,
     ) {
     }
 
@@ -31,8 +37,11 @@ class AdminAuthController
             return $this->renderer->render(false, 'login');
         }
 
+        if ($user->temporaryPassword) {
+            return Response::redirect('/admin/password');
+        }
         if ($this->authorization->denies($user, 'admin.access')) {
-            abort(403);
+            throw new HttpException(403);
         }
 
         return Response::redirect('/admin');
@@ -48,7 +57,14 @@ class AdminAuthController
             'password' => 'required',
         ]);
 
-        $user = $this->auth->attempt($validated['login'], $validated['password']);
+        try {
+            $user = $this->auth->attempt($validated['login'], $validated['password']);
+            if ($user !== null && $user->authVersion > 0 && !$this->transaction->hasPermanentAdministrator()) {
+                throw new HttpException(503, 'Administrator recovery is required.');
+            }
+        } catch (QueryException) {
+            throw new HttpException(503, 'Authentication is unavailable.');
+        }
 
         if (!$user) {
             return $this->json([
@@ -56,14 +72,19 @@ class AdminAuthController
             ], 401);
         }
 
-        if ($this->authorization->denies($user, 'admin.access')) {
+        if (!$user->temporaryPassword && $this->authorization->denies($user, 'admin.access')) {
             return $this->json([
                 'message' => 'This account does not have admin access',
             ], 403);
         }
 
         $remember = in_array((string) $request->input('remember'), ['1', 'true', 'on'], true);
-        $rememberCookie = $this->users->login($user, $remember);
+        $rememberCookie = $this->users->login($user, $remember && !$user->temporaryPassword);
+        if ($user->temporaryPassword) {
+            return $this->rememberCookies->withoutRememberToken($this->json(['redirect' => '/admin/password']));
+        }
+
+        $this->confirmation->record($user);
         $response = $this->json($this->renderer->payload(true));
 
         if ($remember && is_string($rememberCookie) && $rememberCookie !== '') {

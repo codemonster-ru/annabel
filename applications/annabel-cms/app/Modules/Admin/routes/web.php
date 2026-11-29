@@ -1,6 +1,7 @@
 <?php
 
 use Codemonster\Cms\Modules\Admin\Controllers\AdminAuthController;
+use Codemonster\Cms\Modules\Admin\Controllers\AdminCredentialsController;
 use Codemonster\Cms\Modules\Admin\Controllers\AdminPasswordResetController;
 use Codemonster\Cms\Modules\Admin\Controllers\AdminShellController;
 use Codemonster\Cms\Modules\Admin\Middleware\RequireAuthenticated;
@@ -29,3 +30,15 @@ router()->post('/admin/reset-password', [AdminPasswordResetController::class, 'r
 router()->post('/admin/logout', [AdminAuthController::class, 'logout'])
     ->middleware(RequireInstalled::class)
     ->middleware(RequireAuthenticated::class);
+
+router()->get('/admin/password', [AdminCredentialsController::class, 'password'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequireAuthenticated::class);
+router()->post('/admin/password', [AdminCredentialsController::class, 'change'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequireAuthenticated::class)
+    ->middleware(ThrottleRequests::class, '5,60');
+router()->post('/admin/confirm-password', [AdminCredentialsController::class, 'confirm'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'admin.access')
+    ->middleware(ThrottleRequests::class, '5,60');

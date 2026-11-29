@@ -12,7 +12,7 @@ return [
     'routes' => 'routes/web.php',
     'views' => null,
     'permissions' => [
-        ['code' => 'settings.view', 'name' => 'View site settings', 'category' => 'Settings', 'sort_order' => 500],
+        ['code' => 'settings.view', 'name' => 'View site settings', 'category' => 'Settings', 'sort_order' => 500, 'delegation' => 'delegable'],
         ['code' => 'settings.update', 'name' => 'Update site settings', 'category' => 'Settings', 'sort_order' => 510],
     ],
     'admin' => [

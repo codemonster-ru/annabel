@@ -3,6 +3,8 @@ import { computed, ref } from 'vue';
 import { CmAvatar, CmIcon } from '@codemonster-ru/ui-vue';
 import { CmButton } from '@codemonster-ru/ui-vue';
 import { CmDivider } from '@codemonster-ru/ui-vue';
+import AppConfirmDialog from '../components/AppConfirmDialog.vue';
+import AppInput from '../../../../../resources/js/components/AppInput.vue';
 import AppDropdown from '../components/AppDropdown.vue';
 import AppIconButton from '../components/AppIconButton.vue';
 import AppMenuItem from '../components/AppMenuItem.vue';
@@ -49,6 +51,41 @@ const props = defineProps({
 });
 
 const error = ref('');
+const confirmationOpen = ref(false);
+const confirmationPending = ref(false);
+const confirmationError = ref('');
+const confirmationPassword = ref('');
+
+function closeConfirmation() {
+  confirmationPassword.value = '';
+  confirmationError.value = '';
+  confirmationOpen.value = false;
+}
+
+async function confirmPassword() {
+  confirmationPending.value = true;
+  confirmationError.value = '';
+  const body = new FormData();
+  body.append('_token', props.csrfToken);
+  body.append('password', confirmationPassword.value);
+  confirmationPassword.value = '';
+  try {
+    const response = await fetch('/admin/confirm-password', {
+      method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin',
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.message || 'Unable to confirm password.');
+    closeConfirmation();
+  } catch (exception) {
+    confirmationError.value = exception instanceof Error ? exception.message : 'Unable to confirm password.';
+  } finally {
+    confirmationPending.value = false;
+  }
+}
+
+function changePassword() {
+  window.location.assign('/admin/password');
+}
 const loading = ref(false);
 const sidebarStorageKey = 'annabel-admin-sidebar-collapsed';
 const sidebarCollapsed = ref(readSidebarCollapsed());
@@ -129,6 +166,20 @@ async function logout() {
 </script>
 
 <template>
+  <AppConfirmDialog
+    :open="confirmationOpen"
+    title="Confirm your password"
+    confirm-variant="primary"
+    :loading="confirmationPending"
+    :disabled="!confirmationPassword"
+    :close-on-confirm="false"
+    @update:open="!$event && closeConfirmation()"
+    @confirm="confirmPassword"
+  >
+    <label for="admin-confirm-password">Current password</label>
+    <AppInput id="admin-confirm-password" v-model="confirmationPassword" type="password" autocomplete="current-password" />
+    <p v-if="confirmationError" role="alert">{{ confirmationError }}</p>
+  </AppConfirmDialog>
   <AppAdminLayout
     class="admin-layout"
     :sidebar-collapsed="sidebarCollapsed"
@@ -195,12 +246,16 @@ async function logout() {
         <CmDivider v-if="isDesktopViewport" orientation="vertical" />
         <AppDropdown placement="bottom-end">
           <template #trigger>
-            <CmAvatar
-              :label="avatarLabel"
-              shape="circle"
-              :aria-label="user?.email || 'Current user'"
+            <CmButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="admin-layout__account-trigger"
+              aria-label="Account menu"
               :title="user?.email || 'Current user'"
-            />
+            >
+              <CmAvatar :label="avatarLabel" shape="circle" aria-hidden="true" />
+            </CmButton>
           </template>
 
           <div class="admin-user-menu">
@@ -219,6 +274,8 @@ async function logout() {
           </div>
           <CmDivider />
           <AppMenu>
+            <AppMenuItem label="Change password" @select="changePassword" />
+            <AppMenuItem label="Confirm password" @select="confirmationOpen = true" />
             <AppMenuItem label="Logout" :icon="logOut" :disabled="loading" @select="logout" />
           </AppMenu>
         </AppDropdown>
@@ -243,3 +300,7 @@ async function logout() {
     </template>
   </AppAdminLayout>
 </template>
+
+<style scoped>
+.admin-layout__account-trigger { min-inline-size: 0; padding: 0; }
+</style>

@@ -2,6 +2,7 @@
 
 namespace Codemonster\Cms\Modules\Auth\Services;
 
+use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Models\User;
 use Psr\Clock\ClockInterface;
 
@@ -11,11 +12,17 @@ class RememberMeService
     {
     }
 
-    public function issue(User $user): string
+    public function issue(AuthenticatedUser $user): ?string
     {
         $token = bin2hex(random_bytes(32));
-        $user->remember_token = hash('sha256', $token);
-        $user->save();
+        $written = db()->table('users')
+            ->where('id', $user->id)
+            ->where('auth_version', $user->authVersion)
+            ->where('temporary_password', 0)
+            ->update(['remember_token' => hash('sha256', $token)]);
+        if ($written !== 1) {
+            return null;
+        }
 
         return $user->id . '|' . $token;
     }
@@ -37,6 +44,7 @@ class RememberMeService
         if (
             !$user instanceof User
             || !$user->isActiveAt($this->clock->now())
+            || $user->temporary_password
             || !is_string($user->remember_token)
             || $user->remember_token === ''
             || !hash_equals($user->remember_token, hash('sha256', $token))
@@ -49,13 +57,6 @@ class RememberMeService
 
     public function forget(int|string $userId): void
     {
-        $user = User::find($userId);
-
-        if (!$user instanceof User) {
-            return;
-        }
-
-        $user->remember_token = null;
-        $user->save();
+        db()->table('users')->where('id', $userId)->update(['remember_token' => null]);
     }
 }

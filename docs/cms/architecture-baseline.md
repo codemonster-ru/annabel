@@ -90,7 +90,7 @@ module, authorization, asset, and deployment conventions.
 
 | Decision | Question to resolve | Needed before |
 | --- | --- | --- |
-| Authorization and bootstrap | Define who may delegate roles and permissions, manage privileged users, revoke panel access or sessions, and complete first installation. | External access and the security acceptance gate. |
+| Authorization and bootstrap | [S1 passed local acceptance](authorization.md#s1-acceptance-record). Decide first-install authority under S2 and qualify authorization and recovery in the production deployment profile. | External access and the security acceptance gate. |
 | Release and deployment | Choose supported distribution, PHP/MySQL/Node versions, production topology, recovery objectives, and supported upgrade sources. Qualify shared state separately if multi-node operation is offered. | A supported production release. |
 | UI Razor compatibility | Choose the version/cohort declaration, parity scope, and release sequencing between npm packages and the Composer adapter. The independent adapter itself is approved. | UI Razor 2.0 and general public interactivity. |
 | Assets and themes | Agree asset ownership and delivery, manifest consumers, approved override points, theme hierarchy, preview, fallback, and removal semantics. | Stable Asset Management and Theme standards. |

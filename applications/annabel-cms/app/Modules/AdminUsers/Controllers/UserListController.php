@@ -2,10 +2,16 @@
 
 namespace Codemonster\Cms\Modules\AdminUsers\Controllers;
 
+use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
+use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
+use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Models\Role;
 use Codemonster\Cms\Modules\Auth\Models\User;
+use Codemonster\Cms\Modules\Auth\Services\AccessAdministration;
+use Codemonster\Cms\Modules\Auth\Services\AccessPolicy;
+use Codemonster\Cms\Modules\Auth\Services\AccessState;
 use Codemonster\DateTime\DateTime;
 use Codemonster\DateTime\InvalidDateTimeException;
 use Codemonster\Http\Request;
@@ -33,6 +39,9 @@ class UserListController
         private UserSessionInterface $users,
         private Validator $validator,
         private ClockInterface $clock,
+        private AccessAdministration $access,
+        private AccessPolicy $policy,
+        private AuthorizationInterface $authorization,
     ) {
     }
 
@@ -49,7 +58,7 @@ class UserListController
     public function edit(string $id): Response
     {
         if (!User::find($id) instanceof User) {
-            abort(404);
+            throw new HttpException(404);
         }
 
         return $this->admin->renderAuthenticated('admin.users.list', 'admin.users.list', 'Edit user');
@@ -69,8 +78,14 @@ class UserListController
         $pagination = $query->paginate($perPage, $page);
         $users = [];
 
+        $actor = $this->actor();
         foreach ($pagination['data'] as $user) {
-            $users[] = $this->payload($user);
+            $canDelete = $this->authorization->allows($actor, 'users.delete')
+                && $this->policy->canManageTarget($actor, $user->id)
+                && (!db()->table('role_user')->where('user_id', $user->id)->exists()
+                    || ($this->authorization->allows($actor, 'users.roles.manage')
+                        && $this->policy->canGrant($actor, $this->policy->potentialCodes($user->id))));
+            $users[] = $this->payload($user) + ['actions' => ['delete' => $canDelete]];
         }
 
         return Response::json([
@@ -139,6 +154,7 @@ class UserListController
 
         return Response::json([
             'user' => $this->payload($user),
+            'actions' => $this->actions($user),
             'roles' => $this->roleOptionPayload($user),
             'csrf_token' => csrf_token(),
         ]);
@@ -154,57 +170,68 @@ class UserListController
 
     public function store(Request $request): Response
     {
-        return $this->save($request, new User());
+        return $this->save($request, null);
     }
 
     public function update(Request $request, string $id): Response
     {
-        $user = User::find($id);
-
-        if (!$user instanceof User) {
-            return Response::json(['message' => 'User not found.'], 404);
-        }
-
-        return $this->save($request, $user);
+        return $this->save($request, $id);
     }
 
-    public function destroy(string $id): Response
+    public function destroy(Request $request, string $id): Response
     {
-        $user = User::find($id);
-        $current = $this->users->current();
-
-        if (!$user instanceof User) {
-            return Response::json(['message' => 'User not found.'], 404);
-        }
-
-        if ($current !== null && (string) $current->id === (string) $user->id) {
-            return Response::json(['message' => 'You cannot delete your own account.'], 422);
-        }
-
-        $user->delete();
+        $this->access->deleteUser($this->actor(), $id, (int) $request->input('access_revision'));
 
         return Response::json(['message' => 'User deleted successfully.']);
     }
 
-    private function save(Request $request, User $user): Response
+    public function temporaryPassword(Request $request, string $id): Response
     {
-        $password = (string) $request->input('password');
+        $data = $this->validator->validateOrFail([
+            'password' => $request->input('password'),
+            'password_confirmation' => $request->input('password_confirmation'),
+        ], [
+            'password' => 'required|string|min:8|confirmed',
+            'password_confirmation' => 'required|string',
+        ]);
+        $this->access->setTemporaryPassword($this->actor(), $id, $data['password'], (int) $request->input('access_revision'));
+
+        return Response::json(['message' => 'Temporary password set.']);
+    }
+
+    public function superadministrator(Request $request, string $id): Response
+    {
+        $grant = $request->input('grant');
+        if (!in_array($grant, ['1', '0', true, false], true)) {
+            return $this->invalid('grant', 'Choose whether to grant or revoke system membership.');
+        }
+        $this->access->setSuperadministrator($this->actor(), $id, (bool) $grant, (int) $request->input('access_revision'));
+
+        return Response::json(['message' => 'System membership updated.']);
+    }
+
+    private function actor(): AuthenticatedUser
+    {
+        return $this->users->current(true) ?? throw new HttpException(401);
+    }
+
+    private function save(Request $request, ?string $id): Response
+    {
+        if ($request->input('password', '') !== '' || $request->input('password_confirmation', '') !== '') {
+            throw new HttpException(403, 'Use the dedicated temporary-password operation.');
+        }
         $validated = $this->validator->validateOrFail([
             'username' => trim((string) $request->input('username')),
             'email' => trim((string) $request->input('email')),
             'is_active' => $request->input('is_active'),
             'active_from' => trim((string) $request->input('active_from')),
             'active_until' => trim((string) $request->input('active_until')),
-            'password' => $password,
-            'password_confirmation' => (string) $request->input('password_confirmation'),
         ], [
             'username' => 'required|string|min:3|max:60',
             'email' => 'required|email|max:255',
-            'is_active' => 'nullable|boolean',
+            'is_active' => 'required|boolean',
             'active_from' => 'nullable|string',
             'active_until' => 'nullable|string',
-            'password' => $user->id ? 'nullable|string|min:8|confirmed' : 'required|string|min:8|confirmed',
-            'password_confirmation' => 'nullable|string',
         ]);
 
         $activeFrom = $this->toUtc($validated['active_from']);
@@ -220,51 +247,25 @@ class UserListController
             return $this->invalid('active_until', 'The activity end must be after the activity start.');
         }
 
-        $roleAssignments = $this->validatedRoleAssignments($request);
+        $roleAssignments = $request->input('roles') === null ? null : $this->validatedRoleAssignments($request);
         if ($roleAssignments instanceof Response) {
             return $roleAssignments;
         }
-
         if (!User::validUsername($validated['username'])) {
             return $this->invalid('username', 'Username may contain only letters, numbers, underscores, or hyphens and must start with a letter or number.');
         }
-
-        $duplicateUsername = User::query()
-            ->where('username', $validated['username'])
-            ->where('id', '!=', $user->id ?? 0)
-            ->first();
-        if ($duplicateUsername instanceof User) {
-            return $this->invalid('username', 'This username is already in use.');
-        }
-
-        $duplicateEmail = User::query()
-            ->where('email', $validated['email'])
-            ->where('id', '!=', $user->id ?? 0)
-            ->first();
-        if ($duplicateEmail instanceof User) {
-            return $this->invalid('email', 'This email is already in use.');
-        }
-
-        transaction(function () use ($request, $validated, $activeFrom, $activeUntil, $password, $user, $roleAssignments): void {
-            $user->fill([
-                'username' => $validated['username'],
-                'email' => $validated['email'],
-                'is_active' => in_array((string) $request->input('is_active'), ['1', 'true', 'on'], true),
-                'active_from' => $activeFrom,
-                'active_until' => $activeUntil,
-            ]);
-
-            if ($password !== '') {
-                $user->password = password_hash($password, PASSWORD_DEFAULT);
-            }
-
-            $user->save();
-            $this->syncRoleAssignments($user, $roleAssignments);
-        });
+        $user = $this->access->saveUser($this->actor(), $id, [
+            'username' => $validated['username'],
+            'email' => $validated['email'],
+            'is_active' => in_array((string) $validated['is_active'], ['1', 'true', 'on'], true),
+            'active_from' => $activeFrom,
+            'active_until' => $activeUntil,
+        ], $roleAssignments, (int) $request->input('access_revision'));
 
         return Response::json([
             'message' => 'User saved successfully.',
             'user' => $this->payload($user),
+            'actions' => $this->actions($user),
             'roles' => $this->roleOptionPayload($user),
         ]);
     }
@@ -325,52 +326,7 @@ class UserListController
             ];
         }
 
-        if ($roleIds !== []) {
-            $knownIds = [];
-            foreach (Role::query()->whereIn('id', array_keys($roleIds))->get() as $role) {
-                $knownIds[(int) $role->id] = true;
-            }
-
-            if (count($knownIds) !== count($roleIds)) {
-                return $this->invalid('roles', 'A selected role does not exist.');
-            }
-        }
-
         return $assignments;
-    }
-
-    /** @param list<array{role_id: int, active_from: string|null, active_until: string|null}> $assignments */
-    private function syncRoleAssignments(User $user, array $assignments): void
-    {
-        $desired = [];
-        foreach ($assignments as $assignment) {
-            $desired[$assignment['role_id']] = $assignment;
-        }
-
-        foreach (db()->table('role_user')->where('user_id', $user->id)->get() as $membership) {
-            $roleId = (int) $membership['role_id'];
-
-            if (!isset($desired[$roleId])) {
-                db()->table('role_user')
-                    ->where('user_id', $user->id)
-                    ->where('role_id', $roleId)
-                    ->delete();
-                continue;
-            }
-
-            db()->table('role_user')
-                ->where('user_id', $user->id)
-                ->where('role_id', $roleId)
-                ->update([
-                    'active_from' => $desired[$roleId]['active_from'],
-                    'active_until' => $desired[$roleId]['active_until'],
-                ]);
-            unset($desired[$roleId]);
-        }
-
-        foreach ($desired as $assignment) {
-            db()->table('role_user')->insert(['user_id' => $user->id] + $assignment);
-        }
     }
 
     /** @return list<array<string, mixed>> */
@@ -383,18 +339,28 @@ class UserListController
             }
         }
 
+        $actor = $this->actor();
+        $canManage = $user !== null && $this->authorization->allows($actor, 'users.roles.manage')
+            && $this->policy->canManageTarget($actor, $user->id);
         $roles = Role::query();
         $roles->getBuilder()->orderBy('sort_order', 'asc')->orderBy('name', 'asc');
         $payload = [];
 
         foreach ($roles->get() as $role) {
             $membership = $memberships[(int) $role->id] ?? null;
+            $locked = !$canManage || $role->code === AccessState::SYSTEM_ROLE;
+            if (!$locked) {
+                $codes = $this->policy->roleCodes($role->id);
+                $locked = !$this->policy->canGrant($actor, $codes)
+                    || ($user?->temporary_password && $membership === null && $codes !== []);
+            }
             $payload[] = [
                 'id' => $role->id,
                 'name' => (string) $role->name,
                 'code' => (string) $role->code,
                 'is_active' => (bool) $role->is_active,
                 'selected' => $membership !== null,
+                'locked' => $locked,
                 'active_from' => $this->toIso8601($membership['active_from'] ?? null),
                 'active_until' => $this->toIso8601($membership['active_until'] ?? null),
             ];
@@ -409,12 +375,34 @@ class UserListController
         return [
             'id' => $user->id,
             'username' => (string) $user->username,
+            'access_revision' => $user->access_revision,
+            'temporary_password' => $user->temporary_password,
             'email' => (string) $user->email,
             'is_active' => (bool) $user->is_active,
             'active_from' => $this->toIso8601($user->active_from),
             'active_until' => $this->toIso8601($user->active_until),
             'created_at' => $user->created_at?->format(DATE_ATOM),
             'updated_at' => $user->updated_at?->format(DATE_ATOM),
+        ];
+    }
+
+    /** @return array<string, bool> */
+    private function actions(User $user): array
+    {
+        $actor = $this->actor();
+        $other = $this->policy->canManageTarget($actor, $user->id);
+        $privileged = $this->policy->isPrivileged($user->id);
+
+        return [
+            'temporary_password' => $other && $actor->superadministrator && !$privileged,
+            'manage_superadministrator' => $other && $actor->superadministrator,
+            'superadministrator' => $this->policy->hasSystemMembership($user->id),
+            'edit_identity' => $other && $actor->superadministrator && !$privileged,
+            'edit_status' => $other && ($actor->superadministrator || (!$privileged
+                && $this->authorization->allows($actor, 'users.update')
+                && !in_array(AccessState::PANEL, $this->policy->potentialCodes($user->id), true)
+                && (!db()->table('role_user')->where('user_id', $user->id)->exists()
+                    || $this->authorization->allows($actor, 'users.roles.manage')))),
         ];
     }
 

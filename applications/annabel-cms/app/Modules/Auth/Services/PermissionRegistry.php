@@ -2,27 +2,62 @@
 
 namespace Codemonster\Cms\Modules\Auth\Services;
 
+use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 
 final class PermissionRegistry
 {
-    /** @var list<array{code: string, name: string, category: string, sort_order: int}>|null */
+    private const OWNERS = [
+        'admin' => 'Admin',
+        'users' => 'AdminUsers',
+        'roles' => 'AdminUsers',
+        'modules' => 'AdminModules',
+        'system_updates' => 'AdminModules',
+        'settings' => 'AdminSettings',
+        'pages' => 'AdminPages',
+    ];
+
+    /** @var array<string, array{code: string, name: string, category: string, sort_order: int, delegation: 'delegable'|'restricted'}>|null */
     private ?array $permissions = null;
 
-    public function __construct(private ModuleManager $modules)
-    {
+    public function __construct(
+        private ModuleManager $modules,
+        private ModuleInstallationRegistry $installations,
+    ) {
     }
 
     /** @return list<array{code: string, name: string, category: string, sort_order: int}> */
     public function all(): array
+    {
+        return array_values(array_map(
+            static fn (array $permission): array => [
+                'code' => $permission['code'],
+                'name' => $permission['name'],
+                'category' => $permission['category'],
+                'sort_order' => $permission['sort_order'],
+            ],
+            $this->catalog(),
+        ));
+    }
+
+    /** @return array<string, array{code: string, name: string, category: string, sort_order: int, delegation: 'delegable'|'restricted'}> */
+    private function catalog(): array
     {
         if ($this->permissions !== null) {
             return $this->permissions;
         }
 
         $permissions = [];
+        $optional = array_filter($this->modules->definitions(), static fn ($module): bool => !$module->system);
+        $records = $optional === [] ? [] : ($this->installations->records() ?? []);
 
         foreach ($this->modules->definitions() as $module) {
+            if (!$module->system && (!(bool) ($records[$module->name]['is_enabled'] ?? false)
+                || $records[$module->name]['installed_version'] !== $module->version)
+            ) {
+                continue;
+            }
             $declared = $module->metadata['permissions'] ?? [];
 
             if (!is_array($declared)) {
@@ -30,7 +65,7 @@ final class PermissionRegistry
             }
 
             foreach ($declared as $permission) {
-                $permission = $this->parse($permission, $module->name);
+                $permission = $this->parse($permission, $module->name, $module->system);
 
                 if (isset($permissions[$permission['code']])) {
                     throw new \RuntimeException("Duplicate permission code: {$permission['code']}");
@@ -48,22 +83,62 @@ final class PermissionRegistry
             $right['code'],
         ]);
 
-        return $this->permissions = array_values($permissions);
+        $this->permissions = $permissions;
+
+        return $permissions;
+    }
+
+    public function refresh(): void
+    {
+        $this->permissions = null;
+    }
+
+    /** @return list<string> */
+    public function declaredModuleCodes(string $name): array
+    {
+        $module = $this->modules->availableDefinitions()[$name] ?? null;
+        $declarations = $module?->metadata['permissions'] ?? [];
+        if ($module === null || $module->system || !is_array($declarations)) {
+            throw new HttpException(422, 'The optional module definition is unavailable.');
+        }
+
+        $codes = [];
+        foreach ($declarations as $permission) {
+            $code = $this->parse($permission, $module->name, false)['code'];
+            if (in_array($code, $codes, true)) {
+                throw new \RuntimeException("Duplicate permission code: {$code}");
+            }
+            $codes[] = $code;
+        }
+
+        return $codes;
+    }
+
+    public function hasReservedNamespace(string $namespace): bool
+    {
+        return isset(self::OWNERS[$namespace]);
+    }
+
+    public function hasAdmittedVersion(string $name): bool
+    {
+        $module = $this->modules->availableDefinitions()[$name] ?? null;
+        $records = $this->installations->records();
+
+        return $module !== null && ($records[$name]['installed_version'] ?? null) === $module->version;
     }
 
     public function has(string $code): bool
     {
-        foreach ($this->all() as $permission) {
-            if ($permission['code'] === $code) {
-                return true;
-            }
-        }
-
-        return false;
+        return isset($this->catalog()[$code]);
     }
 
-    /** @return array{code: string, name: string, category: string, sort_order: int} */
-    private function parse(mixed $permission, string $module): array
+    public function isDelegable(string $code): bool
+    {
+        return ($this->catalog()[$code]['delegation'] ?? null) === 'delegable';
+    }
+
+    /** @return array{code: string, name: string, category: string, sort_order: int, delegation: 'delegable'|'restricted'} */
+    private function parse(mixed $permission, string $module, bool $system): array
     {
         if (!is_array($permission)) {
             throw new \RuntimeException("Permission declaration must be an array: {$module}");
@@ -73,8 +148,9 @@ final class PermissionRegistry
         $name = $permission['name'] ?? null;
         $category = $permission['category'] ?? null;
         $sortOrder = $permission['sort_order'] ?? 0;
+        $delegation = $permission['delegation'] ?? 'restricted';
 
-        if (!is_string($code) || preg_match('/\A[a-z][a-z0-9_.-]*\z/', $code) !== 1) {
+        if (!is_string($code) || strlen($code) > 120 || preg_match('/\A[a-z][a-z0-9_.-]*\z/', $code) !== 1) {
             throw new \RuntimeException("Invalid permission code in module: {$module}");
         }
         if (!is_string($name) || $name === '' || !is_string($category) || $category === '') {
@@ -84,6 +160,16 @@ final class PermissionRegistry
             throw new \RuntimeException("Permission sort order must be an integer: {$module}");
         }
 
-        return ['code' => $code, 'name' => $name, 'category' => $category, 'sort_order' => $sortOrder];
+        if ($delegation !== 'delegable' && $delegation !== 'restricted') {
+            throw new \RuntimeException("Invalid permission delegation in module: {$module}");
+        }
+        $prefix = explode('.', $code, 2)[0];
+        if ((isset(self::OWNERS[$prefix]) && self::OWNERS[$prefix] !== $module)
+            || (!$system && !str_starts_with($code, strtolower($module) . '.'))
+        ) {
+            throw new \RuntimeException("Reserved permission namespace: {$prefix}");
+        }
+
+        return ['code' => $code, 'name' => $name, 'category' => $category, 'sort_order' => $sortOrder, 'delegation' => $delegation];
     }
 }

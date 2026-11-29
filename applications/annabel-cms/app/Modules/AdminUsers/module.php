@@ -16,9 +16,11 @@ return [
         ['code' => 'users.create', 'name' => 'Create users', 'category' => 'Users', 'sort_order' => 310],
         ['code' => 'users.update', 'name' => 'Update users', 'category' => 'Users', 'sort_order' => 320],
         ['code' => 'users.delete', 'name' => 'Delete users', 'category' => 'Users', 'sort_order' => 330],
+        ['code' => 'users.roles.manage', 'name' => 'Manage user role memberships', 'category' => 'Users', 'sort_order' => 340],
+        ['code' => 'roles.permissions.manage', 'name' => 'Manage role permissions', 'category' => 'Roles', 'sort_order' => 440],
         ['code' => 'roles.view', 'name' => 'View roles', 'category' => 'Roles', 'sort_order' => 400],
         ['code' => 'roles.create', 'name' => 'Create roles', 'category' => 'Roles', 'sort_order' => 410],
-        ['code' => 'roles.update', 'name' => 'Update roles and permissions', 'category' => 'Roles', 'sort_order' => 420],
+        ['code' => 'roles.update', 'name' => 'Update roles', 'category' => 'Roles', 'sort_order' => 420],
         ['code' => 'roles.delete', 'name' => 'Delete roles', 'category' => 'Roles', 'sort_order' => 430],
     ],
     'admin' => [

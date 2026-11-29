@@ -17,8 +17,8 @@ Every directory under `applications/annabel-cms/app/Modules` must contain a
 lifecycle:
 
 1. Discover modules, load their PHP manifests, and validate the returned data.
-2. Apply explicit exclusions and, when registry state is available, filter
-   non-system modules by their installation and enabled state.
+2. Apply explicit exclusions and admit non-system modules with a verified
+   enabled installation record.
 3. Resolve and sort dependencies.
 4. Register database paths and view namespaces.
 5. Register service providers and routes.
@@ -46,6 +46,7 @@ return [
             'name' => 'Manage examples',
             'category' => 'Examples',
             'sort_order' => 100,
+            'delegation' => 'delegable',
         ],
     ],
 ];
@@ -67,10 +68,14 @@ and are declared in its manifest. Role assignments store the stable permission
 code, so installing a module does not require editing or synchronizing a
 central Auth catalog.
 
-Use `AuthorizationInterface::allows($user, $ability, $subject)` for both global
-and object-level checks. A module that owns an object policy registers it from
-its service provider; controllers and middleware must not invoke policies or
-inspect roles directly. The `admin` role is the system-wide superuser bypass.
+Use `AuthorizationInterface::allows($user, $ability, $subject)` for global and
+object-level checks. A module that owns an object policy registers it through
+`PolicyRegistrarInterface`. CMS Auth resolves the reserved system role and
+applies target and grant rules inside transactions. Admin routes require
+`admin.access` along with their operation permission.
+
+See [CMS authorization and privilege delegation](cms/authorization.md) for the
+approved S1 model, module permission declarations, recovery, and the upgrade path.
 
 ## Frontend Assets
 

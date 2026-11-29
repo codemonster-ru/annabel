@@ -7,7 +7,7 @@ use Codemonster\Cms\Modules\Admin\Services\AdminShellRenderer;
 use Codemonster\Cms\Modules\Admin\Services\RememberCookieResponseFactory;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
-use Codemonster\Cms\Modules\Auth\Models\User;
+use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
 use Codemonster\Cms\Modules\Auth\Services\PasswordResetTokenService;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
@@ -22,6 +22,7 @@ class AdminPasswordResetController
         private AuthorizationInterface $authorization,
         private AdminShellRenderer $renderer,
         private PasswordResetTokenService $tokens,
+        private AccountCredentials $credentials,
         private AdminPasswordResetMailer $mailer,
         private RememberCookieResponseFactory $rememberCookies,
         private Validator $validator,
@@ -66,17 +67,10 @@ class AdminPasswordResetController
             'email' => 'required|email',
         ]);
 
-        $user = $this->findAdminUserByEmail($validated['email']);
-
-        if ($user !== null) {
-            $token = $this->tokens->issue($user, self::PASSWORD_RESET_TTL_SECONDS);
-
-            try {
-                $this->mailer->send($user, $token, $request);
-            } catch (\Throwable $e) {
-                $this->tokens->deleteForUser((int) $user->id);
-
-                throw $e;
+        if ($this->mailer->available()) {
+            $reset = $this->credentials->issueReset($validated['email'], self::PASSWORD_RESET_TTL_SECONDS);
+            if ($reset !== null) {
+                $this->mailer->send($reset['user'], $reset['token']);
             }
         }
 
@@ -97,27 +91,7 @@ class AdminPasswordResetController
             'password_confirmation' => 'required',
         ]);
 
-        $record = $this->tokens->validRecord($validated['token']);
-
-        if ($record === null) {
-            return $this->invalidTokenResponse();
-        }
-
-        $user = User::find($record['user_id']);
-
-        if (!$user instanceof User || $this->authorization->denies($user, 'admin.access')) {
-            $this->tokens->deleteForUser((int) ($record['user_id'] ?? 0));
-
-            return $this->invalidTokenResponse();
-        }
-
-        transaction(function () use ($user, $validated): void {
-            $user->password = password_hash($validated['password'], PASSWORD_DEFAULT);
-            $user->remember_token = null;
-            $user->save();
-
-            $this->tokens->deleteForUser((int) $user->id);
-        });
+        $this->credentials->recoverOrdinary($validated['token'], $validated['password']);
 
         return $this->rememberCookies->withoutRememberToken($this->json([
             'message' => 'Password updated successfully.',
@@ -138,27 +112,6 @@ class AdminPasswordResetController
         }
 
         return Response::redirect('/admin');
-    }
-
-    private function findAdminUserByEmail(string $email): ?User
-    {
-        $user = User::findByEmail($email);
-
-        if (!$user instanceof User || $this->authorization->denies($user, 'admin.access')) {
-            return null;
-        }
-
-        return $user;
-    }
-
-    private function invalidTokenResponse(): Response
-    {
-        return $this->json([
-            'message' => 'The password reset link is invalid or has expired.',
-            'errors' => [
-                'token' => ['The password reset link is invalid or has expired.'],
-            ],
-        ], 422);
     }
 
     /**

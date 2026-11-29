@@ -60,7 +60,8 @@ body {
 }
 
 .app-page-header__actions {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-inline-size: 0;
 }
 
 .app-dropdown {
@@ -516,11 +517,23 @@ code {
 }
 
 @media (max-width: 640px) {
+  .app-page-header {
+    flex-wrap: wrap;
+    gap: var(--cm-space-4);
+  }
+
+  .app-page-header__actions {
+    flex-basis: 100%;
+  }
+
+  .admin-layout__page-actions {
+    justify-content: flex-start;
+  }
+
   .auth-form__actions {
     align-items: flex-start;
     flex-direction: column;
   }
-
 }
 
 @media (prefers-reduced-motion: reduce) {

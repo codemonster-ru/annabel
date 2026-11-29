@@ -117,9 +117,11 @@ class ApplicationBootTest extends TestCase
         self::assertInstanceOf(AuthenticatorInterface::class, $app->make(AuthenticatorInterface::class));
         self::assertInstanceOf(UserSessionInterface::class, $app->make(UserSessionInterface::class));
         $permissions = $app->make(PermissionRegistry::class)->all();
-        self::assertCount(23, $permissions);
+        self::assertCount(25, $permissions);
         self::assertContains('pages.publish', array_column($permissions, 'code'));
         self::assertContains('roles.update', array_column($permissions, 'code'));
+        self::assertContains('roles.permissions.manage', array_column($permissions, 'code'));
+        self::assertContains('users.roles.manage', array_column($permissions, 'code'));
         self::assertInstanceOf(AdminScreenRendererInterface::class, $app->make(AdminScreenRendererInterface::class));
         self::assertInstanceOf(SiteSettings::class, $app->make(SiteSettings::class));
     }

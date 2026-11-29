@@ -47,11 +47,15 @@ const rows = ref([]); const role = ref(emptyRole()); const permissions = ref([])
 const page = ref(1); const pageSize = ref(10); const totalRows = ref(0); const csrfToken = ref('');
 const loading = ref(true); const saving = ref(false); const deleting = ref(false); const preferencesSaving = ref(false);
 const deleteCandidate = ref(null);
-const error = ref(''); const success = ref(''); const errors = ref({});
+const error = ref('');
+const mutationStatus = ref(0); const success = ref(''); const errors = ref({});
 const activeTab = ref('general');
 const activeFromMax = computed(() => shiftLocalDateTime(role.value.active_until, -1));
 const activeUntilMin = computed(() => shiftLocalDateTime(role.value.active_from, 1));
-const can = (permission) => props.user?.roles?.includes('admin') || props.user?.permissions?.includes(permission);
+const can = (permission) => props.user?.permissions?.includes(permission);
+const canSave = computed(() => !editing.value || (Boolean(role.value.id) && !role.value.system
+  && (role.value.edit_metadata || role.value.edit_permissions)));
+const canEdit = computed(() => can('roles.update') || can('roles.permissions.manage'));
 const permissionGroups = computed(() => {
   const groups = new Map();
   permissions.value.forEach((permission) => {
@@ -77,6 +81,8 @@ function roleFromPayload(value) {
   return {
     ...emptyRole(),
     ...value,
+    stored_active_from: value?.active_from,
+    stored_active_until: value?.active_until,
     active_from: toLocalDateTimeValue(value?.active_from),
     active_until: toLocalDateTimeValue(value?.active_until),
   };
@@ -118,42 +124,57 @@ function editRole(value) { window.location.assign(`/admin/roles/${value.id}/edit
 function newRole() { window.location.assign('/admin/roles/create'); }
 function backToRoles() { window.location.assign('/admin/roles'); }
 async function saveRole() {
-  if (saving.value) return; saving.value = true; error.value = ''; success.value = ''; errors.value = {};
-  const body = new FormData(); body.append('_token', csrfToken.value); body.append('name', role.value.name); body.append('code', role.value.code); body.append('description', role.value.description || ''); body.append('is_active', role.value.is_active ? '1' : '0'); body.append('active_from', localDateTimeValueToIso(role.value.active_from) ?? role.value.active_from); body.append('active_until', localDateTimeValueToIso(role.value.active_until) ?? role.value.active_until); body.append('sort_order', String(role.value.sort_order ?? 1)); body.append('permissions', JSON.stringify(permissions.value.filter((permission) => permission.selected).map((permission) => permission.code)));
+  if (loading.value || saving.value || !canSave.value) return; saving.value = true; mutationStatus.value = 0; error.value = ''; success.value = ''; errors.value = {};
+  const body = new FormData(); body.append('_token', csrfToken.value); body.append('name', role.value.name); body.append('code', role.value.code); body.append('description', role.value.description || ''); body.append('is_active', role.value.is_active ? '1' : '0'); body.append('active_from', localDateTimeValueToIso(role.value.active_from, role.value.stored_active_from) ?? role.value.active_from); body.append('active_until', localDateTimeValueToIso(role.value.active_until, role.value.stored_active_until) ?? role.value.active_until); body.append('sort_order', String(role.value.sort_order ?? 1)); body.append('access_revision', role.value.access_revision || 0);
+  if (editing.value && permissions.value.some((permission) => !permission.locked)) {
+    body.append('permissions', JSON.stringify(permissions.value.filter((permission) => permission.selected).map((permission) => permission.code)));
+  }
   const endpoint = editing.value ? `/admin/roles/data/${role.value.id}` : '/admin/roles/data';
   try {
     const response = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin' }); const payload = await response.json().catch(() => ({}));
-    if (!response.ok) { if (response.status === 422) errors.value = payload.errors || {}; throw new Error(payload.message || 'Unable to save role.'); }
+    if (!response.ok) {
+      mutationStatus.value = response.status;
+      if (response.status === 422) errors.value = payload.errors || {};
+      throw new Error(payload.message || 'Unable to save role.');
+    }
     role.value = roleFromPayload(payload.role || {}); permissions.value = Array.isArray(payload.permissions) ? payload.permissions : permissions.value; success.value = payload.message || 'Role saved successfully.'; if (!editing.value) window.location.assign('/admin/roles');
   } catch (exception) { error.value = exception instanceof Error ? exception.message : 'Unable to save role.'; } finally { saving.value = false; }
 }
 async function deleteRole(value) {
   if (!value?.id || deleting.value) return; deleting.value = true;
-  const body = new FormData(); body.append('_token', csrfToken.value);
+  const body = new FormData(); body.append('_token', csrfToken.value); body.append('access_revision', value.access_revision);
   try { const response = await fetch(`/admin/roles/data/${value.id}/delete`, { method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin' }); const payload = await response.json().catch(() => ({})); if (!response.ok) throw new Error(payload.message || 'Unable to delete role.'); window.location.assign('/admin/roles'); }
   catch (exception) { error.value = exception instanceof Error ? exception.message : 'Unable to delete role.'; } finally { deleting.value = false; }
 }
+function reloadCurrentPage() {
+  window.location.reload();
+}
+
 watch([page, pageSize], loadRoles); onMounted(() => (formMode.value ? (editId.value ? loadRole() : loadPermissionOptions()) : loadRoles()));
 </script>
 
 <template>
   <div class="roles-screen">
     <AppConfirmDialog :open="Boolean(deleteCandidate)" title="Delete role?" :description="deleteCandidate ? `The role “${deleteCandidate.name}” will be deleted.` : ''" confirm-label="Delete" confirm-variant="danger" :loading="deleting" :disabled="deleting" :close-on-confirm="false" @update:open="deleteCandidate = $event ? deleteCandidate : null" @confirm="deleteRole(deleteCandidate)" />
-    <Teleport v-if="formMode" to="#admin-page-actions"><CmButton type="submit" form="roles-role-form" :loading="saving" :disabled="loading || deleting">{{ saving ? 'Saving...' : 'Save role' }}</CmButton><CmButton variant="secondary" :disabled="saving || deleting" @click="backToRoles">Back</CmButton></Teleport>
+    <Teleport v-if="formMode" to="#admin-page-actions"><CmButton type="submit" form="roles-role-form" :loading="saving" :disabled="loading || deleting || !canSave">{{ saving ? 'Saving...' : 'Save role' }}</CmButton><CmButton variant="secondary" :disabled="saving || deleting" @click="backToRoles">Back</CmButton></Teleport>
     <Teleport v-else-if="can('roles.create')" to="#admin-page-actions"><CmButton variant="primary" :disabled="loading || saving" @click="newRole">New role</CmButton></Teleport>
-    <CmAlert v-if="error" tone="danger" title="Roles">{{ error }}</CmAlert><CmAlert v-if="success" tone="success" title="Roles">{{ success }}</CmAlert>
+    <CmAlert v-if="error" tone="danger" title="Roles">
+      {{ error }}
+      <a v-if="mutationStatus === 401" href="/admin/login">Sign in again</a>
+      <CmButton v-if="mutationStatus === 409" variant="secondary" @click="reloadCurrentPage">Reload role</CmButton>
+    </CmAlert><CmAlert v-if="success" tone="success" title="Roles">{{ success }}</CmAlert>
     <div v-if="!formMode" class="roles-screen__list">
       <AppDataTable :columns="columns" :visible-column-keys="visibleColumns" :rows="rows" row-key="id" striped column-dividers :loading="loading" pagination :page="page" :page-size="pageSize" :total-rows="totalRows" empty-text="No roles found" @update:page="page = $event" @update:page-size="pageSize = $event">
         <template #header-actions><AppDataTableColumnChooser :columns="columns" :model-value="visibleColumns" :required-column-keys="['actions']" :disabled="preferencesSaving" @update:model-value="saveColumnPreferences" /></template>
-        <template #cell-actions="{ row }"><AppDropdown v-if="can('roles.update') || can('roles.delete')" placement="bottom-start"><template #trigger><AppIconButton :icon="bars" variant="ghost" size="sm" aria-label="Actions" title="Actions" :disabled="deleting" /></template><AppMenu><AppMenuItem v-if="can('roles.update')" label="Edit" :icon="pencil" @select="editRole(row)" /><AppMenuItem v-if="can('roles.delete')" label="Delete" :icon="trash" tone="danger" @select="deleteCandidate = row" /></AppMenu></AppDropdown></template>
-        <template #cell-name="{ value, row }"><a v-if="can('roles.update')" class="roles-screen__role-link" :href="`/admin/roles/${row.id}/edit`">{{ value }}</a><span v-else>{{ value }}</span></template>
+        <template #cell-actions="{ row }"><AppDropdown v-if="canEdit || (!row.system && can('roles.delete'))" placement="bottom-start"><template #trigger><AppIconButton :icon="bars" variant="ghost" size="sm" aria-label="Actions" title="Actions" :disabled="deleting" /></template><AppMenu><AppMenuItem v-if="canEdit" label="Edit" :icon="pencil" @select="editRole(row)" /><AppMenuItem v-if="!row.system && can('roles.delete')" label="Delete" :icon="trash" tone="danger" @select="deleteCandidate = row" /></AppMenu></AppDropdown></template>
+        <template #cell-name="{ value, row }"><a v-if="canEdit" class="roles-screen__role-link" :href="`/admin/roles/${row.id}/edit`">{{ value }}</a><span v-else>{{ value }}</span></template>
         <template #cell-code="{ value }">{{ value }}</template>
         <template #cell-is_active="{ value }"><span :class="['roles-screen__status', { 'roles-screen__status--active': value }]">{{ value ? 'Yes' : 'No' }}</span></template>
         <template #cell-sort_order="{ value }">{{ value }}</template>
         <template #cell-created_at="{ value }">{{ formatDateTime(value) }}</template><template #cell-updated_at="{ value }">{{ formatDateTime(value) }}</template>
       </AppDataTable>
     </div>
-    <form id="roles-role-form" v-else class="roles-screen__form" novalidate @submit.prevent="saveRole"><CmCard><CmTabs v-model="activeTab" :items="roleFormTabs"><template #panel="{ activeValue }"><AppFormLayout v-if="activeValue === 'general'" mode="responsive" label-width="minmax(14rem, 25%)"><CmField class="roles-screen__active-field" label="Active"><template #default="{ controlId }"><CmCheckbox :id="controlId" v-model="role.is_active" :disabled="saving" /></template></CmField><CmField class="roles-screen__activity-field" label="Active from" :error="firstError('active_from')"><template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="role.active_from" type="datetime-local" :max="activeFromMax" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" /></template></CmField><CmField class="roles-screen__activity-field" label="Active until" :error="firstError('active_until')"><template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="role.active_until" type="datetime-local" :min="activeUntilMin" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" /></template></CmField><CmField label="Name" :error="firstError('name')" required><template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="role.name" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" required /></template></CmField><CmField label="Code" :error="firstError('code')" required><template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="role.code" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" required /></template></CmField><CmField label="Description" :error="firstError('description')"><template #default="{ controlId, describedBy, invalid }"><CmTextarea :id="controlId" v-model="role.description" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" maxlength="255" /></template></CmField><CmField label="Sort order" :error="firstError('sort_order')"><template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="role.sort_order" type="number" min="1" max="1000000" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" /></template></CmField></AppFormLayout><div v-else-if="activeValue === 'permissions'" class="roles-screen__permissions"><CmAlert v-if="permissions.some((permission) => permission.locked)" tone="info" title="System administrator">The Admin role always has every permission.</CmAlert><p v-if="firstError('permissions')" class="roles-screen__permissions-error">{{ firstError('permissions') }}</p><div class="roles-screen__permission-grid"><AppGroupBox v-for="permissionGroup in permissionGroups" :key="permissionGroup.category" class="roles-screen__permission-group" :title="permissionGroup.category"><div class="roles-screen__permission-list"><CmCheckbox v-for="permission in permissionGroup.items" :key="permission.code" v-model="permission.selected" :label="permission.name" :disabled="saving || permission.locked" /></div></AppGroupBox></div></div></template></CmTabs></CmCard></form>
+    <form id="roles-role-form" v-else class="roles-screen__form" novalidate @submit.prevent="saveRole"><CmCard><CmTabs v-model="activeTab" :items="roleFormTabs"><template #panel="{ activeValue }"><AppFormLayout v-if="activeValue === 'general'" mode="responsive" label-width="minmax(14rem, 25%)"><CmField class="roles-screen__active-field" label="Active"><template #default="{ controlId }"><CmCheckbox :id="controlId" v-model="role.is_active" :disabled="saving || role.system || (editing && !role.edit_activity)" /></template></CmField><CmField class="roles-screen__activity-field" label="Active from" :error="firstError('active_from')"><template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="role.active_from" type="datetime-local" :max="activeFromMax" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.system || (editing && !role.edit_activity)" /></template></CmField><CmField class="roles-screen__activity-field" label="Active until" :error="firstError('active_until')"><template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="role.active_until" type="datetime-local" :min="activeUntilMin" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.system || (editing && !role.edit_activity)" /></template></CmField><CmField label="Name" :error="firstError('name')" required><template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="role.name" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.system || (editing && !role.edit_metadata)" required /></template></CmField><CmField label="Code" :error="firstError('code')" required><template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="role.code" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.system || (editing && !role.edit_metadata)" required /></template></CmField><CmField label="Description" :error="firstError('description')"><template #default="{ controlId, describedBy, invalid }"><CmTextarea :id="controlId" v-model="role.description" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.system || (editing && !role.edit_metadata)" maxlength="255" /></template></CmField><CmField label="Sort order" :error="firstError('sort_order')"><template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="role.sort_order" type="number" min="0" max="1000000" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.system || (editing && !role.edit_metadata)" /></template></CmField></AppFormLayout><div v-else-if="activeValue === 'permissions'" class="roles-screen__permissions"><CmAlert v-if="role.system" tone="info" title="System administrator">The Admin role always has every permission.</CmAlert><p v-if="firstError('permissions')" class="roles-screen__permissions-error">{{ firstError('permissions') }}</p><div class="roles-screen__permission-grid"><AppGroupBox v-for="permissionGroup in permissionGroups" :key="permissionGroup.category" class="roles-screen__permission-group" :title="permissionGroup.category"><div class="roles-screen__permission-list"><CmCheckbox v-for="permission in permissionGroup.items" :key="permission.code" v-model="permission.selected" :label="permission.name" :disabled="saving || !editing || permission.locked" /></div></AppGroupBox></div></div></template></CmTabs></CmCard></form>
   </div>
 </template>
 

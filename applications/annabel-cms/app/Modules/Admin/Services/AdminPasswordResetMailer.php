@@ -3,7 +3,6 @@
 namespace Codemonster\Cms\Modules\Admin\Services;
 
 use Codemonster\Cms\Modules\Auth\Models\User;
-use Codemonster\Http\Request;
 use Codemonster\Mail\Contracts\MailerInterface;
 use Codemonster\Mail\Message;
 
@@ -14,14 +13,20 @@ class AdminPasswordResetMailer
     ) {
     }
 
-    public function send(User $user, string $token, Request $request): void
+    public function available(): bool
+    {
+        $origin = config('cms.password_reset_origin');
+
+        return is_string($origin) && preg_match('~^https://[a-z0-9.-]+(?::[0-9]{1,5})?$~iD', $origin) === 1;
+    }
+
+    public function send(User $user, string $token): void
     {
         $fromAddress = (string) config('mail.from.address', 'hello@example.com');
         $fromName = (string) config('mail.from.name', 'Annabel');
         $url = sprintf(
-            '%s://%s/admin/reset-password?token=%s',
-            $request->scheme(),
-            $request->host(),
+            '%s/admin/reset-password?token=%s',
+            (string) config('cms.password_reset_origin'),
             rawurlencode($token),
         );
 

@@ -44,10 +44,13 @@ const userFormTabs = [
   { value: 'general', label: 'General' },
   { value: 'roles', label: 'Roles' },
 ];
-const emptyUser = () => ({ id: null, username: '', email: '', password: '', password_confirmation: '', is_active: true, active_from: '', active_until: '' });
+const emptyUser = () => ({ id: null, username: '', email: '', is_active: true, active_from: '', active_until: '' });
 const roleFromPayload = (value) => ({
   ...value,
   selected: Boolean(value?.selected),
+  stored_selected: Boolean(value?.selected),
+  stored_active_from: value?.active_from,
+  stored_active_until: value?.active_until,
   active_from: toLocalDateTimeValue(value?.active_from),
   active_until: toLocalDateTimeValue(value?.active_until),
 });
@@ -59,6 +62,10 @@ const editing = computed(() => editId.value !== null);
 const rows = ref([]);
 const user = ref(emptyUser());
 const roles = ref([]);
+const actions = ref({});
+const temporaryPassword = ref('');
+const temporaryConfirmation = ref('');
+const credentialAction = ref('');
 const visibleColumns = ref(columns.map((column) => column.key));
 const page = ref(1);
 const pageSize = ref(10);
@@ -70,12 +77,18 @@ const deleting = ref(false);
 const deleteCandidate = ref(null);
 const preferencesSaving = ref(false);
 const error = ref('');
+const mutationStatus = ref(0);
 const success = ref('');
 const errors = ref({});
 const activeTab = ref('general');
 const activeFromMax = computed(() => shiftLocalDateTime(user.value.active_until, -1));
 const activeUntilMin = computed(() => shiftLocalDateTime(user.value.active_from, 1));
-const can = (permission) => props.user?.roles?.includes('admin') || props.user?.permissions?.includes(permission);
+const can = (permission) => props.user?.permissions?.includes(permission);
+const canSave = computed(() => !editing.value || (Boolean(user.value.id)
+  && (actions.value.edit_identity || actions.value.edit_status || roles.value.some((role) => !role.locked))));
+const canChangeSystemMembership = computed(() => actions.value.superadministrator
+  || (!user.value.temporary_password && user.value.is_active && !user.value.active_from && !user.value.active_until));
+const canEdit = computed(() => can('users.update') || can('users.roles.manage'));
 
 function firstError(field) {
   const messages = errors.value[field];
@@ -97,6 +110,8 @@ function userFromPayload(value) {
   return {
     ...emptyUser(),
     ...value,
+    stored_active_from: value?.active_from,
+    stored_active_until: value?.active_until,
     active_from: toLocalDateTimeValue(value?.active_from),
     active_until: toLocalDateTimeValue(value?.active_until),
   };
@@ -138,6 +153,7 @@ async function loadUser() {
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.message || 'Unable to load user.');
     user.value = userFromPayload(payload.user || {});
+    actions.value = payload.actions || {};
     roles.value = Array.isArray(payload.roles) ? payload.roles.map(roleFromPayload) : [];
     csrfToken.value = payload.csrf_token || '';
   } catch (exception) {
@@ -195,8 +211,9 @@ function backToUsers() {
 }
 
 async function saveUser() {
-  if (saving.value) return;
+  if (loading.value || saving.value || !canSave.value) return;
   saving.value = true;
+  mutationStatus.value = 0;
   error.value = '';
   success.value = '';
   errors.value = {};
@@ -204,22 +221,30 @@ async function saveUser() {
   body.append('_token', csrfToken.value);
   body.append('username', user.value.username);
   body.append('email', user.value.email);
-  body.append('password', user.value.password);
-  body.append('password_confirmation', user.value.password_confirmation);
+  body.append('access_revision', user.value.access_revision || 0);
   body.append('is_active', user.value.is_active ? '1' : '0');
-  body.append('active_from', localDateTimeValueToIso(user.value.active_from) ?? user.value.active_from);
-  body.append('active_until', localDateTimeValueToIso(user.value.active_until) ?? user.value.active_until);
-  body.append('roles', JSON.stringify(roles.value.filter((role) => role.selected).map((role) => ({
-    id: role.id,
-    active_from: localDateTimeValueToIso(role.active_from) ?? role.active_from,
-    active_until: localDateTimeValueToIso(role.active_until) ?? role.active_until,
-  }))));
+  body.append('active_from', localDateTimeValueToIso(user.value.active_from, user.value.stored_active_from) ?? user.value.active_from);
+  body.append('active_until', localDateTimeValueToIso(user.value.active_until, user.value.stored_active_until) ?? user.value.active_until);
+  const hasMembershipChanges = roles.value.some((role) => !role.locked && (
+    role.selected !== role.stored_selected || (role.selected && (
+      role.active_from !== toLocalDateTimeValue(role.stored_active_from)
+      || role.active_until !== toLocalDateTimeValue(role.stored_active_until)
+    ))
+  ));
+  if (editing.value && hasMembershipChanges) {
+    body.append('roles', JSON.stringify(roles.value.filter((role) => role.selected).map((role) => ({
+      id: role.id,
+      active_from: localDateTimeValueToIso(role.active_from, role.stored_active_from) ?? role.active_from,
+      active_until: localDateTimeValueToIso(role.active_until, role.stored_active_until) ?? role.active_until,
+    }))));
+  }
   const endpoint = editing.value ? `/admin/users/data/${user.value.id}` : '/admin/users/data';
 
   try {
     const response = await fetch(endpoint, { method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin' });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
+      mutationStatus.value = response.status;
       if (response.status === 422) {
         errors.value = payload.errors || {};
         if (Object.keys(errors.value).some((field) => field === 'roles' || field.startsWith('roles.'))) activeTab.value = 'roles';
@@ -227,9 +252,12 @@ async function saveUser() {
       throw new Error(payload.message || 'Unable to save user.');
     }
     user.value = userFromPayload(payload.user || {});
+    actions.value = payload.actions || {};
     roles.value = Array.isArray(payload.roles) ? payload.roles.map(roleFromPayload) : roles.value;
     success.value = payload.message || 'User saved successfully.';
-    if (!editing.value) window.location.assign('/admin/users');
+    if (!editing.value) {
+      window.location.assign(actions.value.temporary_password ? `/admin/users/${user.value.id}/edit` : '/admin/users');
+    }
   } catch (exception) {
     error.value = exception instanceof Error ? exception.message : 'Unable to save user.';
   } finally {
@@ -242,6 +270,7 @@ async function deleteUser(value) {
   deleting.value = true;
   const body = new FormData();
   body.append('_token', csrfToken.value);
+  body.append('access_revision', value.access_revision);
   try {
     const response = await fetch(`/admin/users/data/${value.id}/delete`, { method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin' });
     const payload = await response.json().catch(() => ({}));
@@ -254,12 +283,72 @@ async function deleteUser(value) {
   }
 }
 
+function closeCredentialAction() {
+  credentialAction.value = '';
+  temporaryPassword.value = '';
+  temporaryConfirmation.value = '';
+}
+
+async function updateCredentials() {
+  if (saving.value) return;
+  saving.value = true;
+  mutationStatus.value = 0;
+  error.value = '';
+  const action = credentialAction.value;
+  const body = new FormData();
+  body.append('_token', csrfToken.value);
+  body.append('access_revision', user.value.access_revision);
+  if (action === 'temporary-password') {
+    body.append('password', temporaryPassword.value);
+    body.append('password_confirmation', temporaryConfirmation.value);
+  } else {
+    body.append('grant', actions.value.superadministrator ? '0' : '1');
+  }
+  closeCredentialAction();
+
+  try {
+    const response = await fetch(`/admin/users/data/${user.value.id}/${action}`, {
+      method: 'POST', headers: { Accept: 'application/json' }, body, credentials: 'same-origin',
+    });
+    const payload = await response.json();
+    if (!response.ok) {
+      mutationStatus.value = response.status;
+      throw new Error(payload.message || 'Unable to update access.');
+    }
+    await loadUser();
+    success.value = payload.message;
+  } catch (exception) {
+    error.value = exception instanceof Error ? exception.message : 'Unable to update access.';
+  } finally {
+    saving.value = false;
+  }
+}
+
+function reloadCurrentPage() {
+  window.location.reload();
+}
+
 watch([page, pageSize], loadUsers);
 onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()) : loadUsers()));
 </script>
 
 <template>
   <div class="users-screen">
+    <AppConfirmDialog
+      :open="Boolean(credentialAction)"
+      :title="credentialAction === 'temporary-password' ? 'Set a temporary password' : 'Change superadministrator membership'"
+      :description="credentialAction === 'temporary-password' ? 'The user must choose a new password before using protected features.' : 'This changes system access and signs the user out.'"
+      :disabled="credentialAction === 'temporary-password' && (!temporaryPassword || temporaryPassword !== temporaryConfirmation)"
+      @update:open="!$event && closeCredentialAction()"
+      @confirm="updateCredentials"
+    >
+      <template v-if="credentialAction === 'temporary-password'">
+        <label for="temporary-password">Temporary password</label>
+        <AppInput id="temporary-password" v-model="temporaryPassword" type="password" autocomplete="new-password" />
+        <label for="confirm-temporary-password">Confirm temporary password</label>
+        <AppInput id="confirm-temporary-password" v-model="temporaryConfirmation" type="password" autocomplete="new-password" />
+      </template>
+    </AppConfirmDialog>
     <AppConfirmDialog
       :open="Boolean(deleteCandidate)"
       title="Delete user?"
@@ -273,7 +362,11 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
       @confirm="deleteUser(deleteCandidate)"
     />
     <Teleport v-if="formMode" to="#admin-page-actions">
-      <CmButton type="submit" form="users-user-form" :loading="saving" :disabled="loading || deleting">{{ saving ? 'Saving...' : 'Save user' }}</CmButton>
+      <CmButton type="submit" form="users-user-form" :loading="saving" :disabled="loading || deleting || !canSave">{{ saving ? 'Saving...' : 'Save user' }}</CmButton>
+      <CmButton v-if="actions.temporary_password" variant="secondary" :disabled="saving" @click="credentialAction = 'temporary-password'">Set temporary password</CmButton>
+      <CmButton v-if="actions.manage_superadministrator" variant="secondary" :disabled="saving || !canChangeSystemMembership" @click="credentialAction = 'superadministrator'">
+        {{ actions.superadministrator ? 'Revoke superadministrator' : 'Grant superadministrator' }}
+      </CmButton>
       <CmButton variant="secondary" :disabled="saving || deleting" @click="backToUsers">Back</CmButton>
     </Teleport>
     <Teleport v-else-if="can('users.create')" to="#admin-page-actions">
@@ -282,6 +375,8 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
 
     <CmAlert v-if="error" tone="danger" title="Users">
       {{ error }}
+      <a v-if="mutationStatus === 401" href="/admin/login">Sign in again</a>
+      <CmButton v-if="mutationStatus === 409" variant="secondary" @click="reloadCurrentPage">Reload user</CmButton>
     </CmAlert>
     <CmAlert v-if="success" tone="success" title="Users">
       {{ success }}
@@ -314,18 +409,18 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
           />
         </template>
         <template #cell-actions="{ row }">
-          <AppDropdown v-if="can('users.update') || can('users.delete')" placement="bottom-start">
+          <AppDropdown v-if="canEdit || row.actions?.delete" placement="bottom-start">
             <template #trigger>
               <AppIconButton :icon="bars" variant="ghost" size="sm" :aria-label="`Actions for ${row.username}`" :title="`Actions for ${row.username}`" />
             </template>
             <AppMenu>
-              <AppMenuItem v-if="can('users.update')" label="Edit" :icon="pencil" @select="editUser(row)" />
-              <AppMenuItem v-if="can('users.delete')" label="Delete" :icon="trash" tone="danger" @select="deleteCandidate = row" />
+              <AppMenuItem v-if="canEdit" label="Edit" :icon="pencil" @select="editUser(row)" />
+              <AppMenuItem v-if="row.actions?.delete" label="Delete" :icon="trash" tone="danger" @select="deleteCandidate = row" />
             </AppMenu>
           </AppDropdown>
         </template>
         <template #cell-username="{ row }">
-          <a v-if="can('users.update')" class="users-screen__user-link" :href="`/admin/users/${row.id}/edit`">{{ row.username }}</a>
+          <a v-if="canEdit" class="users-screen__user-link" :href="`/admin/users/${row.id}/edit`">{{ row.username }}</a>
           <span v-else>{{ row.username }}</span>
         </template>
         <template #cell-is_active="{ value }">
@@ -342,32 +437,27 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
           <template #panel="{ activeValue }">
             <AppFormLayout v-if="activeValue === 'general'" mode="responsive" label-width="minmax(14rem, 25%)">
           <CmField class="users-screen__active-field" label="Active">
-            <template #default="{ controlId }"><CmCheckbox :id="controlId" v-model="user.is_active" :disabled="saving" /></template>
+            <template #default="{ controlId }"><CmCheckbox :id="controlId" v-model="user.is_active" :disabled="saving || (editing && (!actions.edit_status))" /></template>
           </CmField>
           <CmField class="users-screen__activity-field" label="Active from" :error="firstError('active_from')">
-            <template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="user.active_from" type="datetime-local" :max="activeFromMax" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" /></template>
+            <template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="user.active_from" type="datetime-local" :max="activeFromMax" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || (editing && (!actions.edit_status || actions.superadministrator))" /></template>
           </CmField>
           <CmField class="users-screen__activity-field" label="Active until" :error="firstError('active_until')">
-            <template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="user.active_until" type="datetime-local" :min="activeUntilMin" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" /></template>
+            <template #default="{ controlId, describedBy, invalid }"><AppInput :id="controlId" v-model="user.active_until" type="datetime-local" :min="activeUntilMin" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || (editing && (!actions.edit_status || actions.superadministrator))" /></template>
           </CmField>
           <CmField label="Username" :error="firstError('username')" required>
-            <template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="user.username" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" required /></template>
+            <template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="user.username" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || (editing && (!actions.edit_identity))" required /></template>
           </CmField>
           <CmField label="Email" :error="firstError('email')" required>
-            <template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="user.email" type="email" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" required /></template>
+            <template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="user.email" type="email" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || (editing && (!actions.edit_identity))" required /></template>
           </CmField>
-          <CmField label="New password" :error="firstError('password')" :required="!editing">
-            <template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="user.password" type="password" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" :required="!editing" /></template>
-          </CmField>
-          <CmField label="Confirm new password" :error="firstError('password_confirmation')" :required="!editing">
-            <template #default="{ controlId, describedBy, invalid }"><CmInput :id="controlId" v-model="user.password_confirmation" type="password" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" :required="!editing" /></template>
-          </CmField>
+          <p v-if="user.temporary_password">Password setup pending.</p>
             </AppFormLayout>
             <div v-else-if="activeValue === 'roles'" class="users-screen__roles">
               <CmAlert v-if="firstError('roles')" tone="danger" title="Roles">{{ firstError('roles') }}</CmAlert>
               <AppDataTable :columns="roleColumns" :rows="roles" row-key="id" striped column-dividers empty-text="No roles available">
                 <template #cell-selected="{ row: role }">
-                  <CmCheckbox v-model="role.selected" :aria-label="`Select role ${role.name}`" :disabled="saving" />
+                  <CmCheckbox v-model="role.selected" :aria-label="`Select role ${role.name}`" :disabled="saving || role.locked" />
                 </template>
                 <template #cell-id="{ value }">
                   <span class="users-screen__role-id">{{ value }}</span>
@@ -382,13 +472,13 @@ onMounted(() => (formMode.value ? (editId.value ? loadUser() : loadRoleOptions()
                   <div class="users-screen__role-period">
                     <CmField :error="firstError(`roles.${role.id}.active_from`)">
                       <template #default="{ controlId, describedBy, invalid }">
-                        <AppInput :id="controlId" v-model="role.active_from" type="datetime-local" :max="membershipStartMax(role)" aria-label="Membership starts at" size="sm" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || !role.selected" />
+                        <AppInput :id="controlId" v-model="role.active_from" type="datetime-local" :max="membershipStartMax(role)" aria-label="Membership starts at" size="sm" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.locked || !role.selected" />
                       </template>
                     </CmField>
                     <span class="users-screen__role-period-separator" aria-hidden="true">—</span>
                     <CmField :error="firstError(`roles.${role.id}.active_until`)">
                       <template #default="{ controlId, describedBy, invalid }">
-                        <AppInput :id="controlId" v-model="role.active_until" type="datetime-local" :min="membershipEndMin(role)" aria-label="Membership ends at" size="sm" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || !role.selected" />
+                        <AppInput :id="controlId" v-model="role.active_until" type="datetime-local" :min="membershipEndMin(role)" aria-label="Membership ends at" size="sm" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving || role.locked || !role.selected" />
                       </template>
                     </CmField>
                   </div>

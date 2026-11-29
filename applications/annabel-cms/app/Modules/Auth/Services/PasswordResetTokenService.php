@@ -19,16 +19,15 @@ class PasswordResetTokenService
         $now = DateTime::now($this->clock, 'UTC');
         $expiresAt = $now->addSeconds($ttlSeconds);
 
-        transaction(function () use ($user, $token, $now, $expiresAt): void {
-            $this->deleteForUser((int) $user->id);
+        $this->deleteForUser((int) $user->id);
 
-            db()->table('password_reset_tokens')->insert([
-                'user_id' => $user->id,
-                'token_hash' => hash('sha256', $token),
-                'expires_at' => $expiresAt->format(DateTime::DATABASE_FORMAT),
-                'created_at' => $now->format(DateTime::DATABASE_FORMAT),
-            ]);
-        });
+        db()->table('password_reset_tokens')->insert([
+            'user_id' => $user->id,
+            'auth_version' => $user->auth_version,
+            'token_hash' => hash('sha256', $token),
+            'expires_at' => $expiresAt->format(DateTime::DATABASE_FORMAT),
+            'created_at' => $now->format(DateTime::DATABASE_FORMAT),
+        ]);
 
         return $token;
     }

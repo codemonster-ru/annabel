@@ -29,27 +29,38 @@ class CmsInstaller
      * @param array<string, mixed> $database
      * @param array{username: string, email: string, password: string} $admin
      */
-    public function install(array $database, array $admin): void
+    public function install(#[\SensitiveParameter] array $database, #[\SensitiveParameter] array $admin): void
     {
-        $this->env->write([
-            'DB_HOST' => $database['host'],
-            'DB_PORT' => $database['port'],
-            'DB_DATABASE' => $database['database'],
-            'DB_USERNAME' => $database['username'],
-            'DB_PASSWORD' => $database['password'],
-        ]);
-
-        $this->withRuntimeDatabase($database, function () use ($admin): void {
-            $connection = app(ConnectionInterface::class);
-
-            $this->runMigrations($connection);
-            $this->runSeeds($connection);
-            $this->admins->create($admin);
-        });
-
-        $this->state->markInstalled([
-            'admin_email' => $admin['email'],
-        ]);
+        $path = $this->state->path();
+        $directory = dirname($path);
+        if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
+            throw new \RuntimeException('Unable to prepare the installation directory.');
+        }
+        $lock = fopen($path . '.lock', 'c');
+        if ($lock === false) {
+            throw new \RuntimeException('Unable to open the installation lock.');
+        }
+        try {
+            if (!flock($lock, LOCK_EX | LOCK_NB) || is_file($path)) {
+                throw new \RuntimeException('Setup is already running or requires operator recovery.');
+            }
+            $this->withRuntimeDatabase($database, function () use ($admin): void {
+                $connection = app(ConnectionInterface::class);
+                $this->runMigrations($connection);
+                $this->runSeeds($connection);
+                $this->admins->create($admin);
+            });
+            $this->env->write([
+                'DB_HOST' => $database['host'],
+                'DB_PORT' => $database['port'],
+                'DB_DATABASE' => $database['database'],
+                'DB_USERNAME' => $database['username'],
+                'DB_PASSWORD' => $database['password'],
+            ]);
+            $this->state->markInstalled(['admin_email' => $admin['email']]);
+        } finally {
+            fclose($lock);
+        }
     }
 
     /**

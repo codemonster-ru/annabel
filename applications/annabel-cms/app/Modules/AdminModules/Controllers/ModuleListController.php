@@ -2,7 +2,11 @@
 
 namespace Codemonster\Cms\Modules\AdminModules\Controllers;
 
+use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
+use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
+use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
+use Codemonster\Cms\Modules\Auth\Services\AccessAdministration;
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Core\Services\ModuleActivationManager;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
@@ -25,6 +29,8 @@ class ModuleListController
         private ModuleActivationManager $activation,
         private ModuleInstaller $installer,
         private ModuleUpdater $updater,
+        private UserSessionInterface $users,
+        private AccessAdministration $access,
     ) {
     }
 
@@ -88,9 +94,9 @@ class ModuleListController
         ]);
     }
 
-    public function enable(string $name): Response
+    public function enable(Request $request, string $name): Response
     {
-        return $this->changeState($name, true);
+        return $this->changeState($name, true, $request->input('restore_permissions') === '1');
     }
 
     public function disable(string $name): Response
@@ -110,24 +116,41 @@ class ModuleListController
 
     public function update(string $name): Response
     {
+        if (config('cms.module_schema_maintenance') === true) {
+            $module = $this->modules->availableDefinitions()[$name] ?? null;
+            if ($module === null || !$this->updater->canUpdate($module, $this->installations->records() ?? [])) {
+                throw new HttpException(422, 'The module cannot be updated.');
+            }
+        }
+        $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'update');
         try {
             $this->updater->update($name);
         } catch (\RuntimeException $exception) {
+            if ($exception instanceof HttpException) {
+                throw $exception;
+            }
+
             return Response::json(['message' => $exception->getMessage()], 422);
         }
 
         return Response::json(['message' => 'Module updated successfully.']);
     }
 
-    private function changeState(string $name, bool $enabled): Response
+    private function changeState(string $name, bool $enabled, bool $restoreGrants = false): Response
     {
         try {
-            if ($enabled) {
-                $this->activation->enable($name);
-            } else {
-                $this->activation->disable($name);
-            }
+            $this->access->changeModuleState(
+                $this->actor(),
+                $name,
+                $enabled ? 'enable' : 'disable',
+                $restoreGrants,
+                $enabled ? fn () => $this->activation->enable($name) : fn () => $this->activation->disable($name),
+            );
         } catch (\RuntimeException $exception) {
+            if ($exception instanceof HttpException) {
+                throw $exception;
+            }
+
             return Response::json(['message' => $exception->getMessage()], 422);
         }
 
@@ -140,17 +163,39 @@ class ModuleListController
     {
         try {
             if ($installed) {
+                if (config('cms.module_schema_maintenance') === true) {
+                    $module = $this->modules->availableDefinitions()[$name] ?? null;
+                    if ($module === null || !$this->installer->canInstall($module, $this->installations->states() ?? [])) {
+                        throw new HttpException(422, 'The module cannot be installed.');
+                    }
+                }
+                $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'install');
                 $this->installer->install($name);
             } else {
-                $this->installer->uninstall($name);
+                $this->access->changeModuleState(
+                    $this->actor(),
+                    $name,
+                    'uninstall',
+                    false,
+                    fn () => $this->installer->uninstall($name),
+                );
             }
         } catch (\RuntimeException $exception) {
+            if ($exception instanceof HttpException) {
+                throw $exception;
+            }
+
             return Response::json(['message' => $exception->getMessage()], 422);
         }
 
         return Response::json([
             'message' => sprintf('Module %s successfully.', $installed ? 'installed' : 'uninstalled'),
         ]);
+    }
+
+    private function actor(): AuthenticatedUser
+    {
+        return $this->users->current(true) ?? throw new HttpException(401);
     }
 
     private function positiveInteger(mixed $value, int $default): int

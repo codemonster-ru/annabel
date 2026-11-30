@@ -14,6 +14,7 @@ use Codemonster\Razor\RazorEngine;
 use Codemonster\Razor\RenderLimits;
 use Codemonster\View\Locator\DefaultLocator;
 use FilesystemIterator;
+use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -172,6 +173,54 @@ final class BoundedRenderingTest extends TestCase
         $data['inner'] = new RenderLimits(4, 5, 10);
         self::assertSame('aggregate', $this->limit('outer', new RenderLimits(4, 5, 7), $data)->limit);
         self::assertSame('1234', $this->engine->renderBounded('outer', new RenderLimits(4, 5, 8), $data));
+    }
+
+    public function testCatchingNestedFailureCannotClearAnExceededOuterBudget(): void
+    {
+        $this->template('leaf', '123456');
+        $this->template('outer', <<<'RAZOR'
+<?php
+echo 'p';
+try {
+    $engine->renderBounded('leaf', $inner);
+} catch (\Codemonster\Razor\Exceptions\RazorException) {
+    $probe->caught = true;
+}
+echo 'ok';
+RAZOR);
+        $this->template('recovery', '123456');
+        $inner = new RenderLimits(100, 100, 100);
+
+        ob_start();
+        try {
+            echo 'caller';
+            $level = ob_get_level();
+            foreach (['buffer' => new RenderLimits(10, 5, 100), 'aggregate' => new RenderLimits(10, 100, 6)] as $kind => $outer) {
+                $probe = (object) ['caught' => false];
+                $error = $this->limit('outer', $outer, ['engine' => $this->engine, 'inner' => $inner, 'probe' => $probe]);
+
+                self::assertTrue($probe->caught);
+                self::assertSame($kind, $error->limit);
+                self::assertSame($kind === 'buffer' ? $outer->bufferBytes : $outer->aggregateBytes, $error->maxBytes);
+                self::assertSame($level, ob_get_level());
+                self::assertSame('caller', ob_get_contents());
+                self::assertSame('123456', $this->engine->renderBounded('recovery', new RenderLimits(6, 6, 6)));
+            }
+        } finally {
+            ob_end_clean();
+        }
+    }
+
+    public function testRejectsInvalidRenderLimits(): void
+    {
+        foreach ([[-1, 1, 1], [0, 0, 1], [0, -1, 1], [0, 1, 0], [0, 1, -1]] as [$final, $buffer, $aggregate]) {
+            try {
+                new RenderLimits($final, $buffer, $aggregate);
+                self::fail('Expected invalid byte limits to be rejected.');
+            } catch (InvalidArgumentException $error) {
+                self::assertSame('Razor final bytes must be nonnegative, and capture limits must be positive.', $error->getMessage());
+            }
+        }
     }
 
     public function testOrdinaryExceptionClosesNestedBuffersAndPreservesCauseAndSource(): void

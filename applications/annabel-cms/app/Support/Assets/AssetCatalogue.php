@@ -11,6 +11,8 @@ final readonly class AssetCatalogue
         public string $generation,
         public AssetScope $scope,
         public array $entries,
+        public ?string $themeRegistry,
+        public int $policy,
     ) {
     }
 
@@ -49,10 +51,13 @@ final readonly class AssetCatalogue
      *
      * @return array<string, mixed>
      */
-    public static function slice(string $generation, AssetScope $scope, array $records): array
+    public static function slice(string $generation, AssetScope $scope, array $records, ?string $themeRegistry = null): array
     {
-        $data = ['schema' => AssetRules::SCHEMA, 'policy' => AssetRules::POLICY,
+        $data = ['schema' => AssetRules::SCHEMA, 'policy' => $themeRegistry === null ? AssetRules::POLICY : AssetRules::THEME_POLICY,
             'generation' => $generation, 'scope' => $scope->value, 'entries' => $records];
+        if ($themeRegistry !== null && $scope === AssetScope::Public) {
+            $data['theme_registry'] = $themeRegistry;
+        }
 
         return $data + ['digest' => hash('sha256', AssetRules::encode($data))];
     }
@@ -62,11 +67,15 @@ final readonly class AssetCatalogue
     {
         $digest = $data['digest'] ?? null;
         unset($data['digest']);
+        $policy = $data['policy'] ?? null;
+        $themeRegistry = $data['theme_registry'] ?? null;
         if (!AssetRules::validDigest($digest) || !is_string($digest)
             || !hash_equals($digest, hash('sha256', AssetRules::encode($data)))
             || !AssetRules::validDigest($generation)
             || ($data['schema'] ?? null) !== AssetRules::SCHEMA
-            || ($data['policy'] ?? null) !== AssetRules::POLICY
+            || !in_array($policy, [AssetRules::POLICY, AssetRules::THEME_POLICY], true)
+            || ($policy === AssetRules::THEME_POLICY && $scope === AssetScope::Public
+                ? !AssetRules::validDigest($themeRegistry) : array_key_exists('theme_registry', $data))
             || ($data['generation'] ?? null) !== $generation
             || ($data['scope'] ?? null) !== $scope->value
             || !is_array($data['entries'] ?? null) || !array_is_list($data['entries'])
@@ -80,6 +89,9 @@ final readonly class AssetCatalogue
                 throw new AssetFailure('asset_definition_invalid');
             }
             $entry = AssetEntry::read($record, $scope);
+            if ($policy === AssetRules::POLICY && str_starts_with($entry->owner, 'theme/')) {
+                throw new AssetFailure('asset_theme_policy_required');
+            }
             if (isset($entries[$entry->id])) {
                 throw new AssetFailure('asset_id_duplicate ' . $entry->id);
             }
@@ -96,6 +108,6 @@ final readonly class AssetCatalogue
             $entries[$entry->id] = $entry;
         }
 
-        return new self($generation, $scope, $entries);
+        return new self($generation, $scope, $entries, $themeRegistry, $policy);
     }
 }

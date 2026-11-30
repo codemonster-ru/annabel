@@ -150,38 +150,7 @@ final class ModuleManifest
     /** @return array<string, mixed> */
     public static function json(string $path): array
     {
-        $json = @file_get_contents($path, length: 131073);
-        if ($json === false || strlen($json) > 131072 || !str_starts_with(ltrim($json), '{')) {
-            throw new RuntimeException('invalid_metadata_file');
-        }
-
-        try {
-            $data = json_decode($json, true, 20, JSON_THROW_ON_ERROR);
-        } catch (\JsonException $error) {
-            throw new RuntimeException('invalid_metadata_json', previous: $error);
-        }
-
-        // JSON decoding alone silently accepts duplicate object keys.
-        if (preg_match_all('/"(?:[^"\\\\]|\\\\.)*"|[{}\[\]:,]/s', $json, $tokens) === false) {
-            throw new RuntimeException('invalid_metadata_json');
-        }
-        $stack = [];
-        foreach ($tokens[0] as $index => $token) {
-            if ($token === '{' || $token === '[') {
-                $stack[] = [];
-            } elseif ($token === '}' || $token === ']') {
-                array_pop($stack);
-            } elseif (($tokens[0][$index + 1] ?? null) === ':' && $token[0] === '"') {
-                $key = json_decode($token, true, flags: JSON_THROW_ON_ERROR);
-                $depth = array_key_last($stack);
-                if (isset($stack[$depth][$key])) {
-                    throw new RuntimeException('duplicate_metadata_key');
-                }
-                $stack[$depth][$key] = true;
-            }
-        }
-
-        return $data;
+        return \Codemonster\Cms\Support\StrictJson::read($path, 131072, 19, associative: true);
     }
 
     public static function className(string $name): bool

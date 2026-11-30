@@ -5,9 +5,11 @@ namespace Codemonster\Cms\Modules\Setup\Services;
 use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Support\Assets\AssetRenderer;
+use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\Assets\AssetScope;
 use Codemonster\Cms\Support\Assets\ViteAssetManifest;
+use Codemonster\Cms\Support\Installation\SetupFailure;
 
 class SetupAssetManager
 {
@@ -26,6 +28,19 @@ class SetupAssetManager
         return $this->runtime->configured()
             ? $this->runtime->tags(AssetScope::Setup, 'system/setup:entry')
             : AssetRenderer::legacyVite($this->entrypoints());
+    }
+
+    public function themeGeneration(): ?string
+    {
+        if (!$this->runtime->configured()) {
+            return null;
+        }
+        $catalogue = $this->runtime->catalogue(AssetScope::Setup);
+        if ($catalogue->policy !== AssetRules::THEME_POLICY) {
+            throw new SetupFailure('theme_generation_required', 503);
+        }
+
+        return $catalogue->generation;
     }
 
     /**

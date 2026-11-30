@@ -1,0 +1,25 @@
+[data-theme-id="example/fieldnotes"] {
+    --fieldnotes-rule: var(--cm-color-background-canvas);
+    background: var(--cm-color-background-canvas);
+    color: var(--cm-color-text-primary);
+}
+
+[data-theme-id="example/fieldnotes"][data-palette="muted"] {
+    --fieldnotes-rule: var(--cm-color-border-default);
+}
+
+[data-theme-id="example/fieldnotes"] .fieldnotes-inner {
+    min-inline-size: 0;
+    max-inline-size: min(70ch, 100%);
+    margin-inline: auto;
+    padding: var(--cm-space-6);
+    overflow-wrap: anywhere;
+}
+
+[data-theme-id="example/fieldnotes"] .fieldnotes-header {
+    border-block-end: 1px solid var(--fieldnotes-rule);
+}
+
+[data-theme-id="example/fieldnotes"] .fieldnotes-text {
+    white-space: pre-line;
+}

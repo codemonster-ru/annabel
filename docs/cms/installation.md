@@ -359,6 +359,11 @@ Purge any managed shared delivery cache and record the incident. Previously
 issued URLs become unavailable from the origin. Publish and activate a
 verified replacement under maintenance.
 
+## Bind the public theme generation
+
+Follow the [theme operator guide](theme-operations.md) for exact admission,
+generation reconciliation, optional Preview and rollback with new writes.
+
 ## Verify readiness before reopening ingress
 
 Keep ingress in maintenance after activating the matching generation and
@@ -375,6 +380,9 @@ Time the smoke after PHP-FPM listens. Record asset publication, HTTPS
 activation and the FPM restart separately. Full-cold FPM qualification
 uses a separate series with a cold OPcache. See the
 [local performance budgets](asset-management-standard.md#performance-qualification).
+For a Stage 6 deployment, use the Stage 6 local limits and record
+replacement-worker, fully cold and post-readiness samples separately.
+Qualify the intended commercial topology on its own evidence.
 
 ## Qualify the asset origin on the deployment host
 

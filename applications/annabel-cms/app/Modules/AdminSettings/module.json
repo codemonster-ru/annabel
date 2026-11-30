@@ -21,6 +21,32 @@
             "name": "Update site settings",
             "category": "Settings",
             "sort_order": 510
+        },
+        {
+            "code": "themes.view",
+            "name": "View themes",
+            "category": "Appearance",
+            "sort_order": 520,
+            "delegation": "delegable"
+        },
+        {
+            "code": "themes.settings.update",
+            "name": "Update theme settings",
+            "category": "Appearance",
+            "sort_order": 530,
+            "delegation": "delegable"
+        },
+        {
+            "code": "themes.preview",
+            "name": "Preview themes",
+            "category": "Appearance",
+            "sort_order": 540
+        },
+        {
+            "code": "themes.activate",
+            "name": "Activate themes",
+            "category": "Appearance",
+            "sort_order": 550
         }
     ],
     "admin": {
@@ -31,6 +57,20 @@
                 "label": "General",
                 "href": "/admin/settings/general",
                 "permission": "settings.view",
+                "order": 50
+            },
+            {
+                "id": "appearance",
+                "label": "Appearance",
+                "icon": "paintBrush",
+                "order": 45
+            },
+            {
+                "id": "admin.appearance.themes",
+                "parent": "appearance",
+                "label": "Themes",
+                "href": "/admin/settings/themes",
+                "permission": "themes.view",
                 "order": 50
             }
         ]

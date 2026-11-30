@@ -40,6 +40,16 @@ class ApplicationBootTest extends TestCase
 
         self::assertSame([
             [
+                'value' => 'appearance',
+                'label' => 'Appearance',
+                'leadingIcon' => 'paintBrush',
+                'children' => [[
+                    'value' => 'admin.appearance.themes',
+                    'label' => 'Themes',
+                    'href' => '/admin/settings/themes',
+                ]],
+            ],
+            [
                 'value' => 'dashboard',
                 'label' => 'Dashboard',
                 'leadingIcon' => 'house',
@@ -117,7 +127,7 @@ class ApplicationBootTest extends TestCase
         self::assertInstanceOf(AuthenticatorInterface::class, $app->make(AuthenticatorInterface::class));
         self::assertInstanceOf(UserSessionInterface::class, $app->make(UserSessionInterface::class));
         $permissions = $app->make(PermissionRegistry::class)->all();
-        self::assertCount(25, $permissions);
+        self::assertCount(29, $permissions);
         self::assertContains('pages.publish', array_column($permissions, 'code'));
         self::assertContains('roles.update', array_column($permissions, 'code'));
         self::assertContains('roles.permissions.manage', array_column($permissions, 'code'));

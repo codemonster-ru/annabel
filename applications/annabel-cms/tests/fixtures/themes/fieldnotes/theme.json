@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "example/fieldnotes",
+  "name": "Fieldnotes",
+  "description": "A public editorial theme.",
+  "version": "1.1.0",
+  "author": "Annabel reference",
+  "license": "MIT",
+  "compatibility": { "cmsThemeApi": 1, "uiRazor": "2.0.0" },
+  "requires": ["ui.vanilla-forms"],
+  "templates": {
+    "root": "views",
+    "layout": "layouts/main.razor.php",
+    "home": "pages/home.razor.php",
+    "page": "pages/article.razor.php",
+    "notFound": "errors/not-found.razor.php"
+  },
+  "assets": { "manifest": "assets/manifest.json" },
+  "settings": { "schema": "settings.schema.json" },
+  "localization": {
+    "defaultLocale": "en",
+    "catalogues": { "en": "locales/en.json", "ru": "locales/ru.json" }
+  }
+}

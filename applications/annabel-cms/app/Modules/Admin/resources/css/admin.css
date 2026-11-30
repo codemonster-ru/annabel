@@ -37,8 +37,15 @@ body {
 
 .app-confirm-dialog__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--cm-space-3);
+}
+
+.app-confirm-dialog__actions > .cm-button {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .app-page-header {
@@ -271,6 +278,16 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.auth-footer > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.auth-footer .cm-link,
+.auth-footer .cm-link > span {
+  display: inline;
 }
 
 .admin-layout .auth-footer {

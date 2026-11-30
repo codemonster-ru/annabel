@@ -1,0 +1,25 @@
+[data-theme-id="annabel/system"] {
+    color: var(--cm-color-text-primary);
+    background: var(--cm-color-background-canvas);
+    font-family: var(--cm-font-family-base);
+}
+
+[data-theme-id="annabel/system"] body {
+    margin: 0;
+}
+
+.annabel-band {
+    display: block;
+    padding: var(--cm-space-4);
+    border-block-end: 1px solid var(--cm-color-border-default);
+    overflow-wrap: anywhere;
+}
+
+.annabel-main {
+    padding-block: var(--cm-space-8);
+    overflow-wrap: anywhere;
+}
+
+.cms-page__content {
+    white-space: pre-line;
+}

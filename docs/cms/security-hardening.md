@@ -58,6 +58,10 @@ eval allowances. Vue's supported geometry uses style attributes. Pages
 retains its strict style-attribute policy. Optional Public scripts and styles
 require exact active admission and explicit needs.
 
+Public themes extend the trusted template boundary. Follow
+[ANN-004](theme-standard.md) for exact artifact selection, private theme
+caches and the separate optional Preview origin.
+
 ## Ingress and sessions
 
 Set `CMS_ORIGIN` to the installed site's exact HTTPS origin with the port

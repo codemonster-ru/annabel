@@ -33,7 +33,7 @@ final class AuthorizationService implements AuthorizationInterface, PolicyRegist
             return false;
         }
 
-        if ($ability === 'modules.manage' && !$identity->superadministrator) {
+        if (in_array($ability, ['modules.manage', 'themes.preview', 'themes.activate'], true) && !$identity->superadministrator) {
             return false;
         }
 

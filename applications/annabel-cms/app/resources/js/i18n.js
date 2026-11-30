@@ -1,6 +1,6 @@
+import { boot } from './boot.js';
 import { catalog } from './catalog.js';
 
-const boot = globalThis.window?.__ANNABEL_CMS_ADMIN__ ?? globalThis.window?.__ANNABEL_CMS_SETUP__;
 export const locale = boot?.interfaceLocale === 'ru' ? 'ru' : 'en';
 const language = locale === 'ru' ? 1 : 0;
 const keysByEnglish = new Map(Object.entries(catalog).map(([key, messages]) => [messages[0], key]));

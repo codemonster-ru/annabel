@@ -33,6 +33,12 @@ final class ArtifactIntegrity
 
     public static function digest(string $root): string
     {
+        return hash('sha256', json_encode(self::inventory($root), JSON_THROW_ON_ERROR));
+    }
+
+    /** @return array<string, string> */
+    public static function inventory(string $root, int $maxEntries = 4096, int $maxDepth = PHP_INT_MAX, int $maxBytes = PHP_INT_MAX): array
+    {
         clearstatcache(true);
         $root = rtrim($root, '/');
         if (!is_dir($root) || is_link($root) || realpath($root) !== $root) {
@@ -46,19 +52,25 @@ final class ArtifactIntegrity
         foreach ($iterator as $entry) {
             $name = substr($entry->getPathname(), strlen($root) + 1);
             $key = strtolower($name);
-            if (isset($names[$key]) || count($entries) >= 4096
+            if (isset($names[$key]) || count($entries) >= $maxEntries || $iterator->getDepth() >= $maxDepth
                 || $entry->isLink() || (!$entry->isDir() && !$entry->isFile())
             ) {
                 throw new RuntimeException('invalid_artifact_tree');
             }
             $names[$key] = true;
             $path = self::path($root, $name, $entry->isDir());
+            if ($entry->isFile()) {
+                if ($entry->getSize() > $maxBytes) {
+                    throw new RuntimeException('artifact_size_limit');
+                }
+                $maxBytes -= $entry->getSize();
+            }
             $entries[$name] = $entry->isDir() ? 'dir' : (hash_file('sha256', $path)
                 ?: throw new RuntimeException('unreadable_artifact_entry'));
         }
         ksort($entries, SORT_STRING);
 
-        return hash('sha256', json_encode($entries, JSON_THROW_ON_ERROR));
+        return $entries;
     }
 
     private static function linked(string $file): bool

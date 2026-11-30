@@ -1,0 +1,14 @@
+{
+  "theme.name": "Полевые заметки",
+  "theme.description": "Тема для редакционного сайта.",
+  "nav.skip": "К содержимому",
+  "error.not-found": "Страница не найдена",
+  "home.about": "О сайте",
+  "home.about-open": "Скрыть сведения о сайте",
+  "home.about-closed": "Показать сведения о сайте",
+  "home.about-text": "Вы читаете сайт «{name}».",
+  "home.mark-read": "Отметить сведения как прочитанные",
+  "settings.palette": "Палитра",
+  "settings.show-announcement": "Показывать объявление",
+  "settings.announcement": "Объявление"
+}

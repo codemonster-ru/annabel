@@ -24,20 +24,33 @@ final class AssetRuntime
             || env('CMS_ASSET_STORE') !== null || env('CMS_ASSET_GENERATION') !== null;
     }
 
-    public function collector(AssetScope $scope): AssetCollector
+    public function catalogue(AssetScope $scope): AssetCatalogue
     {
         $store = env('CMS_ASSET_STORE');
         $generation = env('CMS_ASSET_GENERATION');
         if (!is_string($store) || !is_string($generation) || !AssetRules::validDigest($generation)) {
             throw new AssetFailure('asset_generation_configuration_invalid');
         }
-        $catalogue = AssetCatalogue::read($store, $generation, $scope);
+
+        return AssetCatalogue::read($store, $generation, $scope);
+    }
+
+    /** @param array<string,mixed>|null $theme */
+    public function collector(AssetScope $scope, ?array $theme = null, ?AssetCatalogue $catalogue = null): AssetCollector
+    {
+        $catalogue ??= $this->catalogue($scope);
+        if ($catalogue->scope !== $scope) {
+            throw new AssetFailure('asset_scope_mismatch');
+        }
         $owners = [];
         if ($scope === AssetScope::Public) {
             foreach ($this->modules->definitions() as $module) {
                 if (!$module->system && $module->digest !== null) {
                     $owners['module/' . strtolower($module->name)] = ['version' => $module->version, 'digest' => $module->digest];
                 }
+            }
+            if ($theme !== null && $catalogue->themeRegistry !== null) {
+                $owners['theme/' . $theme['id']] = ['version' => $theme['version'], 'digest' => $theme['digest']];
             }
         }
 

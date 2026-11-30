@@ -8,9 +8,11 @@ parameters:
         - bootstrap/app.php
         - config
         - public/index.php
+        - public/preview.php
         - phpstan-bootstrap.php
         - tests
     excludePaths:
         analyse:
             - app/Modules/Core/views (?)
+            - tests/fixtures/themes
     tmpDir: /tmp/annabel-cms-phpstan

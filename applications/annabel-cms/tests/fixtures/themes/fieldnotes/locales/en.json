@@ -1,0 +1,14 @@
+{
+  "theme.name": "Fieldnotes",
+  "theme.description": "A public editorial theme.",
+  "nav.skip": "Skip to content",
+  "error.not-found": "Page not found",
+  "home.about": "About this site",
+  "home.about-open": "Hide site details",
+  "home.about-closed": "Show site details",
+  "home.about-text": "You are reading {name}.",
+  "home.mark-read": "Mark these details as read",
+  "settings.palette": "Palette",
+  "settings.show-announcement": "Show announcement",
+  "settings.announcement": "Announcement"
+}

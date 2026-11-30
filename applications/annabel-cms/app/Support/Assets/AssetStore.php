@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Support\Assets;
 
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use Codemonster\Cms\Support\Themes\ThemeRegistry;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -24,15 +25,30 @@ final class AssetStore
         return AssetCatalogue::read($this->root, $generation, $scope);
     }
 
-    /** @param callable(string): array{files: array<string, array{sha256: string, mime: string, size: int}>, entries: list<array<string, mixed>>} $build */
-    public function publish(callable $build): string
+    /**
+     * @param callable(string): array{files: array<string, array{sha256: string, mime: string, size: int}>, entries: list<array<string, mixed>>} $build
+     * @param array<string,array<string,mixed>> $themes
+     */
+    public function publish(callable $build, array $themes = []): string
     {
-        return $this->locked(function () use ($build): string {
+        return $this->locked(function () use ($build, $themes): string {
             $this->provision();
             $stage = $this->root . '/staging/' . bin2hex(random_bytes(16));
             AssetPublisher::directory($stage);
             try {
                 $body = ['schema' => AssetRules::SCHEMA, 'policy' => AssetRules::POLICY] + $build($stage);
+                $snapshot = null;
+                if ($themes !== []) {
+                    $index = ['schemaVersion' => 1, 'themes' => $themes];
+                    $indexBytes = AssetRules::encode($index);
+                    if (strlen($indexBytes) > ThemeRegistry::INDEX_LIMIT) {
+                        throw new AssetFailure('asset_theme_registry_limit');
+                    }
+                    self::write($stage . '/themes.json', $index);
+                    $snapshot = hash('sha256', $indexBytes);
+                    $body['policy'] = AssetRules::THEME_POLICY;
+                    $body['theme_registry'] = $snapshot;
+                }
                 $encoded = AssetRules::encode($body);
                 if (strlen($encoded) > AssetRules::MAX_CATALOGUE - 100) {
                     throw new AssetFailure('asset_catalogue_limit');
@@ -40,7 +56,7 @@ final class AssetStore
                 $generation = hash('sha256', $encoded);
                 self::write($stage . '/catalogue.json', $body + ['digest' => $generation]);
                 foreach (AssetScope::cases() as $scope) {
-                    $slice = self::slice($body['entries'], $generation, $scope);
+                    $slice = self::slice($body['entries'], $generation, $scope, $snapshot);
                     $catalogue = AssetCatalogue::load($slice, $generation, $scope);
                     $collector = new AssetCollector($catalogue, publishing: true);
                     $collector->require(...array_keys($catalogue->entries));
@@ -204,11 +220,18 @@ final class AssetStore
         $data = AssetRules::read(ArtifactIntegrity::path($directory, 'catalogue.json'));
         $digest = $data['digest'] ?? null;
         unset($data['digest']);
+        $policy = $data['policy'] ?? null;
+        $snapshot = $data['theme_registry'] ?? null;
         if ($generation !== $digest || !hash_equals($generation, hash('sha256', AssetRules::encode($data)))
-            || ($data['schema'] ?? null) !== AssetRules::SCHEMA || ($data['policy'] ?? null) !== AssetRules::POLICY
+            || ($data['schema'] ?? null) !== AssetRules::SCHEMA
+            || !in_array($policy, [AssetRules::POLICY, AssetRules::THEME_POLICY], true)
+            || ($policy === AssetRules::THEME_POLICY ? !AssetRules::validDigest($snapshot) : array_key_exists('theme_registry', $data))
             || !is_array($data['files'] ?? null) || !is_array($data['entries'] ?? null)
             || !array_is_list($data['entries'])) {
             throw new AssetFailure('asset_catalogue_invalid');
+        }
+        if ($snapshot !== null) {
+            ThemeRegistry::readSnapshot($directory, $snapshot);
         }
         $public = ArtifactIntegrity::path($directory, 'public', true);
         if (AssetPublisher::allFiles($public) !== array_keys($data['files'])) {
@@ -220,7 +243,7 @@ final class AssetStore
             }
         }
         foreach (AssetScope::cases() as $scope) {
-            $expected = self::slice($data['entries'], $generation, $scope);
+            $expected = self::slice($data['entries'], $generation, $scope, $snapshot);
             $actual = AssetRules::read(ArtifactIntegrity::path($directory, $scope->value . '.json'));
             if ($actual !== $expected) {
                 throw new AssetFailure('asset_scope_slice_mismatch ' . $scope->value);
@@ -235,12 +258,12 @@ final class AssetStore
      *
      * @return array<string, mixed>
      */
-    private static function slice(array $entries, string $generation, AssetScope $scope): array
+    private static function slice(array $entries, string $generation, AssetScope $scope, ?string $snapshot): array
     {
         return AssetCatalogue::slice($generation, $scope, array_values(array_filter(
             $entries,
             static fn (array $entry): bool => ($entry['scope'] ?? null) === $scope->value,
-        )));
+        )), $snapshot);
     }
 
     private function generation(string $generation): string

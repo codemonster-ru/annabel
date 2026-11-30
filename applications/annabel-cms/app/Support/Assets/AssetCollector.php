@@ -57,7 +57,7 @@ final class AssetCollector
             throw new AssetFailure('asset_dependency_cycle ' . implode(' -> ', [...array_keys($visiting), $id]));
         }
         $entry = $this->catalogue->entries[$id] ?? throw new AssetFailure('asset_missing_or_wrong_scope ' . $id);
-        if (!$this->publishing && str_starts_with($entry->owner, 'module/')) {
+        if (!$this->publishing && (str_starts_with($entry->owner, 'module/') || str_starts_with($entry->owner, 'theme/'))) {
             $owner = $this->eligible[$entry->owner] ?? null;
             if ($owner === null || $owner['version'] !== $entry->version || !hash_equals($owner['digest'], $entry->artifact)) {
                 throw new AssetFailure('asset_owner_ineligible ' . $id);

@@ -4,6 +4,8 @@
 declare(strict_types=1);
 
 use Codemonster\Cms\Modules\Core\AdmissionCatalog;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Support\Themes\ThemeRegistry;
 use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetPublisher;
 use Codemonster\Cms\Support\Assets\AssetRules;
@@ -32,9 +34,14 @@ try {
     $store = new AssetStore($root);
     $generation = $argv[3] ?? '';
     $argument = $argv[4] ?? null;
+    $release = dirname(__DIR__);
+    if (in_array($operation, ['publish', 'check', 'activate', 'restore', 'retire', 'withdraw'], true)) {
+        $cmsOperationLock = new ModuleOperationLock($release, exclusive: true);
+    }
     switch ($operation) {
         case 'publish':
-            $release = dirname(__DIR__);
+            $cms = require $release . '/config/cms.php';
+            $themes = (new ThemeRegistry($release))->prepare($cms['version']);
             $digests = array_slice($argv, 3);
             $definitions = [];
             if ($digests !== []) {
@@ -49,7 +56,7 @@ try {
                     throw new AssetFailure('asset_publish_admission_invalid');
                 }
             }
-            echo (new AssetPublisher($release, $store))->publish($definitions), PHP_EOL;
+            echo (new AssetPublisher($release, $store))->publish($definitions, $themes), PHP_EOL;
             break;
         case 'check':
             $data = $store->check($generation);

@@ -21,7 +21,7 @@ final class RenderContext
     /** @var array<string, int> */
     private array $sectionLayers = [];
 
-    /** @var list<string> */
+    /** @var list<array{name: string, level: int, buffer: OutputBuffer|null}> */
     private array $sectionStack = [];
 
     private ?string $parent = null;
@@ -34,6 +34,7 @@ final class RenderContext
     public function __construct(
         private readonly Closure $renderer,
         private readonly ComponentResolverInterface $components,
+        private readonly ?RenderBudget $budget = null,
     ) {
     }
 
@@ -112,19 +113,24 @@ final class RenderContext
             throw new RazorException('A Razor section name must not be empty.');
         }
 
-        $this->sectionStack[] = $name;
-        ob_start();
+        $buffer = OutputBuffer::open($this->budget);
+        $this->sectionStack[] = ['name' => $name, 'level' => ob_get_level(), 'buffer' => $buffer];
     }
 
     public function endSection(): void
     {
-        $name = array_pop($this->sectionStack);
+        $section = array_pop($this->sectionStack);
 
-        if ($name === null) {
+        if ($section === null) {
             throw new RazorException('Unexpected @endsection without a matching @section.');
         }
 
-        $content = ob_get_clean();
+        $name = $section['name'];
+        try {
+            $content = OutputBuffer::close($section['buffer']);
+        } catch (Throwable $exception) {
+            throw RenderFailure::at($exception, "While rendering Razor section [{$name}].");
+        }
 
         if ($content === false) {
             throw new RazorException("Unable to capture Razor section [{$name}].");
@@ -135,6 +141,22 @@ final class RenderContext
         if ($existingLayer === null || $existingLayer === $this->layer) {
             $this->sections[$name] = $content;
             $this->sectionLayers[$name] = $this->layer;
+        }
+    }
+
+    public function budget(): ?RenderBudget
+    {
+        return $this->budget;
+    }
+
+    public function discardSectionsAbove(int $level): void
+    {
+        if ($this->budget === null) {
+            return;
+        }
+
+        while ($this->sectionStack !== [] && $this->sectionStack[array_key_last($this->sectionStack)]['level'] > $level) {
+            array_pop($this->sectionStack);
         }
     }
 
@@ -168,13 +190,15 @@ final class RenderContext
      */
     public function componentSlot(array $scope, Closure $renderer, string $name = 'default'): Closure
     {
-        return static function () use ($scope, $renderer, $name): RenderedHtml {
+        $budget = $this->budget;
+
+        return static function () use ($scope, $renderer, $name, $budget): RenderedHtml {
             $bufferLevel = ob_get_level();
-            ob_start();
 
             try {
+                $buffer = OutputBuffer::open($budget);
                 $renderer($scope);
-                $content = ob_get_clean();
+                $content = OutputBuffer::close($buffer);
 
                 if ($content === false) {
                     throw new RazorException('Unable to read rendered Razor component slot.');
@@ -182,9 +206,7 @@ final class RenderContext
 
                 return RenderedHtml::fromTrustedString($content);
             } catch (Throwable $exception) {
-                while (ob_get_level() > $bufferLevel) {
-                    ob_end_clean();
-                }
+                OutputBuffer::discardAbove($bufferLevel);
 
                 throw RenderFailure::at($exception, "While rendering Razor slot [{$name}].");
             }
@@ -197,6 +219,7 @@ final class RenderContext
      */
     public function renderComponent(string $tag, array $props, array $slots): RenderedHtml
     {
+        $this->budget?->check();
         $component = $this->components->resolve($tag);
 
         if ($component === null) {

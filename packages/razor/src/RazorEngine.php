@@ -6,8 +6,11 @@ namespace Codemonster\Razor;
 
 use Codemonster\Razor\Components\ComponentRegistry;
 use Codemonster\Razor\Components\Contracts\ComponentResolverInterface;
+use Codemonster\Razor\Exceptions\OutputLimitExceeded;
 use Codemonster\Razor\Exceptions\RazorException;
 use Codemonster\Razor\Internal\CompiledTemplate;
+use Codemonster\Razor\Internal\OutputBuffer;
+use Codemonster\Razor\Internal\RenderBudget;
 use Codemonster\Razor\Internal\RenderContext;
 use Codemonster\Razor\Internal\RenderFailure;
 use Codemonster\View\Contracts\SupportsInspectionInterface;
@@ -50,12 +53,25 @@ class RazorEngine implements EngineInterface, SupportsInspectionInterface
      */
     public function render(string $view, array $data = []): string
     {
+        return $this->renderView($view, $data);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function renderView(string $view, array $data): string
+    {
         $context = new RenderContext(
             fn (string $name, array $scope, RenderContext $runtime): string => $this->evaluate($name, $scope, $runtime),
             $this->components,
+            RenderBudget::current(),
         );
 
         return $context->render($view, $data);
+    }
+
+    /** @param array<string, mixed> $data */
+    public function renderBounded(string $view, RenderLimits $limits, array $data = []): string
+    {
+        return RenderBudget::run($limits, fn (): string => $this->renderView($view, $data));
     }
 
     public function getLocator(): LocatorInterface
@@ -87,12 +103,17 @@ class RazorEngine implements EngineInterface, SupportsInspectionInterface
         $__razorData = $data;
         extract($data, EXTR_SKIP);
         $bufferLevel = ob_get_level();
-        ob_start();
 
         try {
-            include $compiled;
-
-            $content = ob_get_clean();
+            if ($__razor->budget() === null) {
+                ob_start();
+                include $compiled;
+                $content = ob_get_clean();
+            } else {
+                $__razorOutput = OutputBuffer::open($__razor->budget());
+                include $compiled;
+                $content = OutputBuffer::close($__razorOutput);
+            }
 
             if ($content === false) {
                 throw new RazorException('Unable to read rendered Razor output for [' . $view . '].');
@@ -100,11 +121,10 @@ class RazorEngine implements EngineInterface, SupportsInspectionInterface
 
             return $content;
         } catch (Throwable $exception) {
-            while (ob_get_level() > $bufferLevel) {
-                ob_end_clean();
-            }
+            OutputBuffer::discardAbove($bufferLevel);
+            $__razor->discardSectionsAbove($bufferLevel);
 
-            $location = $this->diagnosticLocation($exception, $path, $compiled);
+            $location = $this->diagnosticLocation($exception, $path, $compiled, $__razor->budget());
 
             $action = $exception instanceof ParseError && $exception->getFile() === (realpath($compiled) ?: $compiled)
                 ? 'Unable to parse generated PHP for Razor view '
@@ -114,11 +134,20 @@ class RazorEngine implements EngineInterface, SupportsInspectionInterface
         }
     }
 
-    private function diagnosticLocation(Throwable $exception, string $source, string $compiled): string
+    private function diagnosticLocation(Throwable $exception, string $source, string $compiled, ?RenderBudget $budget): string
     {
         $source = realpath($source) ?: $source;
         $compiled = realpath($compiled) ?: $compiled;
         $cause = $exception instanceof RenderFailure ? ($exception->getPrevious() ?? $exception) : $exception;
+        if ($cause instanceof OutputLimitExceeded) {
+            $writeLine = $budget?->writeLine($compiled);
+            $lines = $writeLine === null ? null : CompiledTemplate::sourceLine($compiled, $writeLine);
+            if ($lines !== null) {
+                return $lines[0] === null
+                    ? ' near [' . $source . ':' . $lines[1] . ']'
+                    : ' at [' . $source . ':' . $lines[0] . ']';
+            }
+        }
         if ($cause->getFile() === $compiled) {
             $lines = CompiledTemplate::sourceLine($compiled, $cause->getLine());
             if ($lines !== null) {

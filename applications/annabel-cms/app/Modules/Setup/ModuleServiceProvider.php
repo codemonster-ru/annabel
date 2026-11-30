@@ -6,6 +6,7 @@ use Codemonster\Annabel\Providers\ServiceProvider;
 use Codemonster\Cms\Modules\Setup\Services\EnvironmentFile;
 use Codemonster\Cms\Modules\Setup\Services\SetupAssetManager;
 use Codemonster\Cms\Modules\Setup\Services\SystemRequirements;
+use Codemonster\Cms\Support\Assets\AssetRuntime;
 
 class ModuleServiceProvider extends ServiceProvider
 {
@@ -18,7 +19,7 @@ class ModuleServiceProvider extends ServiceProvider
 
         $this->app()->singleton(
             SetupAssetManager::class,
-            fn () => new SetupAssetManager($this->app()),
+            fn () => new SetupAssetManager($this->app(), $this->app()->make(AssetRuntime::class)),
         );
 
         $this->app()->singleton(

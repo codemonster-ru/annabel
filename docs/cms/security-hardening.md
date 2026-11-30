@@ -41,6 +41,23 @@ module routes retain their own response contracts. Enable a Vanilla controller
 on a public route only after qualifying its DOM and asset behavior with that
 route's CSP. [UI Razor CSP matrix](https://github.com/codemonster-ru/ui-razor/blob/f9ae6da64dc62b2311b52b4670575cb851320ec9/docs/csp.md)
 
+### Asset generations
+
+On PHP-FPM a release pins `CMS_ASSET_STORE` and `CMS_ASSET_GENERATION`.
+The FPM identity must be able to read the generation and must be denied
+writes to the store, its parents, and its private catalogue slices. The
+static alias exposes only the generation's public files. Protect the
+staging and withdrawn roots, deny dot paths, and route missing static
+requests to a static 404. The operator checks every file before activation.
+A failed operator integrity check removes serving readiness and the affected
+shell returns a controlled 503.
+
+Admin and Setup use an inert HTML-safe JSON boot node and external script
+entries. Their script policy permits same-origin scripts without inline or
+eval allowances. Vue's supported geometry uses style attributes. Pages
+retains its strict style-attribute policy. Optional Public scripts and styles
+require exact active admission and explicit needs.
+
 ## Ingress and sessions
 
 Set `CMS_ORIGIN` to the installed site's exact HTTPS origin with the port

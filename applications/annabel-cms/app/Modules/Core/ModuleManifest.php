@@ -3,6 +3,8 @@
 namespace Codemonster\Cms\Modules\Core;
 
 use Codemonster\Cms\Modules\Auth\Services\PermissionRegistry;
+
+use Codemonster\Cms\Support\Assets\AssetRules;
 use RuntimeException;
 
 final class ModuleManifest
@@ -87,9 +89,20 @@ final class ModuleManifest
             $namespace = 'Codemonster\\Cms\\Modules\\' . $name;
         } elseif (!is_string($namespace) || !self::className($namespace) || !str_contains($namespace, '\\')
             || !str_starts_with($namespace, 'AnnabelExtension\\')
-            || !isset($data['source']) || isset($data['routes']) || ($data['assets'] ?? []) !== []
+            || !isset($data['source']) || isset($data['routes'])
         ) {
             throw new RuntimeException('unsupported_optional_module_entry');
+        }
+        $assets = $data['assets'] ?? [];
+        if (!$system && $assets !== []) {
+            $descriptor = $assets['manifest'] ?? null;
+            if (array_diff(array_keys($assets), ['schema_version', 'manifest'])
+                || ($assets['schema_version'] ?? null) !== 1 || !is_string($descriptor)
+                || !preg_match('~\Aassets/[a-zA-Z0-9][A-Za-z0-9_.-]*\.json\z~D', $descriptor)
+                || !AssetRules::validId('module/' . strtolower($name) . ':asset')) {
+                throw new RuntimeException('invalid_optional_asset_descriptor');
+            }
+            ArtifactIntegrity::path($root, $descriptor);
         }
         $provider = $data['provider'] ?? null;
         if ($provider !== null) {
@@ -122,7 +135,7 @@ final class ModuleManifest
             views: $data['views'] ?? null,
             migrations: $data['migrations'] ?? null,
             seeds: $data['seeds'] ?? null,
-            assets: $data['assets'] ?? [],
+            assets: $assets,
             metadata: array_intersect_key($data, array_flip(['permissions', 'admin', 'server_routes'])),
             author: $author,
             system: $system,

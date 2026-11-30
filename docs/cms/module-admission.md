@@ -30,13 +30,28 @@ supported SDK and compatibility policy.
 | server_routes, views | The optional server route list names the HTTP method, relative literal route path, name, controller class, action and permission where required. Paths are placed under /extensions/ID. Views are registered under the lowercase ID with the slash encoded as two hyphens. |
 | permissions, admin | The permission namespace follows the same ID encoding as views. Delegation defaults to restricted. Admin navigation links use an owned GET route and its permission. |
 | migrations, seeds | Relative directories for the separately authorized schema operation. The runtime exposes the bundled migration and seed paths to generic CMS CLI commands. |
-| author, assets | Author labels are inert metadata. Bundled Vite assets belong to the CMS release. The optional profile supports server contributions. |
+| author, assets | Author labels are inert metadata. Bundled Vite assets belong to the CMS release. The optional profile supports server contributions and the internal Public asset descriptor below. |
 
 Unknown top-level fields, duplicate JSON keys, invalid paths, reserved IDs, and
 unsupported entrypoints fail validation. An optional package has no authority
 to select the system profile. Legacy PHP manifests are handled as unsupported
 inventory rather than evaluated. Build the Admin and Setup bundles from the
 trusted CMS source. Admin explicitly imports its bundled feature descriptors.
+
+### Optional Public assets
+
+The internal opt-in is `"assets": {"schema_version": 1, "manifest": "assets/manifest.json"}`.
+The descriptor and every declared file belong to the exact admitted tree.
+It contains `schema_version`, a path-keyed `files` object containing `mime`
+and `sha256`, and an ordered `entries` list containing `name`, `file`,
+`kind`, `requires` and optional `versions` or stylesheet `media`.
+Paths are relative to the descriptor directory. Every delivered file must be
+listed. Shared CodeMonster UI entries may be named explicitly. A dependency
+may assert the exact version. Module routes and trusted views explicitly
+require their IDs on each response. Publishing an owner does not enable it.
+Disabling an owner removes it from new plans. Previously issued public URLs
+remain subject to generation retention. Static files must contain no
+protected data. This is an internal Stage 5 contract.
 
 ## Operator workflow
 

@@ -1,0 +1,35 @@
+{
+    "schema_version": 1,
+    "files": {
+        "demo.css": {
+            "mime": "text/css",
+            "sha256": "15e41932f6b63a8d8255db8d69a2006cdbe5992c8fc9c104258734ee133e2a5c"
+        },
+        "demo.mjs": {
+            "mime": "text/javascript",
+            "sha256": "7003cd2ede461c30ddf89abc6dfa3716ccb3d9d5a0cf90ac37adfc96fc314467"
+        }
+    },
+    "entries": [
+        {
+            "name": "styles",
+            "file": "demo.css",
+            "kind": "stylesheet",
+            "requires": [
+                "ui/codemonster:styles"
+            ],
+            "versions": {
+                "ui/codemonster:styles": "2.0.0"
+            }
+        },
+        {
+            "name": "script",
+            "file": "demo.mjs",
+            "kind": "module-script",
+            "requires": [
+                "ui/codemonster:styles",
+                "module/example/demo:styles"
+            ]
+        }
+    ]
+}

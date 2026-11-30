@@ -1,0 +1,90 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Codemonster\Cms\Modules\Core\AdmissionCatalog;
+use Codemonster\Cms\Support\Assets\AssetFailure;
+use Codemonster\Cms\Support\Assets\AssetPublisher;
+use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\Assets\AssetStore;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+function assetProfileValue(string $name, int $default): int
+{
+    $raw = getenv($name);
+    if ($raw === false) {
+        return $default;
+    }
+    if (!ctype_digit($raw) || strlen($raw) > 9) {
+        throw new AssetFailure('asset_profile_value_invalid ' . $name);
+    }
+
+    return (int) $raw;
+}
+
+try {
+    [$program, $operation, $root] = $argv + [null, null, null];
+    if ($operation === null || $root === null) {
+        throw new AssetFailure('usage: assets publish STORE [ADMITTED_DIGEST ...] | check STORE GENERATION | activate STORE GENERATION HTTPS_ORIGIN [CA] | restore STORE GENERATION ARCHIVE_DIR | retire STORE GENERATION ARCHIVE_DIR [--apply] | withdraw STORE GENERATION --confirm');
+    }
+    $store = new AssetStore($root);
+    $generation = $argv[3] ?? '';
+    $argument = $argv[4] ?? null;
+    switch ($operation) {
+        case 'publish':
+            $release = dirname(__DIR__);
+            $digests = array_slice($argv, 3);
+            $definitions = [];
+            if ($digests !== []) {
+                $admission = new AdmissionCatalog($release);
+                $selected = array_intersect_key($admission->entries(), array_fill_keys($digests, true));
+                if (count($selected) !== count($digests)) {
+                    throw new AssetFailure('asset_publish_digest_not_admitted');
+                }
+                $issues = [];
+                $definitions = array_values($admission->verify($selected, $issues));
+                if ($issues !== [] || count($definitions) !== count($digests)) {
+                    throw new AssetFailure('asset_publish_admission_invalid');
+                }
+            }
+            echo (new AssetPublisher($release, $store))->publish($definitions), PHP_EOL;
+            break;
+        case 'check':
+            $data = $store->check($generation);
+            echo AssetRules::encode(['generation' => $generation, 'files' => count($data['files'])]), PHP_EOL;
+            break;
+        case 'activate':
+            $store->activate($generation, $argument ?? '', $argv[5] ?? null, assetProfileValue('CMS_ASSET_STATIC_MAX_AGE', 31536000));
+            echo $generation, PHP_EOL;
+            break;
+        case 'restore':
+            $store->restore($generation, $argument ?? '');
+            echo $generation, PHP_EOL;
+            break;
+        case 'retire':
+            $maximum = max(
+                assetProfileValue('CMS_ASSET_RETENTION_SECONDS', 30 * 86400),
+                assetProfileValue('CMS_ASSET_ROLLBACK_SECONDS', 30 * 86400),
+                assetProfileValue('CMS_ASSET_LIVE_TAB_SECONDS', 7 * 86400),
+                assetProfileValue('CMS_ASSET_HTML_TTL_SECONDS', 0) + assetProfileValue('CMS_ASSET_HTML_STALE_SECONDS', 0),
+            );
+            $result = $store->retire($generation, $argument, ($argv[5] ?? null) === '--apply', $maximum,
+                max(1, assetProfileValue('CMS_ASSET_MIN_GENERATIONS', 2)));
+            echo AssetRules::encode($result), PHP_EOL;
+            exit(($argv[5] ?? null) === '--apply' && !$result['retired'] ? 3 : 0);
+        case 'withdraw':
+            if ($argument !== '--confirm') {
+                throw new AssetFailure('asset_withdraw_confirmation_required');
+            }
+            $store->withdraw($generation);
+            echo $generation, PHP_EOL;
+            break;
+        default:
+            throw new AssetFailure('unknown_asset_operation');
+    }
+} catch (Throwable $failure) {
+    fwrite(STDERR, $failure->getMessage() . PHP_EOL);
+    exit(1);
+}

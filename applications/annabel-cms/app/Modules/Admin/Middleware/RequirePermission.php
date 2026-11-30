@@ -7,6 +7,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessState;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
+use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Database\Exceptions\QueryException;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
@@ -67,6 +68,14 @@ class RequirePermission
             return $request->wantsJson()
                 ? Response::json(['message' => 'Forbidden'], 403)
                 : new Response('Forbidden', 403);
+        }
+
+        $generation = env('CMS_ASSET_GENERATION');
+        $clientGeneration = $request->header('X-Annabel-Asset-Generation');
+        if ($request->wantsJson() && !in_array($request->method(), ['GET', 'HEAD', 'OPTIONS'], true)
+            && AssetRules::validDigest($generation) && AssetRules::validDigest($clientGeneration)
+            && $generation !== $clientGeneration) {
+            return Response::json(['code' => 'asset_generation_changed'], 409, ['Cache-Control' => 'private, no-store']);
         }
 
         $response = $next($request);

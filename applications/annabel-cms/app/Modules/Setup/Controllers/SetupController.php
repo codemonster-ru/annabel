@@ -7,6 +7,8 @@ use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
 use Codemonster\Cms\Modules\Setup\Services\OperatorAuthorization;
 use Codemonster\Cms\Modules\Setup\Services\SetupAssetManager;
 use Codemonster\Cms\Modules\Setup\Services\SystemRequirements;
+use Codemonster\Cms\Support\Assets\AssetFailure;
+use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Installation\SetupFailure;
 use Codemonster\Cms\Support\InterfaceLocale;
@@ -40,8 +42,8 @@ final class SetupController
                     'csrfToken' => $this->csrf->token(),
                     'interfaceLocale' => InterfaceLocale::setup($request->getCookieParams()['annabel-setup-locale'] ?? null),
                 ],
-                'assets' => $this->assets->entrypoints(),
-            ]));
+                'assets' => $this->assets->tags(),
+            ]), 200, AssetRuntime::SHELL_HEADERS);
         });
     }
 
@@ -145,6 +147,8 @@ final class SetupController
             $this->authorization->checkRequest($request);
 
             return $operation();
+        } catch (AssetFailure $failure) {
+            return AssetRuntime::failure($failure, AssetRuntime::SHELL_HEADERS);
         } catch (SetupFailure $error) {
             return Response::json(['code' => $error->reason], $error->status);
         } catch (\Throwable) {

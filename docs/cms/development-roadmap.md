@@ -84,6 +84,13 @@ digests, regression evidence, and the remaining commercial hosting gates.
 
 ## 5. Asset Management
 
+**CLOSED for the qualified local profile on 2026-11-30.**
+[ANN-003](asset-management-standard.md) is Accepted. The accepted
+candidate met the functional, security and owner-approved phase-specific
+D4 performance criteria. The [qualification record](asset-management-acceptance.md)
+preserves the original cold results and the approved decision.
+Commercial conformance remains separate.
+
 - **Dependencies.** Stages 3 and 4 provide concrete Vite, Composer, and Vanilla
   consumers. Stage 2 supplies the deployment trust requirements.
 - **Decisions.** Agree manifest ownership, namespace and version rules,
@@ -91,7 +98,8 @@ digests, regression evidence, and the remaining commercial hosting gates.
 - **Done when.** Admin, Setup, and public consumers resolve the assets owned by
   their release. Tests cover missing/corrupt resources, consistent switching,
   dependency deduplication, and rollback. The selected public Runtime is loaded
-  only where needed. Measurements establish the D4 request and bundle baseline.
+  only where needed. D4 meets the approved performance budgets for each
+  applicable phase.
 
 ## 6. Theme System
 

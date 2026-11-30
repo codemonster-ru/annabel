@@ -1,5 +1,6 @@
 import { t, translateError, translateLabel } from '../../../../../resources/js/i18n.js';
 import { onScopeDispose } from 'vue';
+import { boot } from '../boot.js';
 
 const statusMessages = {
   401: t('ui.sign_in_again_to_continue'),
@@ -20,7 +21,8 @@ export async function requestAdmin(url, options = {}) {
 
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
-  const csrf = window.__ANNABEL_CMS_ADMIN__?.csrfToken;
+  if (boot.assetGeneration) headers.set('X-Annabel-Asset-Generation', boot.assetGeneration);
+  const csrf = boot.csrfToken;
   if (csrf && options.body instanceof FormData && !options.body.get('_token')) {
     options.body.set('_token', csrf);
   }
@@ -54,8 +56,9 @@ export async function requestAdmin(url, options = {}) {
     payload: {
       ...payload,
       errors,
-      message: message
-        ? (response.ok ? translateLabel(message) : translateError(message))
+      message: code === 'asset_generation_changed'
+        ? t('ui.reload_this_screen')
+        : message ? (response.ok ? translateLabel(message) : translateError(message))
         : (!response.ok ? statusMessages[response.status] : undefined),
     },
   };

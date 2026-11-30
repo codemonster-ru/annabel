@@ -42,6 +42,7 @@ final class ComponentPropCompilerTest extends TestCase
         self::assertSame('Ada & Bob "team"', $props['title']);
     }
 
+    /** @dataProvider invalidPropsProvider */
     #[DataProvider('invalidPropsProvider')]
     public function testRejectsMalformedProps(string $attributes, string $message): void
     {

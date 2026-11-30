@@ -15,6 +15,15 @@ final readonly class ComponentParser
 
     public function parseAt(string $source, int $offset): ?ComponentInvocation
     {
+        return $this->locate($source, $offset)[0] ?? null;
+    }
+
+    /**
+     * @internal
+     * @return array{ComponentInvocation, int}|null Invocation and start of the original body.
+     */
+    public function locate(string $source, int $offset): ?array
+    {
         if (preg_match('/\G<([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\b/', $source, $match, 0, $offset) !== 1) {
             return null;
         }
@@ -43,22 +52,22 @@ final readonly class ComponentParser
 
             [$closingStart, $endOffset] = $closing;
 
-            return new ComponentInvocation(
+            return [new ComponentInvocation(
                 $tag,
                 trim(substr($source, $attributesStart, $openingEnd - $attributesStart)),
                 substr($source, $openingEnd + 1, $closingStart - $openingEnd - 1),
                 $offset,
                 $endOffset,
-            );
+            ), $openingEnd + 1];
         }
 
-        return new ComponentInvocation(
+        return [new ComponentInvocation(
             $tag,
             trim(substr($source, $attributesStart, $openingEnd - $attributesStart - 1)),
             null,
             $offset,
             $openingEnd + 1,
-        );
+        ), $openingEnd + 1];
     }
 
     /** @return array{int, bool}|null */

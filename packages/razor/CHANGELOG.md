@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.1] - 2026-11-30
+
+### Fixed
+
+- Report original Razor template lines before, within, and after components,
+  including nested, named, and default slots.
+- Preserve the original exception and the known view, layout, component,
+  and slot boundaries when rendering fails.
+- Give different generated PHP bytes distinct cache paths, including when
+  OPcache timestamp validation is disabled.
+- Explain the existing RazorEngine dependency on View 2.1.0 when loading it
+  with View 2.0.0. The component API continues to support View 2.0.0.
+
 ## [2.1.0] - 2026-08-12
 
 ### Added

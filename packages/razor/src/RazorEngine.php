@@ -7,11 +7,19 @@ namespace Codemonster\Razor;
 use Codemonster\Razor\Components\ComponentRegistry;
 use Codemonster\Razor\Components\Contracts\ComponentResolverInterface;
 use Codemonster\Razor\Exceptions\RazorException;
+use Codemonster\Razor\Internal\CompiledTemplate;
 use Codemonster\Razor\Internal\RenderContext;
+use Codemonster\Razor\Internal\RenderFailure;
 use Codemonster\View\Contracts\SupportsInspectionInterface;
 use Codemonster\View\EngineInterface;
 use Codemonster\View\Locator\LocatorInterface;
+use Error;
+use ParseError;
 use Throwable;
+
+if (!interface_exists(SupportsInspectionInterface::class)) {
+    throw new Error('RazorEngine requires codemonster-ru/view 2.1.0 or later for engine inspection.');
+}
 
 class RazorEngine implements EngineInterface, SupportsInspectionInterface
 {
@@ -66,13 +74,14 @@ class RazorEngine implements EngineInterface, SupportsInspectionInterface
     {
         try {
             $path = $this->locator->resolve($view, $this->extensions);
+        } catch (Throwable $exception) {
+            throw RenderFailure::at($exception, 'Unable to resolve Razor view [' . $view . '].');
+        }
+
+        try {
             $compiled = $this->compiler->compile($path);
         } catch (Throwable $exception) {
-            if ($exception instanceof RazorException) {
-                throw $exception;
-            }
-
-            throw new RazorException('Unable to resolve Razor view [' . $view . '].', 0, $exception);
+            throw RenderFailure::at($exception, 'Unable to compile Razor view [' . $view . '].');
         }
 
         $__razorData = $data;
@@ -95,11 +104,39 @@ class RazorEngine implements EngineInterface, SupportsInspectionInterface
                 ob_end_clean();
             }
 
-            if ($exception instanceof RazorException) {
-                throw $exception;
-            }
+            $location = $this->diagnosticLocation($exception, $path, $compiled);
 
-            throw new RazorException('Unable to render Razor view [' . $view . '].', 0, $exception);
+            $action = $exception instanceof ParseError && $exception->getFile() === (realpath($compiled) ?: $compiled)
+                ? 'Unable to parse generated PHP for Razor view '
+                : 'Unable to render Razor view ';
+
+            throw RenderFailure::at($exception, $action . '[' . $view . ']. Source' . $location . '.');
         }
+    }
+
+    private function diagnosticLocation(Throwable $exception, string $source, string $compiled): string
+    {
+        $source = realpath($source) ?: $source;
+        $compiled = realpath($compiled) ?: $compiled;
+        $cause = $exception instanceof RenderFailure ? ($exception->getPrevious() ?? $exception) : $exception;
+        if ($cause->getFile() === $compiled) {
+            $lines = CompiledTemplate::sourceLine($compiled, $cause->getLine());
+            if ($lines !== null) {
+                return $lines[0] === null
+                    ? ' near [' . $source . ':' . $lines[1] . ']'
+                    : ' at [' . $source . ':' . $lines[0] . ']';
+            }
+        }
+
+        foreach ($cause->getTrace() as $frame) {
+            if (($frame['file'] ?? null) === $compiled && isset($frame['line'])) {
+                $lines = CompiledTemplate::sourceLine($compiled, $frame['line']);
+                if ($lines !== null) {
+                    return ' near [' . $source . ':' . $lines[1] . ']';
+                }
+            }
+        }
+
+        return ' [' . $source . ']';
     }
 }

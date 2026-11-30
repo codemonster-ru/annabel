@@ -10,6 +10,7 @@ use Codemonster\Razor\Components\Contracts\ComponentResolverInterface;
 use Codemonster\Razor\Components\RenderedHtml;
 use Codemonster\Razor\Exceptions\RazorException;
 use Stringable;
+use Throwable;
 
 /** @internal Runtime used by compiled Razor templates. */
 final class RenderContext
@@ -59,7 +60,11 @@ final class RenderContext
 
             $lineage[] = $parent;
             $this->layer++;
-            $output = ($this->renderer)($parent, $data, $this);
+            try {
+                $output = ($this->renderer)($parent, $data, $this);
+            } catch (Throwable $exception) {
+                throw RenderFailure::at($exception, 'While applying Razor layouts [' . implode(' -> ', $lineage) . '].');
+            }
         }
 
         if ($this->sectionStack !== []) {
@@ -161,9 +166,9 @@ final class RenderContext
      * @param Closure(array<string, mixed>): void $renderer
      * @return Closure(): RenderedHtml
      */
-    public function componentSlot(array $scope, Closure $renderer): Closure
+    public function componentSlot(array $scope, Closure $renderer, string $name = 'default'): Closure
     {
-        return static function () use ($scope, $renderer): RenderedHtml {
+        return static function () use ($scope, $renderer, $name): RenderedHtml {
             $bufferLevel = ob_get_level();
             ob_start();
 
@@ -176,12 +181,12 @@ final class RenderContext
                 }
 
                 return RenderedHtml::fromTrustedString($content);
-            } catch (\Throwable $exception) {
+            } catch (Throwable $exception) {
                 while (ob_get_level() > $bufferLevel) {
                     ob_end_clean();
                 }
 
-                throw $exception;
+                throw RenderFailure::at($exception, "While rendering Razor slot [{$name}].");
             }
         };
     }
@@ -198,7 +203,11 @@ final class RenderContext
             throw new RazorException("Unknown Razor component [{$tag}].");
         }
 
-        return $component->render(new ComponentRenderContext($props, $slots));
+        try {
+            return $component->render(new ComponentRenderContext($props, $slots));
+        } catch (Throwable $exception) {
+            throw RenderFailure::at($exception, "While rendering Razor component [{$tag}].");
+        }
     }
 
     private function stringify(mixed $value): string

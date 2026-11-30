@@ -52,21 +52,16 @@ approved S1 model, module permission declarations, recovery, and the upgrade pat
 
 ## Frontend Assets
 
-Frontend source and Vite configuration belong to the module. Built assets are
-published to the shared `public` directory and resolved through Vite's hashed
-manifest. A missing build produces an explicit operational error instead of PHP
-warnings or stale filenames.
+Vite compiles Admin and Setup at build time. The production publisher reads
+both verified output graphs and uses the UI Razor publisher for the Composer
+cohort. It writes protected immutable generations outside the web root.
+The web server maps the approved public files to `/_assets/<generation>/`.
+FPM reads one protected scope slice and resolves a request-local plan. Setup
+reads only its release-controlled slice before optional module discovery.
+Public resources from optional owners require an exact active admission.
 
-Admin explicitly imports built-in feature descriptors. The server owns
-navigation visibility, current identity, and operation authorization.
-Setup has a separate Vue entry. Both use the pinned npm lock and published
-CodeMonster UI contracts. [ANN-002](cms/administration-standard.md) defines
-internal UI, HTTP, accessibility, and concurrency requirements.
-
-Admin and Setup support English and Russian. Admin resolves the account
-preference over the deployment default. Setup resolves a browser choice
-before connecting to the database. Public Pages continue to use the site
-language.
+See [ANN-003](cms/asset-management-standard.md) and
+[operator instructions](cms/installation.md#publish-activate-and-retain-asset-generations).
 
 ## Horizontal Scaling
 

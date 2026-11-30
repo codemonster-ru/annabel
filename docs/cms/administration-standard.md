@@ -88,6 +88,12 @@ The current adapters cover these public API gaps in CodeMonster UI 2.0.2:
 | Keyboard access to a table whose rows contain no focusable controls | `AppDataTable` uses the public `CmTable` root as the named scroll region. It also owns server pagination and stored column visibility. | Expose a focusable, nameable scroll region directly on `CmTable`. |
 | Return focus from a dialog launched by a command menu | `AppConfirmDialog` keeps the command menu's trigger as its explicit return target. | Allow `CmDialog` to receive a return-focus element for cases where the original menu item is removed. |
 
+Admin and Setup shells carry boot data in an inert JSON element and load the
+matching external Vite entry. Their HTML is private and must not be stored.
+An unavailable lazy screen offers an explicit reload. An old tab may retain
+its original assets within the deployment's retention window. A retained
+bundle does not guarantee compatibility with changed HTTP behavior.
+
 ## Conformance
 
 - Pages demonstrates a built-in list, form, per-object policy, and revision.

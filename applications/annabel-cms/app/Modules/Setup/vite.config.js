@@ -10,7 +10,7 @@ const assetsRoot = process.env.ANNABEL_CMS_SETUP_ASSETS_ROOT
 
 export default defineConfig({
   root: moduleRoot,
-  base: '/setup/assets/',
+  base: './',
   plugins: [
     vue(),
     verifyViteBundlePlugin({

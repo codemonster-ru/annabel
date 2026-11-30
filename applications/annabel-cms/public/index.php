@@ -22,7 +22,7 @@ $setupRequest = $path === '/setup' || str_starts_with($path, '/setup/');
 $accountLinkRequest = in_array($path, [
     '/admin/forgot-password', '/admin/reset-password', '/admin/invitation', '/admin/verify-email',
 ], true);
-$headers = ['Cache-Control' => 'no-store', 'Referrer-Policy' => 'no-referrer'];
+$headers = ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer'];
 ini_set('zend.exception_ignore_args', '1');
 ini_set('display_errors', '0');
 if ($setupRequest || $accountLinkRequest) {

@@ -6,6 +6,8 @@ use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessPolicy;
 use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
+use Codemonster\Cms\Support\Assets\AssetFailure;
+use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\InterfaceLocale;
 use Codemonster\Http\Response;
 use Codemonster\View\View;
@@ -28,10 +30,16 @@ class AdminShellRenderer implements AdminScreenRendererInterface
      */
     public function render(bool $isAuthenticated, string $screen, array $extra = []): Response
     {
-        return new Response($this->view->render('admin::app', [
-            'boot' => $this->payload($isAuthenticated, $screen, $extra),
-            'assets' => $this->assets->entrypoints(),
-        ]));
+        try {
+            $assets = $this->assets->tags();
+
+            return new Response($this->view->render('admin::app', [
+                'boot' => $this->payload($isAuthenticated, $screen, $extra) + ['assetGeneration' => $assets['generation'] ?? null],
+                'assets' => $assets,
+            ]), 200, AssetRuntime::SHELL_HEADERS);
+        } catch (AssetFailure $failure) {
+            return AssetRuntime::failure($failure, AssetRuntime::SHELL_HEADERS);
+        }
     }
 
     public function renderAuthenticated(

@@ -236,10 +236,17 @@ Admin and Setup manifests, built assets, offline tool, CLI and operator
 instructions in the archive. Exclude local `.env`, sessions, logs,
 private setup state, development dependencies and `node_modules`. Exclude
 dependency test directories after checking that the production autoloader
-has no references to them. Normalize archive ordering, timestamps and
-ownership for reproducible builds. Record the archive digest and verify
-it against a second independent build. Test from a fresh extraction with only PHP,
-the HTTP server and MySQL on the deployment machine.
+has no references to them. Normalize ordering, modes, ownership and timestamps with the build-time
+`scripts/normalize-distribution.py ASSEMBLED_DIR ARCHIVE.tar.gz` command.
+Use deterministic, nonzero PHP member mtimes that remain eligible for
+caching under the intended PHP-FPM OPcache configuration. The normalizer
+uses UTC 2000-01-01. Record the archive digest and verify it against a
+second independent build. Test from a fresh extraction with only PHP,
+the HTTP server and MySQL on the deployment machine. Run representative
+requests with the normal optimizer and record cached-script counts and
+actual cache eligibility for the release front controller, Composer
+autoload and application PHP. Collect the OPcache observation from FPM
+through private operator access.
 Run `composer check-platform-reqs --no-dev` against the installed packages
 on the intended PHP runtime in the build or acceptance environment.
 
@@ -276,3 +283,107 @@ on coordinated backups of files and database. Atomic replacement protects
 against torn writes by PHP workers; return of state after whole-host
 power loss depends on filesystem and database durability. Release ingress
 and session policy are also subject to the S5 and S6 gates.
+
+## Publish, activate and retain asset generations
+
+Prepare a separate operator-owned store such as `/srv/annabel/assets`.
+Keep the store and all traversed parents protected from the PHP and web
+worker identities. The publication directories must be on the same
+filesystem. The web server may read only the public assets and must route
+missing static paths to its own 404. A PHP-FPM release must set the absolute
+`CMS_ASSET_STORE` and exact `CMS_ASSET_GENERATION` before enabling traffic.
+
+```sh
+generation=$(php bin/assets publish /srv/annabel/assets)
+php bin/assets check /srv/annabel/assets "$generation"
+php bin/assets activate /srv/annabel/assets "$generation" https://cms.example.test
+```
+
+Pass approved artifact digests after the store in `publish` to include
+optional Public assets. An already-published generation is reused only
+after checking its bytes. `activate` tests all static URLs, media types,
+cache headers and SHA-256 over TLS. A local trust anchor may be supplied
+as the last argument. Set `CMS_ASSET_STATIC_MAX_AGE` when the server uses
+an immutable cache lifetime other than the default one year. Stage files
+and catalogues are outside the alias.
+
+Example Nginx rules for the website server context. Add `application/javascript
+mjs` to the MIME types in the enclosing HTTP context while keeping its
+normal MIME table.
+
+```nginx
+location ~ "^/_assets/(?<generation>[a-f0-9]{64})/(?<asset>(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)+[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:css|js|mjs|svg|png|gif|jpe?g|webp|ico|woff2|json|txt))$" {
+    alias /srv/annabel/assets/generations/$generation/public/$asset;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+}
+location /_assets/ { return 404; }
+```
+
+Keep the legacy Admin and Setup bundles and Public CSS from the last
+pre-ANN-003 rollout under their existing URLs throughout its transition
+window. Pin the legacy aliases to that archived public tree. A legacy
+URL can serve one historical byte sequence at a time. Use immutable
+generation URLs for newly issued HTML. Shared Public HTML caching is off
+by default. Admin and Setup are private and use `no-store`.
+
+Drain traffic before switching the release environment, installed state,
+catalogue and database state. Use fresh private Razor caches and restart
+PHP-FPM. Complete the readiness smoke before accepting traffic.
+Roll back under maintenance using the
+matching older release and backups, verify the corresponding asset
+generation and restart PHP-FPM. Keep the new generation available for
+documents issued during its activation window.
+
+Previous generations have a 30-day retirement and rollback window, at
+least two are kept, and a live tab is supported for seven days. Measure the
+period from the last switch away. Increase the configured window when the
+maximum HTML TTL plus stale time, rollback or live-tab period requires it.
+Operator commands read `CMS_ASSET_RETENTION_SECONDS`,
+`CMS_ASSET_ROLLBACK_SECONDS`, `CMS_ASSET_LIVE_TAB_SECONDS`,
+`CMS_ASSET_HTML_TTL_SECONDS`, `CMS_ASSET_HTML_STALE_SECONDS` and
+`CMS_ASSET_MIN_GENERATIONS` from their process environment.
+
+```sh
+php bin/assets retire /srv/annabel/assets "$old" /srv/archive/"$old"
+php bin/assets retire /srv/annabel/assets "$old" /srv/archive/"$old" --apply
+php bin/assets restore /srv/annabel/assets "$old" /srv/archive/"$old"
+```
+
+Retirement needs an independently verified archive and refuses an active
+generation, a protected retention window or a minimum-generation breach.
+Use dry-run reasons before applying. A restored generation needs coordinated
+activation. For a confirmed compromise, drain affected traffic and run
+`php bin/assets withdraw STORE GENERATION --confirm` as the operator.
+Purge any managed shared delivery cache and record the incident. Previously
+issued URLs become unavailable from the origin. Publish and activate a
+verified replacement under maintenance.
+
+## Verify readiness before reopening ingress
+
+Keep ingress in maintenance after activating the matching generation and
+restarting PHP-FPM. Reuse the deployment smoke with credential-free GETs
+to a known Public page and Admin sign-in. Check that the response uses the
+expected generation and that its static assets return the expected
+integrity and cache headers. On an installed release, verify that Setup
+returns 404. In a fresh-installation profile, only check the
+pre-authorization shell through the configured Setup origin, with no
+operator token, database connection or mutation. Keep ingress in
+maintenance if any check fails.
+
+Time the smoke after PHP-FPM listens. Record asset publication, HTTPS
+activation and the FPM restart separately. Full-cold FPM qualification
+uses a separate series with a cold OPcache. See the
+[local performance budgets](asset-management-standard.md#performance-qualification).
+
+## Qualify the asset origin on the deployment host
+
+Use the intended service identities, filesystem, TLS origin and ingress.
+Run `php bin/assets activate` against that origin and record the generation,
+response headers and static 404 behavior. Verify that PHP-FPM cannot
+modify the store, and that the web server exposes only the public tree.
+Repeat cutover and rollback with an old tab through the actual ingress.
+Verify its cache settings against the declared HTML, stale and live-tab
+windows, and repeat the approved warm and cold performance measurements.
+Record this evidence separately from the [local qualification](asset-management-acceptance.md)
+and apply the existing [security gates](security-hardening.md) on the host.

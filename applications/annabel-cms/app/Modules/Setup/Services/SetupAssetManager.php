@@ -4,6 +4,9 @@ namespace Codemonster\Cms\Modules\Setup\Services;
 
 use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use Codemonster\Cms\Support\Assets\AssetRenderer;
+use Codemonster\Cms\Support\Assets\AssetRuntime;
+use Codemonster\Cms\Support\Assets\AssetScope;
 use Codemonster\Cms\Support\Assets\ViteAssetManifest;
 
 class SetupAssetManager
@@ -13,11 +16,20 @@ class SetupAssetManager
 
     public function __construct(
         private Application $app,
+        private AssetRuntime $runtime,
     ) {
     }
 
+    /** @return array{head: string, body: string} */
+    public function tags(): array
+    {
+        return $this->runtime->configured()
+            ? $this->runtime->tags(AssetScope::Setup, 'system/setup:entry')
+            : AssetRenderer::legacyVite($this->entrypoints());
+    }
+
     /**
-     * @return array{script: string, styles: array<int, string>, favicon: string|null}
+     * @return array{script: string, styles: list<string>, favicon: string|null}
      */
     public function entrypoints(): array
     {

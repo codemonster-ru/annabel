@@ -17,6 +17,7 @@
         "permission": "example--demo.read"
     }],
     "views": "views",
+    "assets": {"schema_version": 1, "manifest": "assets/manifest.json"},
     "migrations": "database/migrations",
     "seeds": "database/seeds",
     "permissions": [{

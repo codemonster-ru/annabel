@@ -40,14 +40,29 @@ final class ViteAssetManifest
      */
     public function entrypoints(string $missingMessage, string $invalidMessage): array
     {
+        $entry = $this->inventory($missingMessage, $invalidMessage);
+
+        return [
+            'script' => $this->url($entry['script']),
+            'styles' => array_map($this->url(...), $entry['styles']),
+            'favicon' => $entry['favicon'] === null ? null : $this->url($entry['favicon']),
+        ];
+    }
+
+    /** @return array{script: string, styles: list<string>, favicon: string|null, files: list<string>} */
+    public function inventory(string $missingMessage, string $invalidMessage): array
+    {
         if (!is_file($this->publicPath . '/.vite/manifest.json')) {
             throw new RuntimeException($missingMessage);
         }
 
         try {
             $manifest = $this->manifest();
+            $files = [];
             foreach ($manifest as $chunk) {
-                $this->validateChunk($chunk, $manifest);
+                foreach ($this->validateChunk($chunk, $manifest) as $file) {
+                    $files[$file] = true;
+                }
             }
             $entry = $manifest[$this->entry] ?? null;
             if (!is_array($entry) || !is_string($entry['file'] ?? null) || !str_ends_with($entry['file'], '.js')) {
@@ -58,9 +73,10 @@ final class ViteAssetManifest
             }
 
             return [
-                'script' => $this->url($entry['file']),
+                'script' => $entry['file'],
                 'styles' => $this->styles($manifest, $this->entry),
                 'favicon' => $this->favicon($manifest),
+                'files' => array_keys($files),
             ];
         } catch (RuntimeException | \JsonException $failure) {
             throw new RuntimeException($invalidMessage, previous: $failure);
@@ -71,8 +87,9 @@ final class ViteAssetManifest
     private function manifest(): array
     {
         $path = ArtifactIntegrity::path($this->publicPath, '.vite/manifest.json');
-        $contents = file_get_contents($path);
-        $manifest = is_string($contents) ? json_decode($contents, true, flags: JSON_THROW_ON_ERROR) : null;
+        $contents = file_get_contents($path, length: AssetRules::MAX_CATALOGUE + 1);
+        $manifest = is_string($contents) && strlen($contents) <= AssetRules::MAX_CATALOGUE
+            ? json_decode($contents, true, flags: JSON_THROW_ON_ERROR) : null;
         if (!is_array($manifest)) {
             throw new RuntimeException('Invalid asset manifest.');
         }
@@ -80,14 +97,19 @@ final class ViteAssetManifest
         return $manifest;
     }
 
-    /** @param array<string, mixed> $manifest */
-    private function validateChunk(mixed $chunk, array $manifest): void
+    /**
+     * @param array<string, mixed> $manifest
+     *
+     * @return list<string>
+     */
+    private function validateChunk(mixed $chunk, array $manifest): array
     {
         if (!is_array($chunk) || !is_string($chunk['file'] ?? null)) {
             throw new RuntimeException('Invalid manifest chunk.');
         }
 
         ArtifactIntegrity::path($this->publicPath, $chunk['file']);
+        $files = [$chunk['file']];
         foreach (['imports', 'dynamicImports', 'css', 'assets'] as $field) {
             $references = $chunk[$field] ?? [];
             if (!is_array($references) || !array_is_list($references)) {
@@ -106,9 +128,12 @@ final class ViteAssetManifest
                     }
                 } else {
                     ArtifactIntegrity::path($this->publicPath, $reference);
+                    $files[] = $reference;
                 }
             }
         }
+
+        return $files;
     }
 
     /**
@@ -159,7 +184,7 @@ final class ViteAssetManifest
         foreach ((array) ($chunk['css'] ?? []) as $css) {
             if (is_string($css) && !isset($seenStyles[$css])) {
                 $seenStyles[$css] = true;
-                $styles[] = $this->url($css);
+                $styles[] = $css;
             }
         }
     }
@@ -176,9 +201,7 @@ final class ViteAssetManifest
         $entry = $manifest[$this->faviconEntry] ?? null;
         $file = is_array($entry) ? ($entry['file'] ?? null) : null;
 
-        return is_string($file) && $file !== ''
-            ? $this->url($file)
-            : null;
+        return is_string($file) && $file !== '' ? $file : null;
     }
 
     private function url(string $file): string

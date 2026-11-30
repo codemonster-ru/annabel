@@ -86,7 +86,8 @@ $html = $engine->renderBounded('page', new RenderLimits(
 - Synchronous nested Razor engines inherit the capture budgets, including
   consumers calling ordinary `render()` inside a component. An explicit
   nested `renderBounded()` adds child limits while also charging its writes
-  to its parent. Outside a bounded operation `render()` remains unchanged.
+  to its parent. Catching a nested exception leaves an exceeded parent budget
+  failed. Outside a bounded operation `render()` remains unchanged.
 - A limit failure throws a `RazorException` with `OutputLimitExceeded` either
   as the exception or in its `getPrevious()` chain. Its `limit` is `final`,
   `buffer`, or `aggregate`, and `maxBytes` is the limit exceeded. Capture
@@ -96,19 +97,22 @@ $html = $engine->renderBounded('page', new RenderLimits(
 
 Razor captures every PHP output write with a one-byte flush threshold.
 The handler records the first rejected write, discards it and discards any
-following writes for that budget. Razor reports the failure at the next
-capture boundary. Trusted PHP can continue executing until that boundary.
+following writes for that budget. Razor defers the exception until control
+reaches a capture boundary it manages. Trusted PHP can continue executing
+until that boundary. The API provides no CPU or elapsed-time limit.
 Throwing from a PHP output handler can forward its original bytes to the
 caller's output, which is why the handler only records the failure.
 
-The capture limits apply to retained HTML payload, not peak PHP memory.
-A PHP expression can allocate a large string before writing it. PHP can also
-allocate temporary space for a whole write before invoking the handler.
+The capture limits apply to retained HTML payload. They provide no guarantee
+for total peak PHP memory. A PHP expression can allocate a large string
+before writing it. PHP can also allocate temporary space for a whole write
+before invoking the handler.
 Allocator overhead, temporary copies, application or provider allocations,
 and output into unmanaged buffers remain outside the byte budgets. Keep
 template and component execution synchronous and leave the output buffer
-stack under Razor's control. This API does not sandbox trusted PHP and does
-not support suspending a render across Fiber switches.
+stack under Razor's control. PHP shares the output stack between Fibers, so
+concurrent renders or suspension across Fiber switches are unsupported.
+This API does not provide a sandbox for trusted PHP.
 
 Bounded and ordinary rendering use the same generated PHP. They can use
 the same compiled cache, including with OPcache timestamp checks disabled.

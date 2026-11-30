@@ -14,8 +14,28 @@ final readonly class ComponentSlotParser
 
     public function parse(string $content): ComponentSlots
     {
+        [$ranges, $slots] = $this->ranges($content);
         $default = '';
+
+        foreach ($ranges as [$offset, $length]) {
+            $default .= substr($content, $offset, $length);
+        }
+
+        return new ComponentSlots($default, array_map(
+            static fn (array $range): string => substr($content, $range[0], $range[1]),
+            $slots,
+        ));
+    }
+
+    /**
+     * @internal
+     * @return array{list<array{int, int}>, array<string, array{int, int}>}
+     */
+    public function ranges(string $content): array
+    {
+        $default = [];
         $named = [];
+        $defaultStart = 0;
         $cursor = 0;
         $htmlDepth = 0;
         $length = strlen($content);
@@ -24,29 +44,24 @@ final readonly class ComponentSlotParser
             $start = strpos($content, '<', $cursor);
 
             if ($start === false) {
-                $default .= substr($content, $cursor);
                 break;
             }
 
-            $default .= substr($content, $cursor, $start - $cursor);
             $nested = $this->components->parseAt($content, $start);
 
             if ($nested !== null) {
-                $default .= substr($content, $start, $nested->endOffset - $start);
                 $cursor = $nested->endOffset;
                 continue;
             }
 
             if (!str_starts_with(substr($content, $start), '<razor-slot')) {
                 if (preg_match('/\G<\/([a-z][a-z0-9-]*)\s*>/', $content, $match, 0, $start) === 1) {
-                    $default .= $match[0];
                     $htmlDepth = max(0, $htmlDepth - 1);
                     $cursor = $start + strlen($match[0]);
                     continue;
                 }
 
                 if (preg_match('/\G<([a-z][a-z0-9-]*)\b[^>]*>/', $content, $match, 0, $start) === 1) {
-                    $default .= $match[0];
                     $void = in_array($match[1], ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'], true);
 
                     if (!$void && !str_ends_with(rtrim($match[0]), '/>')) {
@@ -57,7 +72,6 @@ final readonly class ComponentSlotParser
                     continue;
                 }
 
-                $default .= '<';
                 $cursor = $start + 1;
                 continue;
             }
@@ -89,10 +103,14 @@ final readonly class ComponentSlotParser
                 throw new RazorException('Razor named slots cannot be nested.');
             }
 
-            $named[$name] = $slotContent;
+            $named[$name] = [$slotStart, $slotEnd - $slotStart];
+            $default[] = [$defaultStart, $start - $defaultStart];
             $cursor = $slotEnd + strlen('</razor-slot>');
+            $defaultStart = $cursor;
         }
 
-        return new ComponentSlots($default, $named);
+        $default[] = [$defaultStart, $length - $defaultStart];
+
+        return [$default, $named];
     }
 }

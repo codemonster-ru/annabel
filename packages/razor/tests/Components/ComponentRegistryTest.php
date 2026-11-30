@@ -56,7 +56,10 @@ final class ComponentRegistryTest extends TestCase
         self::assertNull($registry->resolve('cm-future'));
     }
 
-    /** @param array<mixed> $components */
+    /**
+     * @param array<mixed> $components
+     * @dataProvider invalidRegistrationProvider
+     */
     #[DataProvider('invalidRegistrationProvider')]
     public function testRejectsInvalidOrDuplicateRegistrations(string $prefix, array $components): void
     {

@@ -12,10 +12,12 @@ use Codemonster\Razor\Components\Contracts\ComponentResolverInterface;
 use Codemonster\Razor\Components\Parsing\ComponentParser;
 use Codemonster\Razor\Components\Parsing\ComponentSlotParser;
 use Codemonster\Razor\Exceptions\RazorException;
+use Codemonster\Razor\Internal\CompiledTemplate;
+use Codemonster\Razor\Internal\SourceFragment;
 
 final class Compiler
 {
-    private const CACHE_VERSION = '3';
+    private const CACHE_VERSION = '4';
 
     private readonly string $cachePath;
     private readonly ComponentResolverInterface $components;
@@ -67,8 +69,8 @@ final class Compiler
             'sha256',
             self::CACHE_VERSION . "\0" . $this->components->cacheSignature() . "\0" . $realFile . "\0" . $source,
         );
-        $cacheFile = $this->cachePath . DIRECTORY_SEPARATOR . hash('sha256', $realFile) . '.php';
-        $marker = "<?php /* razor-cache:{$signature} */ ?>";
+        $cacheFile = $this->cachePath . DIRECTORY_SEPARATOR . $signature . '.php';
+        $marker = "<?php /* razor-cache:{$signature} */";
 
         if ($this->cacheIsFresh($cacheFile, $marker)) {
             return $cacheFile;
@@ -76,7 +78,14 @@ final class Compiler
 
         // PHP consumes the first newline after a closing tag. Keep a dedicated
         // separator so the template's leading whitespace remains unchanged.
-        $compiled = $marker . "\n" . $this->compileSource($source, $realFile);
+        $template = new CompiledTemplate();
+        $this->componentCompiler->emit(
+            new SourceFragment($source),
+            $realFile,
+            $template,
+            fn (SourceFragment $fragment) => $this->compileRazorSource($fragment, $realFile, $template),
+        );
+        $compiled = $marker . ' /* razor-map:' . $template->encodedMap() . " */ ?>\n" . $template->php;
         $temporary = $cacheFile . '.' . bin2hex(random_bytes(6)) . '.tmp';
 
         try {
@@ -115,181 +124,161 @@ final class Compiler
         }
     }
 
-    private function compileSource(string $source, string $file): string
+    private function compileRazorSource(SourceFragment $fragment, string $file, CompiledTemplate $compiled): void
     {
-        return $this->componentCompiler->compile(
-            $source,
-            fn (string $segment): string => $this->compileRazorSource($segment, $file),
-            $file,
-        );
-    }
-
-    private function compileRazorSource(string $source, string $file): string
-    {
-        $compiled = '';
+        $source = $fragment->text;
         $length = strlen($source);
+        $plainStart = 0;
+
+        // Flush unchanged bytes in runs. Each separately copied expression keeps
+        // its own origin even if its opening whitespace was trimmed.
+        $emit = static function (int $start, int $end, string|SourceFragment ...$chunks) use ($compiled, $fragment, $source, &$plainStart): void {
+            $compiled->write(substr($source, $plainStart, $start - $plainStart), $fragment, $plainStart, true);
+            foreach ($chunks as $chunk) {
+                if ($chunk instanceof SourceFragment) {
+                    $compiled->write($chunk->text, $chunk, exact: true);
+                } else {
+                    $compiled->write($chunk, $fragment, $start);
+                }
+            }
+            $plainStart = $end;
+        };
 
         for ($offset = 0; $offset < $length;) {
+            $start = $offset;
+
             if (substr($source, $offset, 4) === '{{--') {
                 $end = strpos($source, '--}}', $offset + 4);
-
                 if ($end === false) {
-                    throw $this->syntaxError($file, $source, $offset, 'Unclosed Razor comment.');
+                    throw $this->syntaxError($file, $fragment, $offset, 'Unclosed Razor comment.');
                 }
 
-                $comment = substr($source, $offset, $end + 4 - $offset);
-                $compiled .= str_repeat("\n", substr_count($comment, "\n"));
                 $offset = $end + 4;
+                $emit($start, $offset, str_repeat("\n", substr_count(substr($source, $start, $offset - $start), "\n")));
                 continue;
             }
 
-            if (substr($source, $offset, 3) === '{!!') {
-                [$expression, $offset] = $this->readEcho($source, $offset + 3, '!!}', $file, $offset);
-                $compiled .= '<?= $__razor->raw(' . $expression . ') ?>';
-                continue;
-            }
-
-            if (substr($source, $offset, 2) === '{{') {
-                [$expression, $offset] = $this->readEcho($source, $offset + 2, '}}', $file, $offset);
-                $compiled .= '<?= $__razor->escape(' . $expression . ') ?>';
+            $raw = substr($source, $offset, 3) === '{!!';
+            if ($raw || substr($source, $offset, 2) === '{{') {
+                [$expression, $offset] = $this->readEcho(
+                    $fragment,
+                    $offset + ($raw ? 3 : 2),
+                    $raw ? '!!}' : '}}',
+                    $file,
+                    $start,
+                );
+                $emit($start, $offset, $raw ? '<?= $__razor->raw(' : '<?= $__razor->escape(', $expression, ') ?>');
                 continue;
             }
 
             if ($source[$offset] !== '@') {
-                $compiled .= $source[$offset];
                 $offset++;
                 continue;
             }
 
             if (substr($source, $offset, 3) === '@{{') {
-                $compiled .= '{{';
                 $offset += 3;
+                $emit($start, $offset, '{{');
                 continue;
             }
 
             if (($source[$offset + 1] ?? '') === '@') {
-                $compiled .= '@';
                 $offset += 2;
+                $emit($start, $offset, '@');
                 continue;
             }
 
             if (preg_match('/\G@([A-Za-z_][A-Za-z0-9_]*)/', $source, $match, 0, $offset) !== 1) {
-                $compiled .= '@';
                 $offset++;
                 continue;
             }
 
             $directive = $match[1];
-            $directiveStart = $offset;
-            $offset += strlen($match[0]);
-            $offset = $this->skipHorizontalWhitespace($source, $offset);
+            $offset = $this->skipHorizontalWhitespace($source, $offset + strlen($match[0]));
 
             if (in_array($directive, ['if', 'elseif', 'foreach', 'for', 'while', 'switch'], true)) {
-                [$arguments, $offset] = $this->readDirectiveArguments($source, $offset, $file, $directiveStart);
-                $compiled .= "<?php {$directive} ({$arguments}): ?>";
+                [$arguments, $offset] = $this->readDirectiveArguments($fragment, $offset, $file, $start);
+                $emit($start, $offset, "<?php {$directive} (", $arguments, '): ?>');
                 continue;
             }
 
-            $terminators = [
-                'endif' => 'endif',
-                'endforeach' => 'endforeach',
-                'endfor' => 'endfor',
-                'endwhile' => 'endwhile',
-                'endswitch' => 'endswitch',
-            ];
-
-            if (isset($terminators[$directive])) {
-                $compiled .= "<?php {$terminators[$directive]}; ?>";
+            if (in_array($directive, ['endif', 'endforeach', 'endfor', 'endwhile', 'endswitch'], true)) {
+                $emit($start, $offset, "<?php {$directive}; ?>");
                 continue;
             }
 
-            if ($directive === 'else') {
-                $compiled .= '<?php else: ?>';
+            if ($directive === 'else' || $directive === 'default') {
+                $emit($start, $offset, "<?php {$directive}: ?>");
                 continue;
             }
 
             if ($directive === 'case') {
-                [$arguments, $offset] = $this->readDirectiveArguments($source, $offset, $file, $directiveStart);
-                $compiled .= "<?php case {$arguments}: ?>";
-                continue;
-            }
-
-            if ($directive === 'default') {
-                $compiled .= '<?php default: ?>';
+                [$arguments, $offset] = $this->readDirectiveArguments($fragment, $offset, $file, $start);
+                $emit($start, $offset, '<?php case ', $arguments, ': ?>');
                 continue;
             }
 
             if (in_array($directive, ['break', 'continue'], true)) {
                 if (($source[$offset] ?? '') === '(') {
-                    [$arguments, $offset] = $this->readDirectiveArguments($source, $offset, $file, $directiveStart);
-                    $compiled .= "<?php if ({$arguments}) { {$directive}; } ?>";
+                    [$arguments, $offset] = $this->readDirectiveArguments($fragment, $offset, $file, $start);
+                    $emit($start, $offset, '<?php if (', $arguments, ") { {$directive}; } ?>");
                 } else {
-                    $compiled .= "<?php {$directive}; ?>";
+                    $emit($start, $offset, "<?php {$directive}; ?>");
                 }
 
                 continue;
             }
 
             if ($directive === 'include') {
-                [$arguments, $offset] = $this->readDirectiveArguments($source, $offset, $file, $directiveStart);
-                $parts = $this->splitArguments($arguments, $file, $source, $directiveStart);
+                [$arguments, $offset] = $this->readDirectiveArguments($fragment, $offset, $file, $start);
+                $parts = $this->splitArguments($arguments, $file, $fragment, $start);
 
-                if (count($parts) < 1 || count($parts) > 2) {
-                    throw $this->syntaxError($file, $source, $directiveStart, '@include expects a view and optional data array.');
+                if (count($parts) > 2) {
+                    throw $this->syntaxError($file, $fragment, $start, '@include expects a view and optional data array.');
                 }
 
-                $data = $parts[1] ?? '[]';
-                $compiled .= '<?= $__razor->includeView(' . $parts[0] . ', $__razorData, ' . $data . ') ?>';
+                $emit($start, $offset, '<?= $__razor->includeView(', $parts[0], ', $__razorData, ', $parts[1] ?? '[]', ') ?>');
                 continue;
             }
 
-            if ($directive === 'extends') {
-                [$arguments, $offset] = $this->readDirectiveArguments($source, $offset, $file, $directiveStart);
-                $compiled .= '<?php $__razor->extend(' . $arguments . '); ?>';
-                continue;
-            }
-
-            if ($directive === 'section') {
-                [$arguments, $offset] = $this->readDirectiveArguments($source, $offset, $file, $directiveStart);
-                $compiled .= '<?php $__razor->startSection(' . $arguments . '); ?>';
+            if (in_array($directive, ['extends', 'section', 'yield'], true)) {
+                [$arguments, $offset] = $this->readDirectiveArguments($fragment, $offset, $file, $start);
+                $prefix = match ($directive) {
+                    'extends' => '<?php $__razor->extend(',
+                    'section' => '<?php $__razor->startSection(',
+                    'yield' => '<?= $__razor->yieldSection(',
+                };
+                $emit($start, $offset, $prefix, $arguments, $directive === 'yield' ? ') ?>' : '); ?>');
                 continue;
             }
 
             if ($directive === 'endsection') {
-                $compiled .= '<?php $__razor->endSection(); ?>';
-                continue;
+                $emit($start, $offset, '<?php $__razor->endSection(); ?>');
             }
-
-            if ($directive === 'yield') {
-                [$arguments, $offset] = $this->readDirectiveArguments($source, $offset, $file, $directiveStart);
-                $compiled .= '<?= $__razor->yieldSection(' . $arguments . ') ?>';
-                continue;
-            }
-
-            $compiled .= substr($source, $directiveStart, $offset - $directiveStart);
         }
 
-        return $compiled;
+        $compiled->write(substr($source, $plainStart), $fragment, $plainStart, true);
     }
 
-    /** @return array{string, int} */
+    /** @return array{SourceFragment, int} */
     private function readEcho(
-        string $source,
+        SourceFragment $fragment,
         int $offset,
         string $terminator,
         string $file,
         int $start,
     ): array {
+        $source = $fragment->text;
         $end = $this->findTerminator($source, $offset, $terminator);
 
         if ($end === null) {
-            throw $this->syntaxError($file, $source, $start, "Unclosed {$terminator} expression.");
+            throw $this->syntaxError($file, $fragment, $start, "Unclosed {$terminator} expression.");
         }
 
-        $expression = trim(substr($source, $offset, $end - $offset));
+        $expression = $this->trimmed($fragment->slice($offset, $end - $offset));
 
-        if ($expression === '') {
-            throw $this->syntaxError($file, $source, $start, 'Razor output expression must not be empty.');
+        if ($expression->text === '') {
+            throw $this->syntaxError($file, $fragment, $start, 'Razor output expression must not be empty.');
         }
 
         return [$expression, $end + strlen($terminator)];
@@ -329,27 +318,28 @@ final class Compiler
         return null;
     }
 
-    /** @return array{string, int} */
+    /** @return array{SourceFragment, int} */
     private function readDirectiveArguments(
-        string $source,
+        SourceFragment $fragment,
         int $offset,
         string $file,
         int $start,
     ): array {
+        $source = $fragment->text;
         if (($source[$offset] ?? '') !== '(') {
-            throw $this->syntaxError($file, $source, $start, 'Razor directive expects parentheses.');
+            throw $this->syntaxError($file, $fragment, $start, 'Razor directive expects parentheses.');
         }
 
         $closing = $this->findClosingParenthesis($source, $offset);
 
         if ($closing === null) {
-            throw $this->syntaxError($file, $source, $start, 'Unclosed Razor directive arguments.');
+            throw $this->syntaxError($file, $fragment, $start, 'Unclosed Razor directive arguments.');
         }
 
-        $arguments = trim(substr($source, $offset + 1, $closing - $offset - 1));
+        $arguments = $this->trimmed($fragment->slice($offset + 1, $closing - $offset - 1));
 
-        if ($arguments === '') {
-            throw $this->syntaxError($file, $source, $start, 'Razor directive arguments must not be empty.');
+        if ($arguments->text === '') {
+            throw $this->syntaxError($file, $fragment, $start, 'Razor directive arguments must not be empty.');
         }
 
         return [$arguments, $closing + 1];
@@ -431,9 +421,10 @@ final class Compiler
         return null;
     }
 
-    /** @return list<string> */
-    private function splitArguments(string $arguments, string $file, string $source, int $start): array
+    /** @return non-empty-list<SourceFragment> */
+    private function splitArguments(SourceFragment $argument, string $file, SourceFragment $fragment, int $start): array
     {
+        $arguments = $argument->text;
         $parts = [];
         $partStart = 0;
         $stack = [];
@@ -472,15 +463,15 @@ final class Compiler
             }
 
             if ($character === ',' && $stack === []) {
-                $parts[] = trim(substr($arguments, $partStart, $index - $partStart));
+                $parts[] = $this->trimmed($argument->slice($partStart, $index - $partStart));
                 $partStart = $index + 1;
             }
         }
 
-        $parts[] = trim(substr($arguments, $partStart));
+        $parts[] = $this->trimmed($argument->slice($partStart));
 
-        if (in_array('', $parts, true)) {
-            throw $this->syntaxError($file, $source, $start, 'Razor directive contains an empty argument.');
+        if (in_array('', array_column($parts, 'text'), true)) {
+            throw $this->syntaxError($file, $fragment, $start, 'Razor directive contains an empty argument.');
         }
 
         return $parts;
@@ -497,9 +488,17 @@ final class Compiler
         return $offset;
     }
 
-    private function syntaxError(string $file, string $source, int $offset, string $message): RazorException
+    private function trimmed(SourceFragment $fragment): SourceFragment
     {
-        $line = substr_count(substr($source, 0, $offset), "\n") + 1;
+        $leadingTrimmed = ltrim($fragment->text);
+        $offset = strlen($fragment->text) - strlen($leadingTrimmed);
+
+        return $fragment->slice($offset, strlen(rtrim($leadingTrimmed)));
+    }
+
+    private function syntaxError(string $file, SourceFragment $fragment, int $offset, string $message): RazorException
+    {
+        $line = $fragment->line($offset);
 
         return new RazorException("{$message} [{$file}:{$line}]");
     }

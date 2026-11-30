@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Add opt-in Razor rendering with independent final, per-capture, and
+  aggregate HTML byte limits, including synchronous nested engines.
+- Preserve the original output writer's source location and discard
+  rejected output before reporting the limit failure.
+
 ## [2.1.1] - 2026-11-30
 
 ### Fixed

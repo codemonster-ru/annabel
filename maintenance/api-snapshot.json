@@ -12383,6 +12383,29 @@
                 }
             }
         },
+        "Codemonster\\Razor\\Exceptions\\OutputLimitExceeded": {
+            "package": "codemonster-ru/razor",
+            "file": "src/Exceptions/OutputLimitExceeded.php",
+            "kind": "class",
+            "abstract": false,
+            "final": true,
+            "extends": [
+                "RazorException"
+            ],
+            "implements": [],
+            "constants": [],
+            "properties": [],
+            "methods": {
+                "__construct": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "parameters": "publicreadonlystring$param,publicreadonlyint$param",
+                    "return": ""
+                }
+            }
+        },
         "Codemonster\\Razor\\Exceptions\\RazorException": {
             "package": "codemonster-ru/razor",
             "file": "src/Exceptions/RazorException.php",
@@ -12447,6 +12470,35 @@
                     "abstract": false,
                     "parameters": "string$param,array$param=[]",
                     "return": "string"
+                },
+                "renderBounded": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "parameters": "string$param,RenderLimits$param,array$param=[]",
+                    "return": "string"
+                }
+            }
+        },
+        "Codemonster\\Razor\\RenderLimits": {
+            "package": "codemonster-ru/razor",
+            "file": "src/RenderLimits.php",
+            "kind": "class",
+            "abstract": false,
+            "final": true,
+            "extends": [],
+            "implements": [],
+            "constants": [],
+            "properties": [],
+            "methods": {
+                "__construct": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "parameters": "publicreadonlyint$param,publicreadonlyint$param,publicreadonlyint$param,",
+                    "return": ""
                 }
             }
         },

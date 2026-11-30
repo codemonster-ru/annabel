@@ -76,7 +76,7 @@ function annabelApiContracts(): array
         'codemonster-ru/queue' => annabelApiAll(),
         'codemonster-ru/razor' => [
             'api' => [
-                '#^src/RazorEngine\.php$#',
+                '#^src/(RazorEngine|RenderLimits)\.php$#',
                 '#^src/Components/(ComponentRegistry|ComponentRenderContext|RenderedHtml)\.php$#',
                 '#^src/Components/Contracts/.+\.php$#',
                 '#^src/Exceptions/.+\.php$#',

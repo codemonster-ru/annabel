@@ -61,6 +61,58 @@ composer update
 vendor/bin/phpunit
 ```
 
+## Bounded rendering
+
+Call `renderBounded` when the application needs an explicit HTML byte budget:
+
+```php
+use Codemonster\Razor\RenderLimits;
+
+$html = $engine->renderBounded('page', new RenderLimits(
+    finalBytes: 1_048_576,
+    bufferBytes: 1_048_576,
+    aggregateBytes: 8_388_608,
+), ['title' => 'Example']);
+```
+
+- `finalBytes` limits the returned HTML after applying every layout. Zero
+  allows an empty response. Rendering a section or moving it into a layout
+  leaves the final count equal to bytes actually present in the returned HTML.
+- `bufferBytes` limits each template, section, and evaluated lazy slot.
+  `aggregateBytes` limits cumulative bytes accepted by all such captures in
+  the operation, including a fragment written into another capture. Reusing
+  a fragment counts each actual write. Unused lazy slots consume no budget.
+  The capture limits must be positive. Every limit is inclusive.
+- Synchronous nested Razor engines inherit the capture budgets, including
+  consumers calling ordinary `render()` inside a component. An explicit
+  nested `renderBounded()` adds child limits while also charging its writes
+  to its parent. Outside a bounded operation `render()` remains unchanged.
+- A limit failure throws a `RazorException` with `OutputLimitExceeded` either
+  as the exception or in its `getPrevious()` chain. Its `limit` is `final`,
+  `buffer`, or `aggregate`, and `maxBytes` is the limit exceeded. Capture
+  failures retain the first writer's source location where Razor can map it.
+  The engine closes its own buffers before surfacing the failure. The caller
+  must send the returned HTML only after successful rendering.
+
+Razor captures every PHP output write with a one-byte flush threshold.
+The handler records the first rejected write, discards it and discards any
+following writes for that budget. Razor reports the failure at the next
+capture boundary. Trusted PHP can continue executing until that boundary.
+Throwing from a PHP output handler can forward its original bytes to the
+caller's output, which is why the handler only records the failure.
+
+The capture limits apply to retained HTML payload, not peak PHP memory.
+A PHP expression can allocate a large string before writing it. PHP can also
+allocate temporary space for a whole write before invoking the handler.
+Allocator overhead, temporary copies, application or provider allocations,
+and output into unmanaged buffers remain outside the byte budgets. Keep
+template and component execution synchronous and leave the output buffer
+stack under Razor's control. This API does not sandbox trusted PHP and does
+not support suspending a render across Fiber switches.
+
+Bounded and ordinary rendering use the same generated PHP. They can use
+the same compiled cache, including with OPcache timestamp checks disabled.
+
 ## Diagnostics and compiled caches
 
 Razor reports the authored view and source location for compiler failures and

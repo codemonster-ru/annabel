@@ -5,7 +5,8 @@ namespace Codemonster\Cms\Modules\Pages\Models;
 use Codemonster\Database\ORM\Model;
 
 /**
- * @property int|string $id
+ * @property int|string|null $id
+ * @property int $revision
  * @property int|string|null $created_by
  * @property int|string|null $owner_id
  * @property int|string|null $updated_by
@@ -46,6 +47,7 @@ class Page extends Model
 
     /** @var array<string, string> */
     protected array $casts = [
+        'revision' => 'integer',
         'created_by' => 'integer',
         'owner_id' => 'integer',
         'updated_by' => 'integer',

@@ -1,5 +1,7 @@
 <script setup>
-import { computed, ref, useId } from 'vue';
+import { t } from '../../../../../resources/js/i18n.js';
+import { computed, nextTick, ref, useId, watch } from 'vue';
+import { useMediaQuery } from '../support/useMediaQuery.js';
 
 defineOptions({ inheritAttrs: false });
 
@@ -22,11 +24,14 @@ const emit = defineEmits(['update:sidebarCollapsed']);
 const mobileSidebarOpen = ref(false);
 const sidebarEngaged = ref(false);
 const sidebarId = `app-admin-sidebar-${useId()}`;
+const sidebar = ref(null);
+const mobileToggle = ref(null);
+const desktop = useMediaQuery('(min-width: 1024px)');
 const isSidebarCompact = computed(() => props.sidebarCollapsed && !sidebarEngaged.value);
 const mobileToggleAttrs = computed(() => ({
   'aria-controls': sidebarId,
   'aria-expanded': mobileSidebarOpen.value,
-  'aria-label': mobileSidebarOpen.value ? 'Close navigation' : 'Open navigation',
+  'aria-label': mobileSidebarOpen.value ? t('ui.close_navigation') : t('ui.open_navigation'),
 }));
 
 function updateSidebarCollapsed(value) {
@@ -39,13 +44,31 @@ function toggleSidebarCollapsed() {
   updateSidebarCollapsed(!props.sidebarCollapsed);
 }
 
-function toggleMobileSidebar() {
-  mobileSidebarOpen.value = !mobileSidebarOpen.value;
+async function toggleMobileSidebar() {
+  if (mobileSidebarOpen.value) {
+    closeMobileSidebar();
+    return;
+  }
+
+  mobileSidebarOpen.value = true;
+  await nextTick();
+  if (mobileSidebarOpen.value) {
+    const current = sidebar.value?.querySelector('a[aria-current="page"]');
+    (current ?? sidebar.value)?.focus({ preventScroll: true });
+  }
 }
 
-function closeMobileSidebar() {
+async function closeMobileSidebar(restoreFocus = true) {
   mobileSidebarOpen.value = false;
+  await nextTick();
+  if (restoreFocus === true && !desktop.value && !mobileSidebarOpen.value) {
+    mobileToggle.value?.querySelector('button')?.focus({ preventScroll: true });
+  }
 }
+
+watch(desktop, (value) => {
+  if (value && mobileSidebarOpen.value) closeMobileSidebar(false);
+});
 
 function handleFocusOut(event) {
   if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -54,9 +77,20 @@ function handleFocusOut(event) {
 }
 
 function handleKeydown(event) {
-  if (event.key === 'Escape' && mobileSidebarOpen.value && !event.defaultPrevented) {
+  if (!mobileSidebarOpen.value || event.defaultPrevented) return;
+  if (event.key === 'Escape') {
     event.preventDefault();
     closeMobileSidebar();
+  } else if (event.key === 'Tab') {
+    const items = [...(sidebar.value?.querySelectorAll('a[href], button:not(:disabled)') ?? [])]
+      .filter((item) => item.tabIndex >= 0 && item.getClientRects().length > 0);
+    const first = items[0];
+    const last = items.at(-1);
+    const active = document.activeElement;
+    if (!first || (event.shiftKey ? active === first || active === sidebar.value : active === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last ?? sidebar.value : first ?? sidebar.value)?.focus();
+    }
   }
 }
 </script>
@@ -75,6 +109,9 @@ function handleKeydown(event) {
   >
     <aside
       :id="sidebarId"
+      ref="sidebar"
+      tabindex="-1"
+      :inert="!desktop && !mobileSidebarOpen"
       class="app-admin-layout__aside"
       @mouseenter="sidebarEngaged = true"
       @mouseleave="sidebarEngaged = false"
@@ -82,6 +119,9 @@ function handleKeydown(event) {
       @focusout="handleFocusOut"
     >
       <div class="app-admin-layout__brand">
+        <button v-if="mobileSidebarOpen" class="app-admin-layout__mobile-close" type="button" @click="closeMobileSidebar()">
+          {{ t('ui.close_navigation') }}
+        </button>
         <slot
           name="brand"
           :is-sidebar-collapsed="sidebarCollapsed"
@@ -102,14 +142,14 @@ function handleKeydown(event) {
     <button
       class="app-admin-layout__mobile-backdrop"
       type="button"
-      aria-label="Close navigation"
+      :aria-label="t('ui.close_navigation')"
       tabindex="-1"
-      @click="closeMobileSidebar"
+      @click="closeMobileSidebar()"
     />
 
-    <div class="app-admin-layout__main">
+    <div class="app-admin-layout__main" :inert="mobileSidebarOpen">
       <header class="app-admin-layout__header">
-        <div class="app-admin-layout__mobile-toggle">
+        <div ref="mobileToggle" class="app-admin-layout__mobile-toggle">
           <slot
             name="mobile-toggle"
             :mobile-toggle-attrs="mobileToggleAttrs"
@@ -185,6 +225,10 @@ function handleKeydown(event) {
   min-inline-size: 0;
   padding: var(--cm-space-3) var(--cm-space-4);
   border-block-end: var(--cm-border-width) solid var(--cm-color-border-default);
+}
+
+.app-admin-layout__mobile-close {
+  margin-inline-end: var(--cm-space-2);
 }
 
 .app-admin-layout__aside-content {

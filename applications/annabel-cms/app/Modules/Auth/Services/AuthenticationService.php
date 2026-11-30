@@ -9,11 +9,11 @@ use Psr\Clock\ClockInterface;
 
 class AuthenticationService implements AuthenticatorInterface
 {
-    public function __construct(private ClockInterface $clock)
+    public function __construct(private ClockInterface $clock, private AccessState $access)
     {
     }
 
-    public function attempt(string $login, string $password): ?AuthenticatedUser
+    public function attempt(string $login, #[\SensitiveParameter] string $password): ?AuthenticatedUser
     {
         $user = User::findByLogin(trim($login));
 
@@ -21,12 +21,6 @@ class AuthenticationService implements AuthenticatorInterface
             return null;
         }
 
-        return new AuthenticatedUser(
-            $user->id,
-            (string) $user->username,
-            (string) $user->email,
-            $user->roleCodes(),
-            $user->permissionCodes(),
-        );
+        return $this->access->identity($user);
     }
 }

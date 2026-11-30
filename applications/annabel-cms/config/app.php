@@ -4,6 +4,8 @@ use Codemonster\Cms\Providers\CodeMonsterUiServiceProvider;
 
 return [
     'providers' => [
-        CodeMonsterUiServiceProvider::class,
+        'extra' => [CodeMonsterUiServiceProvider::class],
+        'discover' => false,
+        'packages' => false,
     ],
 ];

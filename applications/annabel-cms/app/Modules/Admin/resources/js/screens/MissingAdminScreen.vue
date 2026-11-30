@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../../../../../resources/js/i18n.js';
 defineProps({
   screen: {
     type: String,
@@ -9,6 +10,6 @@ defineProps({
 
 <template>
   <p class="field__error">
-    The admin screen "{{ screen }}" is not registered.
+    {{ t('screen.missing', { screen }) }}
   </p>
 </template>

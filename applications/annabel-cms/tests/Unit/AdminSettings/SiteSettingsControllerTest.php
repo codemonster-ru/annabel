@@ -20,12 +20,13 @@ class SiteSettingsControllerTest extends TestCase
             ->with([
                 'site_name' => 'Example site',
                 'locale' => 'en-US',
-            ])
+            ], 1)
             ->willReturn($this->settings());
 
         $response = $this->controller($repository)->update(new Request('POST', '/', [], [
             'site_name' => ' Example site ',
             'locale' => 'en-US',
+            'revision' => '1',
         ]));
         $payload = json_decode((string) $response->getContent(), true);
 
@@ -64,6 +65,7 @@ class SiteSettingsControllerTest extends TestCase
             'id' => 1,
             'site_name' => 'Example site',
             'locale' => 'en-US',
+            'revision' => 2,
         ], true);
     }
 }

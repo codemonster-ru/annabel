@@ -10,6 +10,10 @@ use Codemonster\View\View;
 
 class PageController
 {
+    private const PUBLIC_HEADERS = [
+        'Content-Security-Policy' => "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
+    ];
+
     public function __construct(
         private PageResolver $pages,
         private SiteSettings $settings,
@@ -35,7 +39,7 @@ class PageController
             return new Response($this->view->render('pages::not-found', [
                 'title' => 'Page not found',
                 'site' => $site,
-            ]), 404);
+            ]), 404, self::PUBLIC_HEADERS);
         }
 
         return new Response($this->view->render('pages::show', [
@@ -44,6 +48,6 @@ class PageController
             'meta_description' => $page->meta_description,
             'content' => $page->content,
             'site' => $site,
-        ]));
+        ]), 200, self::PUBLIC_HEADERS);
     }
 }

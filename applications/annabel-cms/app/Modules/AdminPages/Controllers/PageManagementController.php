@@ -7,6 +7,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Models\User;
 use Codemonster\Cms\Modules\Pages\Models\Page;
+use Codemonster\Cms\Support\WriteRevision;
 use Codemonster\DateTime\DateTime;
 use Codemonster\DateTime\InvalidDateTimeException;
 use Codemonster\Http\Request;
@@ -186,7 +187,7 @@ class PageManagementController
         return $this->save($request, $page);
     }
 
-    public function destroy(string $id): Response
+    public function destroy(Request $request, string $id): Response
     {
         $page = Page::find($id);
 
@@ -200,7 +201,15 @@ class PageManagementController
             return Response::json(['message' => 'Forbidden'], 403);
         }
 
-        $page->delete();
+        $revision = WriteRevision::expected($request);
+        if ($revision === null) {
+            return WriteRevision::required();
+        }
+        if ($revision !== $page->revision
+            || db()->table('pages')->where('id', $id)->where('revision', $revision)->delete() !== 1
+        ) {
+            return WriteRevision::conflict();
+        }
 
         return Response::json(['message' => 'Page deleted successfully.']);
     }
@@ -210,6 +219,15 @@ class PageManagementController
         $user = $this->users->current();
         if ($user === null) {
             return Response::json(['message' => 'Unauthenticated'], 401);
+        }
+
+        $isNew = $page->id === null;
+        $revision = WriteRevision::expected($request);
+        if (!$isNew && $revision === null) {
+            return WriteRevision::required();
+        }
+        if (!$isNew && $revision !== $page->revision) {
+            return WriteRevision::conflict();
         }
 
         $validated = $this->validator->validateOrFail([
@@ -261,7 +279,6 @@ class PageManagementController
         }
 
         $isActive = in_array((string) $request->input('is_active'), ['1', 'true', 'on'], true);
-        $isNew = !$page->id;
         $currentOwnerId = $page->owner_id ?? $user->id;
         $requestedOwnerId = $request->input('owner_id');
 
@@ -301,7 +318,7 @@ class PageManagementController
             'meta_title' => $validated['meta_title'] !== '' ? $validated['meta_title'] : null,
             'meta_description' => $validated['meta_description'] !== '' ? $validated['meta_description'] : null,
             'content' => $validated['content'],
-            'is_active' => $isActive,
+            'is_active' => (int) $isActive,
             'active_from' => $activeFrom,
             'active_until' => $activeUntil,
             'owner_id' => $currentOwnerId,
@@ -318,8 +335,21 @@ class PageManagementController
             $attributes['activated_at'] = DateTime::now($this->clock, 'UTC')->format(DateTime::DATABASE_FORMAT);
         }
 
-        $page->fill($attributes);
-        $page->save();
+        if ($revision === null || $isNew) {
+            $page->fill($attributes);
+            $page->save();
+            $page->revision = 1;
+        } else {
+            $attributes['revision'] = $revision + 1;
+            $updatedAt = $this->clock->now()->setTimezone(new \DateTimeZone('UTC'));
+            $attributes['updated_at'] = $updatedAt->format(DateTime::DATABASE_FORMAT);
+            if (db()->table('pages')->where('id', $page->id)->where('revision', $revision)->update($attributes) !== 1) {
+                return WriteRevision::conflict();
+            }
+            $page->fill($attributes);
+            $page->revision = $attributes['revision'];
+            $page->setAttribute('updated_at', $attributes['updated_at']);
+        }
 
         return Response::json([
             'message' => 'Page saved successfully.',
@@ -332,6 +362,7 @@ class PageManagementController
     {
         return [
             'id' => $page->id,
+            'revision' => $page->revision,
             'created_by' => $page->created_by,
             'owner_id' => $page->owner_id,
             'updated_by' => $page->updated_by,

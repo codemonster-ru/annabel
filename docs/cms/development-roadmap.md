@@ -1,0 +1,192 @@
+# Annabel CMS Development Roadmap
+
+The [architecture baseline](architecture-baseline.md) fixes the direction.
+This roadmap sequences implementation and records evidence required to close
+each stage. Its proposed gates and open choices are for owner review. A stage
+closes when its applicable decisions are recorded and its criteria are met.
+The complete list of future standards is in the [standards registry](standards-registry.md).
+
+## 1. Architecture Baseline
+
+- **Dependencies.** The ecosystem audit and the owner-approved direction.
+- **Decisions.** Record approved boundaries and extension trust. Leave the
+  product, operational, and commercial questions open in the baseline.
+- **Done when.** The audit, baseline, security and debt registers, standards
+  registry, and roadmap are linked from the canonical repository. Their
+  evidence has a dated revision, and approved decisions are identifiable.
+
+## 2. Security & Core Hardening
+
+**CLOSED for the locally accepted profile.**
+
+- **Dependencies.** Stage 1, the [security register](security-register.md), and
+  current CMS install and authorization behavior.
+- **S1. CLOSED.** The [authorization model](authorization.md) passed
+  [local acceptance](authorization.md#s1-acceptance-record) on a single CMS
+  server with MySQL/InnoDB, including a clean install and upgrade from v1.1.0.
+- **S2. CLOSED for the locally accepted profile.** The [secure installation
+  contract](installation.md) covers first-install authority, the shared Web
+  and CLI installer, and restart recovery. The [acceptance
+  record](security-register.md#s2-authority-and-recovery-during-initial-setup)
+  records the qualified topology. Production deployment evidence remains part
+  of the release gate.
+- **S3. CLOSED for the locally accepted profile.** The single-host
+  PHP-FPM/MySQL profile passed the filesystem trust boundary, digest switching
+  with OPcache, and recovery gates. The [security register](security-register.md#s3-module-discovery-and-registry-failure)
+  records the evidence and the remaining production deployment gate.
+- **S4–S6. CLOSED for the locally accepted profile.** The reproducible
+  candidate with published Session `v2.2.0` passed S1–S6, including clean Web
+  and CLI installation, Setup recovery, upgrades from S3 and v1.1.0, and backup
+  restore. [Local acceptance record](security-hardening.md#local-acceptance-record)
+- **Production qualification remains open.** Apply the S2–S6 gates to the
+  actual deployment environment. Full external module lifecycle and migration
+  coordination continue in stages 8 and 9. [Security register](security-register.md)
+
+## 3. Administration Modernization
+
+**Closed for local acceptance.** The [ANN-002 conformance record](administration-standard.md#local-conformance-record)
+records the frontend, browser, Linux lifecycle, upgrade, and restore evidence.
+Production qualification remains specific to the deployment host.
+
+- **Dependencies.** Stage 1. Build and UI verification can proceed alongside
+  stage 2. Production acceptance depends on the applicable stage 2 controls.
+- **Implementation.** Admin and Setup use the fixed Node/npm toolchain.
+  Admin supports revision-checked Pages and Settings, optional account mail,
+  and English and Russian interfaces. Temporary-password provisioning remains
+  available without SMTP. See [account provisioning](authorization.md#provisioning-and-recovery).
+- **Decisions.** Select the npm and Node versions for both Vite builds, the
+  supported upgrade source, and the Admin screen and icon compatibility scope.
+- **Done when.** Admin and Setup build from a clean checkout with the approved
+  CodeMonster UI Vue versions. The manifests and bundles agree, VueForge is
+  absent from the new dependency graph, and browser acceptance covers Setup,
+  authentication, password reset, CRUD, navigation, and keyboard interactions.
+  The release upgrade test starts with the supported legacy CMS release and
+  preserves data. D6 cleanup passed alongside the supported upgrade path.
+
+## 4. CodeMonster UI Razor 2.0
+
+**CLOSED for the locally qualified profile.** Published UI Razor `v2.0.0`
+passed clean Composer consumption and CMS deployment and rollback acceptance.
+The [acceptance record](ui-razor-2-acceptance.md) records both distribution
+digests, regression evidence, and the remaining commercial hosting gates.
+
+- **Dependencies.** Stage 1, CodeMonster UI canonical contracts and published
+  npm outputs, and the standalone `codemonster-ru/ui-razor` source/release path.
+  Adapter work can proceed independently of Admin behavior in stage 3.
+- **Decisions.** Agree the initial coverage matrix, compatibility policy for
+  existing Razor props/slots and generated markup, aligned CSS/tokens/icons/
+  Runtime versions, and which repository owns each change and release gate.
+- **Done when.** The standalone package implements the agreed contracts with
+  parity evidence for markup, forms, ARIA, assets, and selected behaviors.
+  Published Composer assets and metadata match the declared UI versions.
+  A clean CMS consumption test verifies server output and selected Vanilla
+  controllers without introducing duplicate CMS-owned UI implementations.
+
+## 5. Asset Management
+
+- **Dependencies.** Stages 3 and 4 provide concrete Vite, Composer, and Vanilla
+  consumers. Stage 2 supplies the deployment trust requirements.
+- **Decisions.** Agree manifest ownership, namespace and version rules,
+  integrity policy, CSP, asset groups, deployment switching, and invalidation.
+- **Done when.** Admin, Setup, and public consumers resolve the assets owned by
+  their release. Tests cover missing/corrupt resources, consistent switching,
+  dependency deduplication, and rollback. The selected public Runtime is loaded
+  only where needed. Measurements establish the D4 request and bundle baseline.
+
+## 6. Theme System
+
+- **Dependencies.** Stages 4 and 5, Razor view resolution, the existing public
+  routes and templates, and the S4 trusted template boundary.
+- **Decisions.** Choose supported layout and override points, lookup and
+  fallback order, preview and activation semantics, and behavior after removal.
+- **Done when.** A system theme and a second trusted theme demonstrate shared
+  layouts, overrides, resource selection, preview and rollback. `/`, existing
+  page URLs, 404, and existing content survive activation or missing theme
+  assets. Theme changes use the agreed cache and locale behavior. D5 policy
+  and any changed resolver behavior have regression coverage.
+
+## 7. Component System
+
+- **Dependencies.** Stages 4–6 plus the Razor component registry. Use the
+  existing UI Razor implementation for shared components.
+- **Decisions.** Choose block identity and data versioning, editor and public
+  renderer responsibilities, client lifecycle, update of stored block data,
+  and recovery for absent block types.
+- **Done when.** A reference block covers authored data, validation, preview,
+  server rendering, Vanilla initialization and teardown, accessible controls,
+  the intended no-JS behavior, and preserved content after a schema upgrade or
+  component removal. Developer examples match the implemented contract.
+
+## 8. Module System
+
+- **Dependencies.** Stage 2 and the asset and Admin boundaries from stages 3
+  and 5. A module that contributes content uses stages 6–7 as applicable.
+- **Decisions.** Agree module ID, manifest format, version constraints, route
+  and table ownership, permissions, dependencies, and public contracts.
+  Resolve D2 ownership and coordinate changes to installed schemas with D1.
+- **Done when.** One trusted optional module exercises declared routes,
+  permissions, services, schema, assets and an Admin entry. Static and runtime
+  checks cover conflicting names, missing dependencies, and impermissible
+  cross-module access. Core and the documented supported module combinations
+  boot after upgrade with existing data.
+
+## 9. Extension Lifecycle
+
+- **Dependencies.** Stage 8, the S3 admission policy, and D1/D2 decisions on
+  recovery, schema ownership, and migration identity.
+- **Decisions.** Agree which artifact version may execute, which transitions
+  are permitted, the recovery and rollback model, and which data survives
+  disable or uninstall.
+- **Done when.** The trusted reference extension can move through install,
+  enable, update, disable, and uninstall. An incompatible version, unavailable
+  registry, parallel operation, or interrupted update results in a documented
+  safe state. Runtime activation and registry state agree with the admitted
+  version and applied schema.
+
+## 10. Extension Distribution & Licensing
+
+- **Dependencies.** Stage 9, Release and Compatibility and Security evidence,
+  and the owner's decision on publishers, channels, and commercial terms.
+- **Decisions.** Choose source and package format, provenance and admission,
+  update channels, revocation, supported license or entitlement states, and
+  how commercial support handles interrupted updates or unavailable services.
+- **Done when.** A published test extension can be verified, admitted,
+  updated, recovered, and revoked in the trusted model. The proposed licensing
+  rules and supported entitlement transitions have documented tests. This stage
+  is required for offering extension distribution or licensing.
+
+## 11. Production Website
+
+- **Dependencies.** Stages 2–5 and the portions of stages 6–9 required by the
+  website's accepted feature set. Stage 10 is required only if that website
+  offers extension distribution or licensing.
+- **Decisions.** Choose site scope, theme, content workflow and locales, ingress
+  and storage topology, performance budgets, operation and support ownership,
+  and the release and recovery objective.
+- **Done when.** The exact site artifact passes fresh install and supported
+  upgrade, restore, public and Admin browser checks, the approved security
+  profile, locale checks where applicable, and the agreed response and asset
+  budgets. Deployment and rollback instructions have been exercised.
+
+## Commercial release conditions
+
+- [ ] Qualify a traceable production artifact and its published dependency
+  versions. Align installation documentation with the supported channel.
+- [ ] Close the applicable security findings with evidence on the selected
+  production topology. Enforce the trusted execution boundary.
+- [ ] Demonstrate a fresh install, supported upgrades, data preservation,
+  backup/restore, and operations ownership. Run acceptance on the artifact
+  that will ship, including both frontend builds when in scope.
+- [ ] Qualify the standards required by the features offered. Independent
+  module updates require the lifecycle gate. Distribution or paid entitlements
+  also require stage 10. A commercial website deployment requires stage 11.
+
+## Local public-site development
+
+Local work on routes, server-rendered pages, the system theme, and reference
+components can start from the trusted development checkout. Use the existing
+Razor server path and packaged assets within their audited compatibility scope.
+Experiments against future UI contracts need pinned artifacts and conformance
+checks. Marketplace, licensing, public release publication, multi-node
+operation, and external module distribution are independent of this local work.
+The stage gates still apply before offering the corresponding features.

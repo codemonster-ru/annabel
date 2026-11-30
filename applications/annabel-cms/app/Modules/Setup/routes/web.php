@@ -1,18 +1,11 @@
 <?php
 
 use Codemonster\Cms\Modules\Setup\Controllers\SetupController;
-use Codemonster\Cms\Modules\Setup\Middleware\RedirectIfInstalled;
-use Codemonster\Security\RateLimiting\ThrottleRequests;
 
-router()->get('/setup', [SetupController::class, 'index'])
-    ->middleware(RedirectIfInstalled::class);
-
-router()->get('/setup/requirements', [SetupController::class, 'requirements'])
-    ->middleware(RedirectIfInstalled::class);
-
-router()->post('/setup/database', [SetupController::class, 'database'])
-    ->middleware(RedirectIfInstalled::class);
-
-router()->post('/setup', [SetupController::class, 'install'])
-    ->middleware(RedirectIfInstalled::class)
-    ->middleware(ThrottleRequests::class, '5,60');
+router()->get('/setup', [SetupController::class, 'index']);
+router()->post('/setup/authorize', [SetupController::class, 'authorize']);
+router()->get('/setup/status', [SetupController::class, 'status']);
+router()->get('/setup/requirements', [SetupController::class, 'requirements']);
+router()->post('/setup/database', [SetupController::class, 'database']);
+router()->post('/setup', [SetupController::class, 'install']);
+router()->post('/setup/continue', [SetupController::class, 'advance']);

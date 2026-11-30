@@ -1,193 +1,110 @@
 <script setup>
-import { CmAlert } from '@codemonster-ru/ui-vue';
-import { CmButton } from '@codemonster-ru/ui-vue';
-import AppNavMenu from '../../../../resources/js/components/AppNavMenu.vue';
+import { locale, t } from '../../../../resources/js/i18n.js';
+import { nextTick, ref, watch } from 'vue';
+import { CmAlert, CmButton, CmInput } from '@codemonster-ru/ui-vue';
+import CmField from '../../../../resources/js/components/AppField.vue';
 import AppSetupLayout from './components/AppSetupLayout.vue';
-import licenseAgreement from '../content/license-agreement.txt?raw';
+import AppProgressBar from './components/AppProgressBar.vue';
 import SetupStepAdministrator from './components/SetupStepAdministrator.vue';
 import SetupStepDatabase from './components/SetupStepDatabase.vue';
 import SetupStepLicense from './components/SetupStepLicense.vue';
 import SetupStepRequirements from './components/SetupStepRequirements.vue';
-import SetupStepReview from './components/SetupStepReview.vue';
-import SetupStepWelcome from './components/SetupStepWelcome.vue';
+import agreement from '../content/license-agreement.txt?raw';
+import translatedAgreement from '../content/license-agreement.ru.txt?raw';
 import { useSetupFlow } from './composables/useSetupFlow';
 
-const props = defineProps({
-  boot: {
-    type: Object,
-    default: () => ({}),
-  },
+const props = defineProps({ boot: { type: Object, required: true } });
+const {
+  step, title, token, target, username, password, adminUsername, adminEmail, adminPassword, confirmation,
+  licenseAccepted, requirements, status, busy, message, needsRefresh, blocked, errors, submit,
+} = useSetupFlow(props.boot);
+const titleElement = ref(null);
+
+function changeSetupLocale(event) {
+  document.cookie = `annabel-setup-locale=${event.target.value}; Path=/setup; SameSite=Lax; Secure; Max-Age=31536000`;
+  window.location.reload();
+}
+
+watch(step, async () => {
+  await nextTick();
+  titleElement.value?.focus();
 });
 
-const {
-  adminUrl,
-  busy,
-  canGoBack,
-  canGoNext,
-  clearStepErrors,
-  clearStepFieldError,
-  currentStep,
-  currentStepError,
-  currentStepTitle,
-  databaseChecking,
-  firstError,
-  goToNextStep,
-  goToPreviousStep,
-  goToStep,
-  handlePrimaryActionKeydown,
-  installationComplete,
-  licenseAccepted,
-  loadRequirements,
-  loading,
-  requirementsChecks,
-  requirementsError,
-  requirementsLoading,
-  requirementsPassed,
-  setupAdminEmail,
-  setupAdminPassword,
-  setupAdminPasswordConfirmation,
-  setupAdminUsername,
-  setupDbDatabase,
-  setupDbHost,
-  setupDbPassword,
-  setupDbPort,
-  setupDbUsername,
-  setupErrorTitle,
-  siteUrl,
-  stepErrors,
-  stepItems,
-  submitPrimaryAction,
-  visit,
-} = useSetupFlow(props.boot);
+const phases = {
+  migrations: t('ui.preparing_the_database_schema'),
+  seeds: t('ui.initializing_site_defaults'),
+  administrator: t('ui.creating_the_first_administrator'),
+  verify: t('ui.checking_readiness'),
+};
 </script>
 
 <template>
-  <AppSetupLayout
-      as="form"
-      :title="currentStepTitle"
-      method="post"
-      action="/setup"
-      novalidate
-      @submit.prevent="submitPrimaryAction"
-      @keydown.enter="handlePrimaryActionKeydown"
-    >
-      <template #brand>
-        <div class="setup-brand">
-          <span class="setup-brand__name">Annabel</span>
-        </div>
-      </template>
+  <AppSetupLayout as="form" :aria-busy="busy" @submit.prevent="submit" method="post">
+    <template #brand>
+      <span class="setup-brand__name">Annabel</span>
+    </template>
+    <template #title>
+      <span ref="titleElement" tabindex="-1">{{ title }}</span>
+    </template>
 
-      <template #aside>
-        <AppNavMenu
-          class="setup-nav"
-          :items="stepItems"
-          :model-value="currentStep"
-          aria-label="Installation steps"
-          variant="pills"
-          @select="goToStep($event.value)"
-        />
-      </template>
-
-      <div class="setup-form">
-        <SetupStepWelcome
-          v-if="currentStep === 'welcome'"
-        />
-
-        <SetupStepLicense
-          v-else-if="currentStep === 'license'"
-          :agreement="licenseAgreement"
-          :accepted="licenseAccepted"
-          :error="firstError(stepErrors.license || {}, 'license_agreement')"
-          @update:accepted="licenseAccepted = $event"
-          @clear-errors="clearStepErrors('license')"
-        />
-
-        <SetupStepRequirements
-          v-else-if="currentStep === 'requirements'"
-          :checks="requirementsChecks"
-          :loading="requirementsLoading"
-          :error="requirementsError || firstError(stepErrors.requirements || {}, 'requirements')"
-          :passed="requirementsPassed"
-        />
-
-        <SetupStepDatabase
-          v-else-if="currentStep === 'database'"
-          v-model:db-host="setupDbHost"
-          v-model:db-port="setupDbPort"
-          v-model:db-database="setupDbDatabase"
-          v-model:db-username="setupDbUsername"
-          v-model:db-password="setupDbPassword"
-          :errors="stepErrors.database || {}"
-          @clear-errors="clearStepFieldError('database', $event)"
-        />
-
-        <SetupStepAdministrator
-          v-else-if="currentStep === 'administrator'"
-          v-model:admin-username="setupAdminUsername"
-          v-model:admin-email="setupAdminEmail"
-          v-model:admin-password="setupAdminPassword"
-          v-model:admin-password-confirmation="setupAdminPasswordConfirmation"
-          :errors="stepErrors.administrator || {}"
-          @clear-errors="clearStepFieldError('administrator', $event)"
-        />
-
-        <SetupStepReview
-          v-else
-          :installing="loading"
-          :installed="installationComplete"
-        />
+    <div class="setup-form">
+      <label v-if="step === 'authorize'">
+        {{ t('ui.setup_language') }}
+        <select :value="boot.interfaceLocale || 'en'" @change="changeSetupLocale">
+          <option value="en" lang="en">English</option>
+          <option value="ru" lang="ru">Русский</option>
+        </select>
+      </label>
+      <CmField v-if="step === 'authorize'" :label="t('ui.installation_token')" required v-slot="{ controlId }">
+        <CmInput :id="controlId" v-model="token" type="password" required maxlength="64" spellcheck="false" autocomplete="off" />
+      </CmField>
+      <SetupStepRequirements
+        v-else-if="step === 'requirements'"
+        :checks="requirements?.checks || []"
+        :passed="Boolean(requirements?.passed)"
+        :loading="busy"
+      />
+      <SetupStepLicense
+        v-else-if="step === 'license'"
+        v-model:accepted="licenseAccepted"
+        :agreement="agreement"
+        :translation="locale === 'ru' ? translatedAgreement : ''"
+      />
+      <SetupStepDatabase v-else-if="step === 'database' && target" :target="target" v-model:username="username" v-model:password="password" />
+      <SetupStepAdministrator
+        v-else-if="step === 'administrator'"
+        v-model:admin-username="adminUsername"
+        v-model:admin-email="adminEmail"
+        v-model:admin-password="adminPassword"
+        v-model:admin-password-confirmation="confirmation"
+      />
+      <div v-else-if="step === 'progress'" class="setup-step">
+        <p aria-live="polite">{{ phases[status?.phase] }}</p>
+        <AppProgressBar v-if="busy" indeterminate :label="t('ui.installation_progress')" />
       </div>
+      <p v-else-if="step === 'closed'">{{ t('ui.sign_in_if_installation_has_already_completed') }}</p>
+      <p v-else-if="step === 'installed'" role="status">{{ t('ui.annabel_is_ready_sign_in_with_the_administrator') }}</p>
 
-      <CmAlert v-if="currentStepError" class="setup-step-alert" tone="danger" :title="setupErrorTitle">
-        {{ currentStepError }}
+      <CmAlert v-if="message || status?.error" tone="danger" :title="t('ui.setup_needs_attention')">
+        <span role="alert">{{ message || errors[status.error] || errors.operation_failed }}</span>
       </CmAlert>
+    </div>
 
-      <template #actions>
-        <template v-if="installationComplete">
-          <CmButton type="button" variant="secondary" @click="visit(siteUrl)">
-            Open site
-          </CmButton>
-
-          <CmButton type="button" @click="visit(adminUrl)">
-            Open admin panel
-          </CmButton>
-        </template>
-
-        <CmButton
-          v-if="!installationComplete && canGoBack"
-          class="setup-action-back"
-          type="button"
-          variant="secondary"
-          :disabled="busy"
-          @click="goToPreviousStep"
-        >
-          Back
-        </CmButton>
-
-        <CmButton
-          v-if="!installationComplete && currentStep === 'requirements'"
-          type="button"
-          variant="secondary"
-          :disabled="busy"
-          :loading="requirementsLoading"
-          @click="loadRequirements"
-        >
-          <span>Recheck</span>
-        </CmButton>
-
-        <CmButton
-          v-if="!installationComplete && canGoNext"
-          type="button"
-          :disabled="busy"
-          :loading="databaseChecking && currentStep === 'database'"
-          @click="goToNextStep"
-        >
-          <span>Next</span>
-        </CmButton>
-
-        <CmButton v-else-if="!installationComplete" type="submit" :disabled="busy" :loading="loading">
-          {{ loading ? 'Installing...' : 'Install' }}
-        </CmButton>
-      </template>
+    <template #actions>
+      <a v-if="step === 'installed' || step === 'closed'" href="/admin/login">{{ t('ui.sign_in_to_admin') }}</a>
+      <CmButton
+        v-else-if="!blocked || needsRefresh"
+        type="submit"
+        :loading="busy"
+        :disabled="busy || (step === 'license' && !licenseAccepted)"
+      >
+        {{ needsRefresh ? t('ui.refresh_status')
+          : step === 'authorize' ? t('ui.authorize')
+          : step === 'requirements' && !requirements?.passed ? t('ui.recheck')
+          : step === 'administrator' ? t('ui.create_administrator')
+          : step === 'database' ? t('ui.start_installation')
+          : t('ui.continue') }}
+      </CmButton>
+    </template>
   </AppSetupLayout>
 </template>

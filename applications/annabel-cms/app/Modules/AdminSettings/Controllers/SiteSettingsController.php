@@ -5,6 +5,7 @@ namespace Codemonster\Cms\Modules\AdminSettings\Controllers;
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
 use Codemonster\Cms\Modules\Settings\Models\SiteSetting;
 use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
+use Codemonster\Cms\Support\WriteRevision;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 use Codemonster\Validation\Validator;
@@ -47,10 +48,17 @@ class SiteSettingsController
             return $this->invalidSetting('locale', 'The locale must be a valid language tag.');
         }
 
+        $revision = WriteRevision::expected($request);
+        if ($revision === null) {
+            return WriteRevision::required();
+        }
         $settings = $this->settings->update([
             'site_name' => $validated['site_name'],
             'locale' => $validated['locale'],
-        ]);
+        ], $revision);
+        if ($settings === null) {
+            return WriteRevision::conflict();
+        }
 
         return Response::json([
             'message' => 'Site settings updated successfully.',
@@ -58,12 +66,13 @@ class SiteSettingsController
         ]);
     }
 
-    /** @return array{site_name: string, locale: string} */
+    /** @return array{site_name: string, locale: string, revision: int} */
     private function payload(SiteSetting $settings): array
     {
         return [
             'site_name' => (string) $settings->site_name,
             'locale' => (string) $settings->locale,
+            'revision' => $settings->revision,
         ];
     }
 

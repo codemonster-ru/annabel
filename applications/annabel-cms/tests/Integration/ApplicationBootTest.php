@@ -117,9 +117,11 @@ class ApplicationBootTest extends TestCase
         self::assertInstanceOf(AuthenticatorInterface::class, $app->make(AuthenticatorInterface::class));
         self::assertInstanceOf(UserSessionInterface::class, $app->make(UserSessionInterface::class));
         $permissions = $app->make(PermissionRegistry::class)->all();
-        self::assertCount(23, $permissions);
+        self::assertCount(25, $permissions);
         self::assertContains('pages.publish', array_column($permissions, 'code'));
         self::assertContains('roles.update', array_column($permissions, 'code'));
+        self::assertContains('roles.permissions.manage', array_column($permissions, 'code'));
+        self::assertContains('users.roles.manage', array_column($permissions, 'code'));
         self::assertInstanceOf(AdminScreenRendererInterface::class, $app->make(AdminScreenRendererInterface::class));
         self::assertInstanceOf(SiteSettings::class, $app->make(SiteSettings::class));
     }
@@ -134,15 +136,19 @@ class ApplicationBootTest extends TestCase
         $html = $app->getView()->render('pages::show', [
             'title' => '<Welcome>',
             'meta_title' => 'Home',
-            'meta_description' => 'CMS page',
+            'meta_description' => 'A "quoted" description & more',
             'content' => "Safe <content>\nSecond line",
             'site' => (object) ['locale' => 'en', 'site_name' => 'Annabel'],
         ]);
 
+        self::assertStringContainsString('data-cm-theme="system"', $html);
+        self::assertStringContainsString('href="/css/pages.css"', $html);
+        self::assertStringNotContainsString('<style', $html);
         self::assertStringContainsString('class="cm-container cm-container--md cms-page"', $html);
         self::assertStringContainsString('class="cm-card"', $html);
         self::assertStringContainsString('&lt;Welcome&gt;', $html);
         self::assertStringContainsString("Safe &lt;content&gt;\nSecond line", $html);
+        self::assertStringContainsString('content="A &quot;quoted&quot; description &amp; more"', $html);
         self::assertStringNotContainsString('<Welcome>', $html);
         self::assertStringNotContainsString('<content>', $html);
     }

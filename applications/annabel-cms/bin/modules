@@ -1,0 +1,74 @@
+#!/usr/bin/env php
+<?php
+
+use Codemonster\Cms\Modules\Core\AdmissionCatalog;
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
+use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\ModuleManifest;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
+use Codemonster\Cms\Modules\Core\Services\ModuleSchemaTransition;
+use Codemonster\Cms\Support\Installation\InstallationState;
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+ini_set('display_errors', '0');
+ini_set('zend.exception_ignore_args', '1');
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+$operation = $argv[1] ?? '';
+if (!in_array($operation, ['digest', 'admit', 'status', 'adopt-legacy'], true)) {
+    fwrite(STDERR, "Usage:\n  php bin/modules digest CANDIDATE_DIRECTORY\n  php bin/modules admit CANDIDATE_DIRECTORY SHA256\n  php bin/modules status\n  php bin/modules adopt-legacy ID SHA256\n");
+    exit(2);
+}
+
+try {
+    $catalog = new AdmissionCatalog($root);
+    $cmsOperationLock = new ModuleOperationLock($root, exclusive: in_array($operation, ['admit', 'adopt-legacy'], true));
+    if ($operation === 'digest' || $operation === 'admit') {
+        if ($argc !== ($operation === 'digest' ? 3 : 4) || !preg_match('/\A[A-Za-z0-9_-]{1,120}\z/D', $argv[2])) {
+            throw new ModuleBootFailure('invalid_arguments');
+        }
+        if ($operation === 'digest') {
+            $path = ArtifactIntegrity::path($catalog->root(), 'candidates/' . $argv[2], true);
+            echo ArtifactIntegrity::digest($path), PHP_EOL;
+        } else {
+            $artifact = $catalog->admit($argv[2], $argv[3]);
+            echo json_encode(['id' => $artifact->name, 'version' => $artifact->version, 'digest' => $artifact->digest], JSON_THROW_ON_ERROR), PHP_EOL;
+        }
+        exit(0);
+    }
+
+    $cmsInstalledState = (new InstallationState($root . '/storage/app/setup/installed.json'))->data();
+    if (($cmsInstalledState['phase'] ?? null) !== 'installed' || ($cmsInstalledState['legacy'] ?? false)) {
+        throw new ModuleBootFailure('confirmed_installation_required');
+    }
+    $cmsProfile = ModuleProfile::Management;
+    require $root . '/bootstrap/app.php';
+    $registry = app(ModuleInstallationRegistry::class);
+    $modules = app(ModuleManager::class);
+    if ($operation === 'status' && $argc === 2) {
+        echo json_encode(['installation' => $registry->snapshot(allowPending: true), 'issues' => $modules->issues()], JSON_THROW_ON_ERROR), PHP_EOL;
+        exit(0);
+    }
+    if ($operation === 'adopt-legacy' && $argc === 4 && ModuleManifest::validId($argv[2])) {
+        $record = $registry->snapshot()[$argv[2]] ?? null;
+        $module = $modules->verified($argv[2], $argv[3]);
+        if ($record === null || $module === null || $modules->isReleaseModule($argv[2])) {
+            throw new ModuleBootFailure('legacy_module_or_artifact_missing');
+        }
+        app(ModuleSchemaTransition::class)->adoptLegacy($module, $record);
+        echo "{\"state\":\"adopted_disabled\"}\n";
+        exit(0);
+    }
+    throw new ModuleBootFailure('invalid_arguments');
+} catch (Throwable $error) {
+    $code = $error instanceof RuntimeException && preg_match('/\A[a-z_]+\z/D', $error->getMessage())
+        ? $error->getMessage() : 'module_operation_failed';
+    fwrite(STDERR, json_encode(['code' => $code], JSON_THROW_ON_ERROR) . PHP_EOL);
+    exit(1);
+}

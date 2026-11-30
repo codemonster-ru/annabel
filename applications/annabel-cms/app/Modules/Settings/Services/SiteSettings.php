@@ -3,10 +3,16 @@
 namespace Codemonster\Cms\Modules\Settings\Services;
 
 use Codemonster\Cms\Modules\Settings\Models\SiteSetting;
+use Codemonster\DateTime\DateTime;
+use Psr\Clock\ClockInterface;
 
 class SiteSettings
 {
     private const SETTINGS_ID = 1;
+
+    public function __construct(private ClockInterface $clock)
+    {
+    }
 
     public function current(): SiteSetting
     {
@@ -22,12 +28,16 @@ class SiteSettings
     /**
      * @param array{site_name: string, locale: string} $attributes
      */
-    public function update(array $attributes): SiteSetting
+    public function update(array $attributes, int $revision): ?SiteSetting
     {
-        $settings = $this->current();
-        $settings->fill($attributes);
-        $settings->save();
+        $attributes['revision'] = $revision + 1;
+        $updated = db()->table('site_settings')
+            ->where('id', self::SETTINGS_ID)
+            ->where('revision', $revision)
+            ->update($attributes + [
+                'updated_at' => DateTime::now($this->clock, 'UTC')->format(DateTime::DATABASE_FORMAT),
+            ]);
 
-        return $settings;
+        return $updated === 1 ? new SiteSetting(['id' => self::SETTINGS_ID] + $attributes, true) : null;
     }
 }

@@ -1,4 +1,5 @@
 <script setup>
+import { t, translateLabel } from '../../../../../resources/js/i18n.js';
 import { computed } from 'vue';
 import { externalLink } from '@codemonster-ru/ui-icons';
 import { CmAlert, CmIcon } from '@codemonster-ru/ui-vue';
@@ -9,20 +10,20 @@ const filesGroupName = 'Files and folders';
 const phpConfigurationGroupName = 'PHP configuration';
 
 const requirementColumns = [
-  { key: 'label', header: 'Parameter' },
-  { key: 'expected', header: 'Required' },
-  { key: 'actual', header: 'Current value' },
+  { key: 'label', header: t('ui.parameter') },
+  { key: 'expected', header: t('ui.required') },
+  { key: 'actual', header: t('ui.current_value') },
 ];
 
 const filesystemRequirementColumns = [
-  { key: 'label', header: 'Parameter' },
-  { key: 'actual', header: 'Current value' },
+  { key: 'label', header: t('ui.parameter') },
+  { key: 'actual', header: t('ui.current_value') },
 ];
 
 const recommendationColumns = [
-  { key: 'label', header: 'Parameter' },
-  { key: 'expected', header: 'Recommended' },
-  { key: 'actual', header: 'Current value' },
+  { key: 'label', header: t('ui.parameter') },
+  { key: 'expected', header: t('ui.recommended') },
+  { key: 'actual', header: t('ui.current_value') },
 ];
 
 const props = defineProps({
@@ -95,12 +96,12 @@ function currentValueClass(row) {
 <template>
   <div class="setup-step">
     <p class="setup-muted">
-      The installer will verify that the current server can run the installation safely.
+      {{ t('ui.the_installer_will_verify_that_the_current_server') }}
     </p>
 
     <div class="setup-requirements" :aria-busy="loading ? 'true' : 'false'">
       <section v-for="group in groupedChecks" :key="group.name" class="setup-requirements-group">
-        <h3 class="setup-requirements-group__title">{{ group.name }}</h3>
+        <h3 class="setup-requirements-group__title">{{ translateLabel(group.name) }}</h3>
 
         <AppDataTable
           class="setup-requirements-table"
@@ -120,14 +121,14 @@ function currentValueClass(row) {
                 target="_blank"
                 underline="hover"
               >
-                <span>{{ value }}</span>
+                <span>{{ translateLabel(value) }}</span>
                 <CmIcon
                   class="setup-requirement-doc-link__icon"
                   :icon="externalLink"
                   aria-hidden="true"
                 />
               </CmLink>
-              <span v-else>{{ value }}</span>
+              <span v-else>{{ translateLabel(value) }}</span>
               <template v-if="row.path">
                 <span>: </span>
                 <code class="setup-requirement-path">{{ row.path }}</code>
@@ -135,36 +136,37 @@ function currentValueClass(row) {
             </span>
           </template>
 
+          <template #cell-expected="{ value }">{{ translateLabel(value) }}</template>
           <template #cell-actual="{ row, value }">
             <span
               class="setup-requirement-current"
               :class="currentValueClass(row)"
             >
-              {{ value }}
+              {{ translateLabel(value) }}
             </span>
           </template>
         </AppDataTable>
       </section>
 
       <p v-if="loading && checks.length === 0" class="setup-muted">
-        Checking the current environment...
+        {{ t('ui.checking_the_current_environment') }}
       </p>
     </div>
 
-    <CmAlert v-if="error" tone="danger" title="Unable to check requirements">
+    <CmAlert v-if="error" tone="danger" :title="t('error.unable_to_check_requirements')">
       {{ error }}
     </CmAlert>
 
-    <CmAlert v-else-if="!passed && checks.length > 0" tone="danger" title="Environment is not ready">
-      Resolve the failed checks before continuing.
+    <CmAlert v-else-if="!passed && checks.length > 0" tone="danger" :title="t('ui.environment_is_not_ready')">
+      {{ t('ui.resolve_the_failed_checks_before_continuing') }}
     </CmAlert>
 
     <CmAlert
       v-else-if="hasRecommendedWarnings"
       tone="warn"
-      title="Recommended settings need attention"
+      :title="t('ui.recommended_settings_need_attention')"
     >
-      You can continue, but review the highlighted settings before production use.
+      {{ t('ui.you_can_continue_but_review_the_highlighted_settings') }}
     </CmAlert>
   </div>
 </template>

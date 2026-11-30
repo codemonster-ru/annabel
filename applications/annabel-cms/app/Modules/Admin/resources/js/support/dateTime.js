@@ -1,8 +1,4 @@
-export function formatDateTime(value) {
-  const localValue = toLocalDateTimeValue(value);
-
-  return localValue === '' ? '—' : localValue.replace('T', ' ');
-}
+export { formatInstant as formatDateTime } from '../../../../../resources/js/i18n.js';
 
 export function toLocalDateTimeValue(value) {
   if (value == null || value === '') return '';
@@ -20,7 +16,9 @@ export function toLocalDateTimeValue(value) {
   return `${year}-${month}-${day}T${hour}:${minute}`;
 }
 
-export function localDateTimeValueToIso(value) {
+export function localDateTimeValueToIso(value, storedValue) {
+  if (storedValue && value && toLocalDateTimeValue(storedValue) === value) return new Date(storedValue).toISOString();
+
   if (value == null || value === '') return '';
 
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);

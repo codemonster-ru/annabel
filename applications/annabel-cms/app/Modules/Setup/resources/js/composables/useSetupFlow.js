@@ -1,572 +1,170 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { installCms, loadRequirements as loadRequirementsRequest, validateDatabase } from '../api/setupApi';
+import { t } from '../../../../../resources/js/i18n.js';
+import { computed, onMounted, ref } from 'vue';
+import { setupRequest } from '../api/setupApi';
 
-const stepOrder = ['welcome', 'requirements', 'license', 'database', 'administrator', 'review'];
+const errors = {
+  authorization_denied: t('ui.this_token_was_rejected_check_it_or_obtain'),
+  authorization_required: t('ui.your_setup_session_ended_obtain_a_new_permission'),
+  authorization_rate_limited: t('ui.too_many_attempts_wait_a_minute_and_try'),
+  request_denied: t('ui.your_request_expired_reload_setup_before_trying_again'),
+  setup_closed: t('ui.setup_is_closed_check_the_operator_permission_or'),
+  requirements_failed: t('ui.resolve_the_required_system_checks_before_continuing'),
+  database_target_invalid: t('ui.the_configured_database_target_is_invalid'),
+  database_transport_unapproved: t('ui.the_database_connection_does_not_meet_the_approved'),
+  database_profile_unsupported: t('ui.use_a_dedicated_mysql_8_4_database_with'),
+  database_not_empty: t('ui.the_database_contains_existing_objects_ask_the_operator'),
+  database_credentials_invalid: t('ui.check_the_database_username_and_password'),
+  database_unavailable: t('ui.the_database_could_not_be_reached_check_its'),
+  configuration_invalid: t('ui.the_deployment_configuration_could_not_be_saved_check'),
+  configuration_mismatch: t('ui.the_active_configuration_differs_from_the_installation_ask'),
+  configuration_unwritable: t('ui.the_configuration_could_not_be_saved_ask_the'),
+  state_unwritable: t('ui.the_installation_state_could_not_be_saved_ask'),
+  migration_uncertain: t('ui.a_schema_change_needs_operator_review_keep_the'),
+  recovery_required: t('ui.the_installation_needs_operator_review_before_it_can'),
+  readiness_failed: t('ui.the_website_did_not_pass_its_readiness_checks'),
+  administrator_invalid: t('ui.enter_a_valid_email_a_username_with_3'),
+  busy: t('ui.another_request_is_applying_an_installation_step_refresh'),
+  stale_state: t('ui.the_installation_has_advanced_check_the_current_step'),
+  operation_failed: t('ui.the_request_did_not_complete_check_the_current'),
+};
+
 const stepTitles = {
-  welcome: 'Welcome',
-  license: 'License',
-  requirements: 'Requirements',
-  database: 'Database',
-  administrator: 'Administrator',
-  review: 'Install',
+  authorize: t('ui.authorize_installation'),
+  requirements: t('ui.system_requirements'),
+  license: t('ui.license_agreement'),
+  database: t('ui.database_configuration'),
+  progress: t('ui.installation_progress'),
+  administrator: t('ui.administrator_account'),
+  installed: t('ui.installation_complete'),
+  closed: t('ui.setup_is_closed'),
 };
-const stepHeadings = {
-  welcome: 'Welcome to Annabel',
-  license: 'License agreement',
-  requirements: 'Check system requirements',
-  database: 'Database connection',
-  administrator: 'Administrator account',
-  review: 'Ready to install',
-};
-const minimumCheckLoadingMs = 350;
-const minimumInstallLoadingMs = 1200;
 
-export function useSetupFlow(boot = {}) {
-  const csrfToken = ref(boot.csrfToken || '');
-  const setupDbHost = ref('');
-  const setupDbPort = ref('');
-  const setupDbDatabase = ref('');
-  const setupDbUsername = ref('');
-  const setupDbPassword = ref('');
-  const setupAdminUsername = ref('');
-  const setupAdminEmail = ref('');
-  const setupAdminPassword = ref('');
-  const setupAdminPasswordConfirmation = ref('');
+export function useSetupFlow(boot) {
+  const csrf = ref(boot.csrfToken);
+  const step = ref('authorize');
+  const token = ref('');
+  const target = ref(null);
+  const username = ref('');
+  const password = ref('');
+  const adminUsername = ref('');
+  const adminEmail = ref('');
+  const adminPassword = ref('');
+  const confirmation = ref('');
   const licenseAccepted = ref(false);
-  const setupError = ref('');
-  const setupErrorStep = ref('');
-  const setupErrors = ref({});
-  const stepErrors = ref({});
-  const currentStep = ref('welcome');
-  const installationComplete = ref(false);
-  const adminUrl = ref('/admin/login');
-  const siteUrl = ref('/');
-  const loading = ref(false);
-  const databaseChecking = ref(false);
-  const requirementsLoading = ref(false);
-  const requirementsLoaded = ref(false);
-  const requirementsPassed = ref(false);
-  const requirementsChecks = ref([]);
-  const requirementsError = ref('');
+  const requirements = ref(null);
+  const status = ref(null);
+  const busy = ref(false);
+  const message = ref('');
+  const needsRefresh = ref(false);
+  const title = computed(() => stepTitles[step.value]);
+  const blocked = computed(() => ['migration_uncertain', 'recovery_required', 'configuration_mismatch'].includes(status.value?.error));
 
-  const canGoBack = computed(() => !installationComplete.value && stepIndex(currentStep.value) > 0);
-  const canGoNext = computed(() => stepIndex(currentStep.value) < stepOrder.length - 1);
-  const busy = computed(() => loading.value || databaseChecking.value || requirementsLoading.value);
-  const currentStepError = computed(() => (
-    setupErrorStep.value === currentStep.value ? setupError.value : ''
-  ));
-  const setupErrorTitle = computed(() => (
-    currentStep.value === 'database' ? 'Database check failed' : 'Installation failed'
-  ));
-  const currentStepTitle = computed(() => (
-    installationComplete.value ? 'Installation complete' : stepHeadings[currentStep.value] || ''
-  ));
-  const stepItems = computed(() => stepOrder.map((step) => ({
-    value: step,
-    label: stepTitles[step],
-    disabled: busy.value || installationComplete.value,
-  })));
+  const call = (endpoint, body) => setupRequest(endpoint, csrf.value, body);
 
-  function setStepError(message, step = currentStep.value) {
-    setupError.value = message;
-    setupErrorStep.value = step;
+  function showStatus(value) {
+    status.value = value;
+    if (value.target) target.value = value.target;
+    if (value.state === 'ready') step.value = 'requirements';
+    else if (value.state === 'installed') step.value = 'installed';
+    else if (value.phase === 'configure') {
+      licenseAccepted.value = true;
+      step.value = 'database';
+    } else if (value.phase === 'administrator') step.value = 'administrator';
+    else step.value = 'progress';
   }
 
-  function clearSetupError(step = currentStep.value) {
-    if (!step || setupErrorStep.value === step) {
-      setupError.value = '';
-      setupErrorStep.value = '';
+  async function refresh() {
+    const value = await call('status');
+    showStatus(value);
+    needsRefresh.value = false;
+    if (value.state === 'ready') {
+      requirements.value = await call('requirements');
     }
   }
 
-  function firstError(errors, field) {
-    const source = errors && typeof errors === 'object' && 'value' in errors
-      ? errors.value
-      : errors || {};
-    const messages = source[field];
-
-    return Array.isArray(messages) && messages.length > 0
-      ? messages[0]
-      : '';
-  }
-
-  function stepIndex(step) {
-    return stepOrder.indexOf(step);
-  }
-
-  function clearStepErrors(step) {
-    stepErrors.value = {
-      ...stepErrors.value,
-      [step]: {},
-    };
-  }
-
-  function clearStepFieldError(step, field) {
-    const errors = { ...(stepErrors.value[step] || {}) };
-    delete errors[field];
-    clearSetupError(step);
-
-    stepErrors.value = {
-      ...stepErrors.value,
-      [step]: errors,
-    };
-  }
-
-  function validateLicenseStep(storeErrors = true) {
-    const errors = {};
-
-    if (!licenseAccepted.value) {
-      errors.license_agreement = ['You must accept the license agreement to continue.'];
-    }
-
-    if (storeErrors) {
-      stepErrors.value = {
-        ...stepErrors.value,
-        license: errors,
-      };
-    }
-
-    return Object.keys(errors).length === 0;
-  }
-
-  function validateRequirementsStep(storeErrors = true) {
-    const errors = {};
-
-    if (!requirementsLoaded.value) {
-      errors.requirements = ['Run the system requirements check before continuing.'];
-    } else if (!requirementsPassed.value) {
-      errors.requirements = ['Resolve failed system requirements before continuing.'];
-    }
-
-    if (storeErrors) {
-      stepErrors.value = {
-        ...stepErrors.value,
-        requirements: errors,
-      };
-    }
-
-    return Object.keys(errors).length === 0;
-  }
-
-  function validateAdministratorStep(storeErrors = true) {
-    const errors = {};
-    const username = setupAdminUsername.value.trim();
-    const email = setupAdminEmail.value.trim();
-
-    if (!username) {
-      errors.admin_username = ['Username is required.'];
-    } else if (username.length < 3) {
-      errors.admin_username = ['Username must be at least 3 characters.'];
-    } else if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,59}$/.test(username)) {
-      errors.admin_username = ['Use letters, numbers, underscores, or hyphens. Start with a letter or number.'];
-    }
-
-    if (!email) {
-      errors.admin_email = ['Email is required.'];
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      errors.admin_email = ['Enter a valid email address.'];
-    }
-
-    if (!setupAdminPassword.value) {
-      errors.admin_password = ['Password is required.'];
-    } else if (setupAdminPassword.value.length < 8) {
-      errors.admin_password = ['Password must be at least 8 characters.'];
-    }
-
-    if (!setupAdminPasswordConfirmation.value) {
-      errors.admin_password_confirmation = ['Confirm the password.'];
-    } else if (setupAdminPassword.value !== setupAdminPasswordConfirmation.value) {
-      errors.admin_password_confirmation = ['Passwords do not match.'];
-    }
-
-    if (storeErrors) {
-      stepErrors.value = {
-        ...stepErrors.value,
-        administrator: errors,
-      };
-    }
-
-    return Object.keys(errors).length === 0;
-  }
-
-  function validateStep(step, storeErrors = true) {
-    if (step === 'license') {
-      return validateLicenseStep(storeErrors);
-    }
-
-    if (step === 'requirements') {
-      return validateRequirementsStep(storeErrors);
-    }
-
-    if (step === 'administrator') {
-      return validateAdministratorStep(storeErrors);
-    }
-
-    return true;
-  }
-
-  async function goToStep(step) {
-    const targetIndex = stepIndex(step);
-
-    if (targetIndex === -1) {
-      return;
-    }
-
-    const currentIndex = stepIndex(currentStep.value);
-
-    if (targetIndex > currentIndex) {
-      for (let index = currentIndex; index < targetIndex; index += 1) {
-        const candidate = stepOrder[index];
-
-        if (candidate === 'database') {
-          if (!await validateDatabaseConnection()) {
-            currentStep.value = candidate;
-            return;
-          }
-
-          continue;
-        }
-
-        if (!validateStep(candidate, true)) {
-          currentStep.value = candidate;
-          return;
-        }
+  async function run(operation, { silentUnauthorized = false } = {}) {
+    if (busy.value) return;
+    busy.value = true;
+    message.value = '';
+    try {
+      await operation();
+    } catch (error) {
+      if (!(silentUnauthorized && error.status === 401)) {
+        message.value = errors[error.message] || errors.operation_failed;
+        if (error.reference) message.value += ` Reference ${error.reference}.`;
       }
+      if (error.status === 401) {
+        needsRefresh.value = false;
+        step.value = 'authorize';
+      } else if (error.status === 404) {
+        needsRefresh.value = false;
+        step.value = 'closed';
+      } else if (error.status === 409 || error.status === 503 || error.status === undefined) {
+        needsRefresh.value = !silentUnauthorized;
+      }
+    } finally {
+      busy.value = false;
     }
-
-    currentStep.value = step;
   }
 
-  async function goToNextStep() {
-    if (currentStep.value === 'database') {
-      if (!await validateDatabaseConnection()) {
+  async function submit() {
+    await run(async () => {
+      if (needsRefresh.value) {
+        await refresh();
         return;
       }
-    } else if (!validateStep(currentStep.value, true)) {
-      return;
-    }
-
-    const index = stepIndex(currentStep.value);
-
-    if (index < stepOrder.length - 1) {
-      currentStep.value = stepOrder[index + 1];
-    }
-  }
-
-  async function validateDatabaseConnection() {
-    const startedAt = performance.now();
-
-    databaseChecking.value = true;
-
-    try {
-      const { ok, status, payload } = await validateDatabase(csrfToken.value, databasePayload());
-
-      if (!ok) {
-        if (status === 422 && hasServerFieldErrors(payload)) {
-          applyServerErrors(payload.errors);
-          clearSetupError('database');
-          return false;
+      if (step.value === 'authorize') {
+        try {
+          const grant = await call('authorize', { token: token.value.trim() });
+          csrf.value = grant.csrfToken;
+          await refresh();
+        } finally {
+          token.value = '';
         }
-
-        setStepError(payload.message || 'Database check failed.', 'database');
-        return false;
-      }
-
-      clearSetupError('database');
-      return true;
-    } catch (e) {
-      setStepError('Unable to check the database connection. Please try again.', 'database');
-      return false;
-    } finally {
-      await finishMinimumLoading(startedAt, minimumCheckLoadingMs);
-      databaseChecking.value = false;
-    }
-  }
-
-  function goToPreviousStep() {
-    const index = stepIndex(currentStep.value);
-
-    if (index > 0) {
-      currentStep.value = stepOrder[index - 1];
-    }
-  }
-
-  function visit(url) {
-    window.location.assign(url);
-  }
-
-  function applyServerErrors(errors) {
-    setupErrors.value = errors || {};
-
-    const databaseErrors = {};
-    const administratorErrors = {};
-
-    for (const [field, messages] of Object.entries(setupErrors.value)) {
-      if (field.startsWith('db_')) {
-        databaseErrors[field] = messages;
-      }
-
-      if (field.startsWith('admin_')) {
-        administratorErrors[field] = messages;
-      }
-    }
-
-    stepErrors.value = {
-      ...stepErrors.value,
-      database: databaseErrors,
-      administrator: administratorErrors,
-    };
-
-    if (Object.keys(databaseErrors).length > 0) {
-      currentStep.value = 'database';
-      return;
-    }
-
-    if (Object.keys(administratorErrors).length > 0) {
-      currentStep.value = 'administrator';
-    }
-  }
-
-  async function install() {
-    if (installationComplete.value) {
-      return;
-    }
-
-    if (!validateRequirementsStep(true) || !validateAdministratorStep(true)) {
-      currentStep.value = !validateRequirementsStep(false) ? 'requirements' : 'administrator';
-      return;
-    }
-
-    clearSetupError();
-    setupErrors.value = {};
-    loading.value = true;
-    const startedAt = performance.now();
-
-    try {
-      const { ok, status, payload } = await installCms(csrfToken.value, {
-        licenseAccepted: licenseAccepted.value,
-        database: databasePayload(),
-        admin: adminPayload(),
-      });
-
-      if (!ok) {
-        if (status === 422 && hasServerFieldErrors(payload)) {
-          applyServerErrors(payload.errors);
-          clearSetupError();
-          return;
+      } else if (step.value === 'requirements') {
+        if (requirements.value?.passed) step.value = 'license';
+        else requirements.value = await call('requirements');
+      } else if (step.value === 'license' && licenseAccepted.value) {
+        step.value = 'database';
+      } else if (step.value === 'database') {
+        const credentials = { db_username: username.value, db_password: password.value };
+        try {
+          if (status.value.state === 'ready') await call('database', credentials);
+          showStatus(await call('', { ...credentials, license_accepted: licenseAccepted.value }));
+          await advanceSchema();
+        } finally {
+          password.value = '';
         }
-
-        setStepError(payload.message || 'Installation failed.');
-        return;
+      } else if (step.value === 'progress' && !blocked.value) {
+        await advanceSchema();
+      } else if (step.value === 'administrator') {
+        try {
+          showStatus(await call('continue', {
+            ...context(), admin_username: adminUsername.value, admin_email: adminEmail.value,
+            admin_password: adminPassword.value, admin_password_confirmation: confirmation.value,
+          }));
+          await advanceSchema();
+        } finally {
+          adminPassword.value = confirmation.value = '';
+        }
       }
-
-      clearSetupError();
-      adminUrl.value = payload.redirect || '/admin/login';
-      installationComplete.value = true;
-    } catch (e) {
-      setStepError('Unable to complete installation. Please try again.');
-    } finally {
-      await finishMinimumLoading(startedAt, minimumInstallLoadingMs);
-      loading.value = false;
-    }
-  }
-
-  async function submitPrimaryAction() {
-    if (installationComplete.value || busy.value) {
-      return;
-    }
-
-    if (canGoNext.value) {
-      await goToNextStep();
-      return;
-    }
-
-    await install();
-  }
-
-  async function handlePrimaryActionKeydown(event) {
-    if (!canHandlePrimaryActionKeydown(event)) {
-      return;
-    }
-
-    event.preventDefault();
-    await submitPrimaryAction();
-  }
-
-  async function handleWindowPrimaryActionKeydown(event) {
-    const target = event.target;
-
-    if (
-      target instanceof HTMLElement
-      && target.closest('.app-setup-layout')
-      && target !== document.body
-      && target !== document.documentElement
-    ) {
-      return;
-    }
-
-    if (!canHandlePrimaryActionKeydown(event)) {
-      return;
-    }
-
-    event.preventDefault();
-    await submitPrimaryAction();
-  }
-
-  async function loadRequirements() {
-    if (requirementsLoading.value) {
-      return;
-    }
-
-    const startedAt = performance.now();
-
-    requirementsLoading.value = true;
-    requirementsError.value = '';
-    clearStepErrors('requirements');
-
-    try {
-      const { ok, payload } = await loadRequirementsRequest();
-
-      if (!ok) {
-        requirementsError.value = payload.message || 'Unable to check system requirements.';
-        return;
-      }
-
-      requirementsLoaded.value = true;
-      requirementsPassed.value = Boolean(payload.passed);
-      requirementsChecks.value = Array.isArray(payload.checks) ? payload.checks : [];
-    } catch (e) {
-      requirementsError.value = 'Unable to check system requirements. Please try again.';
-      requirementsLoaded.value = false;
-      requirementsPassed.value = false;
-      requirementsChecks.value = [];
-    } finally {
-      await finishMinimumLoading(startedAt, minimumCheckLoadingMs);
-      requirementsLoading.value = false;
-    }
-  }
-
-  function hasServerFieldErrors(payload) {
-    return payload
-      && payload.errors
-      && typeof payload.errors === 'object'
-      && Object.keys(payload.errors).length > 0;
-  }
-
-  function canHandlePrimaryActionKeydown(event) {
-    const target = event.target;
-
-    if (
-      event.defaultPrevented
-      || event.key !== 'Enter'
-      || event.repeat
-      || event.altKey
-      || event.ctrlKey
-      || event.metaKey
-      || event.shiftKey
-      || event.isComposing
-    ) {
-      return false;
-    }
-
-    if (!(target instanceof HTMLElement)) {
-      return true;
-    }
-
-    const tagName = target.tagName.toLowerCase();
-
-    return tagName !== 'textarea'
-      && tagName !== 'button'
-      && tagName !== 'a'
-      && !target.isContentEditable;
-  }
-
-  function databasePayload() {
-    return {
-      host: setupDbHost.value,
-      port: setupDbPort.value,
-      database: setupDbDatabase.value,
-      username: setupDbUsername.value,
-      password: setupDbPassword.value,
-    };
-  }
-
-  function adminPayload() {
-    return {
-      username: setupAdminUsername.value,
-      email: setupAdminEmail.value,
-      password: setupAdminPassword.value,
-      passwordConfirmation: setupAdminPasswordConfirmation.value,
-    };
-  }
-
-  async function finishMinimumLoading(startedAt, minimumMs) {
-    const elapsed = performance.now() - startedAt;
-
-    if (elapsed < minimumMs) {
-      await wait(minimumMs - elapsed);
-    }
-  }
-
-  function wait(ms) {
-    return new Promise((resolve) => {
-      window.setTimeout(resolve, ms);
     });
   }
 
-  watch(currentStep, (step) => {
-    if (step === 'requirements' && !requirementsLoaded.value && !requirementsLoading.value) {
-      loadRequirements();
+  function context() {
+    return { installation_id: status.value.installation_id, revision: status.value.revision };
+  }
+
+  async function advanceSchema() {
+    while (step.value === 'progress' && !blocked.value) {
+      showStatus(await call('continue', context()));
     }
-  });
+  }
 
-  onMounted(() => {
-    window.addEventListener('keydown', handleWindowPrimaryActionKeydown);
-  });
-
-  onBeforeUnmount(() => {
-    window.removeEventListener('keydown', handleWindowPrimaryActionKeydown);
-  });
+  onMounted(() => run(refresh, { silentUnauthorized: true }));
 
   return {
-    adminUrl,
-    busy,
-    canGoBack,
-    canGoNext,
-    clearStepErrors,
-    clearStepFieldError,
-    csrfToken,
-    currentStep,
-    currentStepError,
-    currentStepTitle,
-    databaseChecking,
-    firstError,
-    goToNextStep,
-    goToPreviousStep,
-    goToStep,
-    handlePrimaryActionKeydown,
-    installationComplete,
-    licenseAccepted,
-    loadRequirements,
-    loading,
-    requirementsChecks,
-    requirementsError,
-    requirementsLoading,
-    requirementsPassed,
-    setupAdminEmail,
-    setupAdminPassword,
-    setupAdminPasswordConfirmation,
-    setupAdminUsername,
-    setupDbDatabase,
-    setupDbHost,
-    setupDbPassword,
-    setupDbPort,
-    setupDbUsername,
-    setupErrorTitle,
-    siteUrl,
-    stepErrors,
-    stepItems,
-    submitPrimaryAction,
-    visit,
+    step, title, token, target, username, password, adminUsername, adminEmail, adminPassword, confirmation,
+    licenseAccepted, requirements, status, busy, message, needsRefresh, blocked, errors, submit,
   };
 }

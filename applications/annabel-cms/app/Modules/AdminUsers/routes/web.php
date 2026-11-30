@@ -16,7 +16,7 @@ router()->get('/admin/users/create', [UserListController::class, 'create'])
 router()->get('/admin/users/{id}/edit', [UserListController::class, 'edit'])
     ->where('id', '\\d+')
     ->middleware(RequireInstalled::class)
-    ->middleware(RequirePermission::class, 'users.update');
+    ->middleware(RequirePermission::class, 'users.update,users.roles.manage');
 
 router()->get('/admin/users/data', [UserListController::class, 'data'])
     ->middleware(RequireInstalled::class)
@@ -25,7 +25,7 @@ router()->get('/admin/users/data', [UserListController::class, 'data'])
 router()->get('/admin/users/data/{id}', [UserListController::class, 'showData'])
     ->where('id', '\\d+')
     ->middleware(RequireInstalled::class)
-    ->middleware(RequirePermission::class, 'users.update');
+    ->middleware(RequirePermission::class, 'users.update,users.roles.manage');
 
 router()->get('/admin/users/role-options', [UserListController::class, 'roleOptions'])
     ->middleware(RequireInstalled::class)
@@ -42,7 +42,7 @@ router()->post('/admin/users/data', [UserListController::class, 'store'])
 router()->post('/admin/users/data/{id}', [UserListController::class, 'update'])
     ->where('id', '\\d+')
     ->middleware(RequireInstalled::class)
-    ->middleware(RequirePermission::class, 'users.update');
+    ->middleware(RequirePermission::class, 'users.update,users.roles.manage');
 
 router()->post('/admin/users/data/{id}/delete', [UserListController::class, 'destroy'])
     ->where('id', '\\d+')
@@ -60,7 +60,7 @@ router()->get('/admin/roles/create', [RoleListController::class, 'create'])
 router()->get('/admin/roles/{id}/edit', [RoleListController::class, 'edit'])
     ->where('id', '\\d+')
     ->middleware(RequireInstalled::class)
-    ->middleware(RequirePermission::class, 'roles.update');
+    ->middleware(RequirePermission::class, 'roles.update,roles.permissions.manage');
 
 router()->get('/admin/roles/data', [RoleListController::class, 'data'])
     ->middleware(RequireInstalled::class)
@@ -69,7 +69,7 @@ router()->get('/admin/roles/data', [RoleListController::class, 'data'])
 router()->get('/admin/roles/data/{id}', [RoleListController::class, 'showData'])
     ->where('id', '\\d+')
     ->middleware(RequireInstalled::class)
-    ->middleware(RequirePermission::class, 'roles.update');
+    ->middleware(RequirePermission::class, 'roles.update,roles.permissions.manage');
 
 router()->get('/admin/roles/permission-options', [RoleListController::class, 'permissionOptions'])
     ->middleware(RequireInstalled::class)
@@ -86,9 +86,19 @@ router()->post('/admin/roles/data', [RoleListController::class, 'store'])
 router()->post('/admin/roles/data/{id}', [RoleListController::class, 'update'])
     ->where('id', '\\d+')
     ->middleware(RequireInstalled::class)
-    ->middleware(RequirePermission::class, 'roles.update');
+    ->middleware(RequirePermission::class, 'roles.update,roles.permissions.manage');
 
 router()->post('/admin/roles/data/{id}/delete', [RoleListController::class, 'destroy'])
     ->where('id', '\\d+')
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'roles.delete');
+
+router()->post('/admin/users/data/{id}/temporary-password', [UserListController::class, 'temporaryPassword'])
+    ->where('id', '\\d+')
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'admin.access');
+
+router()->post('/admin/users/data/{id}/superadministrator', [UserListController::class, 'superadministrator'])
+    ->where('id', '\\d+')
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'admin.access');

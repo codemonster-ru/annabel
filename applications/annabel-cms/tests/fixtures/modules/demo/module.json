@@ -1,0 +1,37 @@
+{
+    "schema_version": 1,
+    "type": "cms-module",
+    "id": "example/demo",
+    "version": "1.0.0",
+    "compatibility": ">=1.1.0 <2.0.0",
+    "requires": {"Core": ">=1.0.0 <2.0.0", "Auth": "1.0.0"},
+    "namespace": "AnnabelExtension\\Example\\Demo",
+    "source": "src",
+    "provider": "AnnabelExtension\\Example\\Demo\\Provider",
+    "server_routes": [{
+        "method": "GET",
+        "path": "",
+        "name": "example--demo.index",
+        "class": "AnnabelExtension\\Example\\Demo\\Screen",
+        "action": "index",
+        "permission": "example--demo.read"
+    }],
+    "views": "views",
+    "migrations": "database/migrations",
+    "seeds": "database/seeds",
+    "permissions": [{
+        "code": "example--demo.read",
+        "name": "Read demo",
+        "category": "Test",
+        "delegation": "delegable"
+    }],
+    "admin": {
+        "navigation": [{
+            "id": "example--demo.screen",
+            "parent": "settings",
+            "label": "Demo",
+            "href": "/extensions/example/demo",
+            "permission": "example--demo.read"
+        }]
+    }
+}

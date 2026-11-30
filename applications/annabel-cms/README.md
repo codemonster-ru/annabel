@@ -12,6 +12,13 @@ Annabel CMS is the official modular content management system built on the
 ## Get started
 
 See [GitHub Releases](https://github.com/codemonster-ru/annabel-cms/releases) for published source archives.
+The [secure installation guide](https://github.com/codemonster-ru/annabel/blob/main/docs/cms/installation.md)
+covers the production distribution, browser and CLI installation, and upgrades.
+The CMS source requires PHP 8.2 or newer. A prebuilt distribution also needs
+the PHP version required by its locked Composer packages. The locally accepted
+S1–S6 production candidate requires PHP 8.4.1 or newer and locks published
+Session `v2.2.0`. Check the lock for the distribution
+you deploy with Composer check-platform-reqs.
 For a local development setup, use the [Annabel CMS workspace](https://github.com/codemonster-ru/annabel/tree/main/applications/annabel-cms)
 and the commands in Development.
 
@@ -24,19 +31,13 @@ and the commands in Development.
 - Authentication, role-based admin access, CSRF protection, and configurable sessions.
 - Shared HTTP and console configuration for migrations and seeders.
 
-## Module Structure
+## Module Admission
 
-```text
-app/Modules/Example/
-├── Controllers/
-├── Models/
-├── database/
-├── resources/
-├── routes/
-├── views/
-├── module.php
-└── ModuleServiceProvider.php
-```
+Bundled module metadata is declared in module.json. Optional modules are
+staged outside the application autoloader and approved by exact artifact
+digest. See [module admission and boot safety](../../docs/cms/module-admission.md)
+for the internal format, operator commands, recovery and upgrade. The
+local acceptance archive includes MODULE-ADMISSION.md.
 
 ## Development
 
@@ -74,8 +75,9 @@ maintenance tasks.
 
 ## Deployment
 
-Use `SESSION_DRIVER=redis` for horizontally scaled deployments. The default
-file driver is appropriate for single-node development.
+S2 installation was qualified on a single host with local files and
+MySQL 8.4/InnoDB. See the secure installation guide for the accepted profile
+and the remaining deployment checks.
 
 ## Support and contributing
 

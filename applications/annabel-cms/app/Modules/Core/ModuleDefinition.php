@@ -8,6 +8,7 @@ final class ModuleDefinition
      * @param array<int, string> $dependencies
      * @param array<string, mixed> $assets
      * @param array<string, mixed> $metadata
+     * @param array<string, string> $constraints
      * @param array{name: string, url?: string}|null $author
      */
     public function __construct(
@@ -24,7 +25,22 @@ final class ModuleDefinition
         public readonly array $metadata = [],
         public readonly ?array $author = null,
         public readonly bool $system = false,
+        public readonly ?string $digest = null,
+        public readonly ?string $namespace = null,
+        public readonly ?string $source = null,
+        public readonly array $constraints = [],
+        public readonly string $compatibility = '*',
     ) {
+    }
+
+    public static function permissionNamespace(string $name): string
+    {
+        return str_replace('/', '--', strtolower($name));
+    }
+
+    public static function routePrefix(string $name): string
+    {
+        return '/extensions/' . strtolower($name);
     }
 
     public function resolve(?string $relativePath): ?string

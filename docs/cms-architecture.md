@@ -1,42 +1,29 @@
 # Annabel CMS Architecture
 
+This page describes the current implementation. The
+[architecture baseline](cms/architecture-baseline.md) records the approved
+direction for future work.
+
+- [Architecture audit, 28 November 2026](cms/architecture-audit-2026-11-28.md)
+- [Security register](cms/security-register.md)
+- [Security and core hardening](cms/security-hardening.md)
+- [Technical debt register](cms/technical-debt-register.md)
+- [Standards registry](cms/standards-registry.md)
+- [Development roadmap](cms/development-roadmap.md)
+- [ANN-002 Administration Standard](cms/administration-standard.md)
+
 ## Module Lifecycle
 
-Every directory under `applications/annabel-cms/app/Modules` must contain a
-`module.php` manifest. The module manager performs the following deterministic
-lifecycle:
+The CMS reads internal module.json declarations as data. The release catalog
+defines the system inventory. Optional artifacts require local operator
+admission and an enabled installation record matching the approved version
+and digest. The CMS resolves the verified dependency graph before registering
+the resulting request-local plan.
 
-1. Discover and validate manifests.
-2. Remove explicitly disabled modules.
-3. Resolve and sort dependencies.
-4. Register view namespaces.
-5. Register service providers.
-6. Register routes.
-7. Boot service providers.
-
-A minimal manifest:
-
-```php
-<?php
-
-return [
-    'name' => 'Example',
-    'version' => '1.0.0',
-    'dependencies' => ['Core'],
-    'provider' => ExampleModuleServiceProvider::class,
-    'routes' => 'routes/web.php',
-    'views' => 'views',
-    'assets' => [],
-    'permissions' => [
-        [
-            'code' => 'example.manage',
-            'name' => 'Manage examples',
-            'category' => 'Examples',
-            'sort_order' => 100,
-        ],
-    ],
-];
-```
+The [module admission and boot contract](cms/module-admission.md) describes
+profiles, lifecycle operations, diagnostics, and migration. See
+[S3 in the security register](cms/security-register.md#s3-module-discovery-and-registry-failure)
+for the current acceptance status.
 
 Modules may depend on another module's public contracts. They should not depend
 on its controllers, persistence models, or concrete services.
@@ -54,10 +41,14 @@ and are declared in its manifest. Role assignments store the stable permission
 code, so installing a module does not require editing or synchronizing a
 central Auth catalog.
 
-Use `AuthorizationInterface::allows($user, $ability, $subject)` for both global
-and object-level checks. A module that owns an object policy registers it from
-its service provider; controllers and middleware must not invoke policies or
-inspect roles directly. The `admin` role is the system-wide superuser bypass.
+Use `AuthorizationInterface::allows($user, $ability, $subject)` for global and
+object-level checks. A module that owns an object policy registers it through
+`PolicyRegistrarInterface`. CMS Auth resolves the reserved system role and
+applies target and grant rules inside transactions. Admin routes require
+`admin.access` along with their operation permission.
+
+See [CMS authorization and privilege delegation](cms/authorization.md) for the
+approved S1 model, module permission declarations, recovery, and the upgrade path.
 
 ## Frontend Assets
 
@@ -66,12 +57,23 @@ published to the shared `public` directory and resolved through Vite's hashed
 manifest. A missing build produces an explicit operational error instead of PHP
 warnings or stale filenames.
 
+Admin explicitly imports built-in feature descriptors. The server owns
+navigation visibility, current identity, and operation authorization.
+Setup has a separate Vue entry. Both use the pinned npm lock and published
+CodeMonster UI contracts. [ANN-002](cms/administration-standard.md) defines
+internal UI, HTTP, accessibility, and concurrency requirements.
+
+Admin and Setup support English and Russian. Admin resolves the account
+preference over the deployment default. Setup resolves a browser choice
+before connecting to the database. Public Pages continue to use the site
+language.
+
 ## Horizontal Scaling
 
-File sessions are suitable for one application node. Multi-node deployments
-must use `SESSION_DRIVER=redis` so authentication and CSRF state are shared. The
-application remains stateless apart from the configured database and session
-backend.
+The supported CMS web profile uses private file sessions on one node.
+Framework provides Redis session storage for applications that qualify
+shared state. CMS Setup also uses a local installation marker. See the
+[deployment decision](cms/architecture-baseline.md#open-decisions).
 
 The default file driver stores data in `storage/sessions`. The container
 entrypoint creates this directory for the PHP-FPM user. Do not share a global

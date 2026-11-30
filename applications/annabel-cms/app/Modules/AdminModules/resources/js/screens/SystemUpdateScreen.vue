@@ -1,27 +1,30 @@
 <script setup>
+import { t } from '../../../../../resources/js/i18n.js';
+import { CmButton } from '@codemonster-ru/ui-vue';
+import { requestAdmin, applyAdminPagination, useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
 import { onMounted, ref, watch } from 'vue';
 import { CmAlert } from '@codemonster-ru/ui-vue';
 import { CmCard } from '@codemonster-ru/ui-vue';
 import AppDataTable from '../../../../../resources/js/components/AppDataTable.vue';
-import CmTabs from '../../../../../resources/js/components/AppTabs.vue';
+import { CmTabs } from '@codemonster-ru/ui-vue';
 import { formatDateTime } from '../../../../Admin/resources/js/support/dateTime';
 
 defineProps({ user: { type: Object, default: null } });
 
 const tabs = [
-  { value: 'updates', label: 'Updates' },
-  { value: 'components', label: 'Components' },
+  { value: 'updates', label: t('ui.updates') },
+  { value: 'components', label: t('ui.components') },
 ];
 const channelLabels = {
-  stable: 'Stable',
-  beta: 'Beta',
-  nightly: 'Nightly',
+  stable: t('ui.stable'),
+  beta: t('ui.beta'),
+  nightly: t('ui.nightly'),
 };
 
 const columns = [
-  { key: 'name', header: 'Component', verticalAlign: 'middle' },
-  { key: 'installed_version', header: 'Installed version', verticalAlign: 'middle' },
-  { key: 'available_version', header: 'Available version', verticalAlign: 'middle' },
+  { key: 'name', header: t('ui.component'), verticalAlign: 'middle' },
+  { key: 'installed_version', header: t('ui.installed_version'), verticalAlign: 'middle' },
+  { key: 'available_version', header: t('ui.available_version'), verticalAlign: 'middle' },
 ];
 
 const cmsVersion = ref('');
@@ -38,14 +41,19 @@ const loading = ref(true);
 const error = ref('');
 
 function channelLabel(value) {
-  return channelLabels[value] || value || 'Loading…';
+  return channelLabels[value] || value || (loading.value ? t('ui.loading_2') : t('ui.unavailable'));
 }
 
 function historyDate(value) {
-  return value ? formatDateTime(value) : 'Never';
+  return value ? formatDateTime(value) : t('ui.never');
 }
 
+const beginListRead = useLatestAdminRead();
+const listFailed = ref(false);
+
 async function loadSystem() {
+  const read = beginListRead();
+  listFailed.value = false;
   loading.value = true;
   error.value = '';
   const query = new URLSearchParams({
@@ -54,17 +62,16 @@ async function loadSystem() {
   });
 
   try {
-    const response = await fetch(`/admin/settings/system/updates/data?${query}`, {
-      headers: { Accept: 'application/json' },
-      credentials: 'same-origin',
-    });
-    const payload = await response.json().catch(() => ({}));
+    const response = await read.request(`/admin/settings/system/updates/data?${query}`);
+    if (!read.current()) return;
+    const payload = response.payload;
 
     if (!response.ok) {
-      throw new Error(payload.message || 'Unable to load system update information.');
+      throw new Error(payload.message || t('error.unable_to_load_system_update_information'));
     }
 
-    cmsVersion.value = payload.cms_version || 'unknown';
+    applyAdminPagination(payload, page, pageSize);
+    cmsVersion.value = payload.cms_version || t('ui.unknown_2');
     latestVersion.value = payload.latest_version || '';
     channel.value = payload.channel || 'stable';
     lastCheckedAt.value = payload.last_checked_at || '';
@@ -74,11 +81,13 @@ async function loadSystem() {
       : [];
     totalComponents.value = Number.isFinite(payload.total) ? payload.total : 0;
   } catch (exception) {
+    if (!read.current()) return;
+    listFailed.value = true;
     error.value = exception instanceof Error
       ? exception.message
-      : 'Unable to load system update information.';
+      : t('error.unable_to_load_system_update_information');
   } finally {
-    loading.value = false;
+    if (read.current()) loading.value = false;
   }
 }
 
@@ -88,36 +97,36 @@ watch([page, pageSize], loadSystem);
 
 <template>
   <div class="system-update-screen">
-    <CmAlert v-if="error" tone="danger" title="System updates">{{ error }}</CmAlert>
-    <CmTabs id="system-update-tabs" v-model="activeTab" :items="tabs">
+    <CmAlert v-if="error" tone="danger" :title="t('ui.system_updates')">{{ error }} <CmButton variant="secondary" @click="loadSystem">{{ t('ui.try_again') }}</CmButton></CmAlert>
+    <CmTabs id="system-update-tabs" v-model="activeTab" :items="tabs" :scroll-controls="false">
       <template #panel="{ activeValue }">
         <div class="system-update-screen__panel">
           <CmCard v-if="activeValue === 'updates'">
             <table class="system-update-screen__details">
               <tbody>
                 <tr>
-                  <th scope="row">Installed version</th>
-                  <td><strong>{{ cmsVersion || 'Loading…' }}</strong></td>
+                  <th scope="row">{{ t('ui.installed_version') }}</th>
+                  <td><strong>{{ cmsVersion || (loading ? t('ui.loading_2') : t('ui.unavailable')) }}</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row">Latest version</th>
-                  <td><strong>{{ latestVersion || 'Not checked' }}</strong></td>
+                  <th scope="row">{{ t('ui.latest_version') }}</th>
+                  <td><strong>{{ latestVersion || t('ui.not_checked') }}</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row">Update channel</th>
+                  <th scope="row">{{ t('ui.update_channel') }}</th>
                   <td><strong>{{ channelLabel(channel) }}</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row">Last checked</th>
+                  <th scope="row">{{ t('ui.last_checked') }}</th>
                   <td><strong>{{ historyDate(lastCheckedAt) }}</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row">Last successful update</th>
+                  <th scope="row">{{ t('ui.last_successful_update') }}</th>
                   <td><strong>{{ historyDate(lastSuccessfulUpdateAt) }}</strong></td>
                 </tr>
                 <tr>
-                  <th scope="row">Status</th>
-                  <td><strong>Update service not configured</strong></td>
+                  <th scope="row">{{ t('ui.status') }}</th>
+                  <td><strong>{{ t('ui.update_service_not_configured') }}</strong></td>
                 </tr>
               </tbody>
             </table>
@@ -130,12 +139,12 @@ watch([page, pageSize], loadSystem);
             row-key="name"
             striped
             column-dividers
-            :loading="loading"
+            :loading="loading" :failed="listFailed"
             pagination
             :page="page"
             :page-size="pageSize"
             :total-rows="totalComponents"
-            empty-text="No system components found"
+            :empty-text="t('ui.no_system_components_found')"
             @update:page="page = $event"
             @update:page-size="pageSize = $event"
           >

@@ -4,7 +4,9 @@ namespace Codemonster\Cms\Modules\Admin\Services;
 
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
+use Codemonster\Cms\Modules\Auth\Services\AccessPolicy;
 use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
+use Codemonster\Cms\Support\InterfaceLocale;
 use Codemonster\Http\Response;
 use Codemonster\View\View;
 
@@ -16,6 +18,8 @@ class AdminShellRenderer implements AdminScreenRendererInterface
         private AdminAssetManager $assets,
         private SiteSettings $settings,
         private View $view,
+        private AdminPasswordResetMailer $mailer,
+        private AccessPolicy $accessPolicy,
     ) {
     }
 
@@ -54,6 +58,9 @@ class AdminShellRenderer implements AdminScreenRendererInterface
      *     pageTitle: string|null,
      *     siteName: string,
      *     locale: string,
+     *     interfaceLocale: string,
+     *     emailResetAvailable: bool,
+     *     emailVerificationAvailable: bool,
      *     resetToken: string|null
      * }
      * @param array<string, mixed> $extra
@@ -74,6 +81,11 @@ class AdminShellRenderer implements AdminScreenRendererInterface
             'pageTitle' => $isAuthenticated ? $this->navigation->label($screen) : null,
             'siteName' => (string) $settings->site_name,
             'locale' => (string) $settings->locale,
+            'interfaceLocale' => InterfaceLocale::admin($user?->adminLocale),
+            'emailResetAvailable' => $this->mailer->available(),
+            'emailVerificationAvailable' => $user !== null && $user->authVersion > 0
+                && !$user->emailVerified && !$user->temporaryPassword && $this->mailer->accountEmailAvailable()
+                && !$this->accessPolicy->isPrivileged($user->id),
             'resetToken' => null,
         ], $extra);
     }

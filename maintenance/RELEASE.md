@@ -60,3 +60,24 @@ Before tagging a release:
    `datetime/v1.0.0`.
 8. Verify the package repository received the matching `vMAJOR.MINOR.PATCH`
    tag and that Packagist indexed the release.
+
+## Package mirror synchronization
+
+Split Packages computes the subtree commits and checks every selected mirror
+ref before it publishes any of them. Branch runs select all package mirrors.
+A package tag selects its matching mirror. An existing ref at the planned
+commit is a no-op. A missing ref can be created. A branch update requires
+fast-forward ancestry, and an existing tag at a different SHA stops the run.
+
+Publication rechecks the remote ref and verifies the ref advertised to the
+normal Git push. A concurrent change or a remote rejection stops publication.
+The log identifies the package, repository, ref, expected and observed SHAs,
+candidate SHA, and reason for failure.
+
+Each mirror is updated independently. If an update fails after other mirrors
+have succeeded, earlier updates stay in place and later mirrors are left
+untouched. After resolving the reported problem, rerun the workflow for the
+same source revision. Refs already at the candidate SHA are skipped. If a
+mirror has diverged or a tag conflicts, investigate the two histories and
+resolve the release or ownership issue through the repository's normal
+workflow.

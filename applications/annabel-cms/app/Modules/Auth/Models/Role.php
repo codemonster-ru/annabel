@@ -14,6 +14,7 @@ use Codemonster\Database\Query\QueryBuilder;
  * @property bool $is_active
  * @property \DateTimeImmutable|null $active_from
  * @property \DateTimeImmutable|null $active_until
+ * @property int $access_revision
  * @property int $sort_order
  * @property \DateTimeImmutable|null $created_at
  * @property \DateTimeImmutable|null $updated_at
@@ -31,9 +32,15 @@ class Role extends Model
         'active_from' => 'datetime',
         'active_until' => 'datetime',
         'sort_order' => 'integer',
+        'access_revision' => 'integer',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',
     ];
+
+    protected function setIsActiveAttribute(bool|int $value): int
+    {
+        return (int) $value;
+    }
 
     public function isActiveAt(?\DateTimeInterface $at = null): bool
     {

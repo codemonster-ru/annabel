@@ -3,10 +3,10 @@
 namespace Codemonster\Cms\Tests\Integration;
 
 use Codemonster\Annabel\Application;
+use Codemonster\Cms\Modules\Admin\Middleware\AdminThrottle;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatorInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
-use Codemonster\Cms\Modules\Core\Services\ModuleActivationManager;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstaller;
 use Codemonster\Cms\Modules\Core\Services\ModuleUpdater;
@@ -57,7 +57,7 @@ class AdminHttpTest extends TestCase
     public function testAdminCanLoginThroughContracts(): void
     {
         $app = $this->app();
-        $identity = new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']);
+        $identity = new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true);
         $session = new InMemoryUserSession();
 
         $app->getContainer()->instance(
@@ -212,7 +212,7 @@ class AdminHttpTest extends TestCase
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $response = $app->handle(new Request('GET', '/admin/users'));
@@ -252,7 +252,7 @@ class AdminHttpTest extends TestCase
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $response = $app->handle(new Request('GET', '/admin/roles'));
@@ -278,7 +278,7 @@ class AdminHttpTest extends TestCase
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $response = $app->handle(new Request('GET', '/admin/settings/general'));
@@ -304,7 +304,7 @@ class AdminHttpTest extends TestCase
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $response = $app->handle(new Request('GET', '/admin/settings/modules'));
@@ -317,7 +317,7 @@ class AdminHttpTest extends TestCase
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $response = $app->handle(new Request(
@@ -340,7 +340,7 @@ class AdminHttpTest extends TestCase
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $response = $app->handle(new Request('GET', '/admin/settings/system/updates'));
@@ -356,7 +356,7 @@ class AdminHttpTest extends TestCase
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $response = $app->handle(new Request(
@@ -393,6 +393,7 @@ class AdminHttpTest extends TestCase
             [
                 'name' => 'Setup',
                 'installed_version' => null,
+                'release_version' => '1.0.0',
                 'available_version' => null,
             ],
             $payload['components'][9],
@@ -425,41 +426,15 @@ class AdminHttpTest extends TestCase
         self::assertSame(401, $response->getStatusCode());
     }
 
-    public function testAdminCanDisableModule(): void
+    public function testModuleInstallRequiresMaintenance(): void
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
-        $app->getContainer()->instance(UserSessionInterface::class, $session);
-
-        $activation = $this->createMock(ModuleActivationManager::class);
-        $activation->expects(self::once())->method('disable')->with('Demo');
-        $app->getContainer()->instance(ModuleActivationManager::class, $activation);
-
-        $response = $app->handle(new Request(
-            'POST',
-            '/admin/settings/modules/data/Demo/disable',
-            [],
-            ['_token' => $app->make(CsrfTokenManager::class)->token()],
-            ['Accept' => 'application/json'],
-        ));
-
-        self::assertSame(200, $response->getStatusCode());
-        self::assertSame(
-            'Module disabled successfully.',
-            json_decode((string) $response->getContent(), true)['message'],
-        );
-    }
-
-    public function testAdminCanInstallModule(): void
-    {
-        $app = $this->app();
-        $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $installer = $this->createMock(ModuleInstaller::class);
-        $installer->expects(self::once())->method('install')->with('Demo');
+        $installer->expects(self::never())->method('install');
         $app->getContainer()->instance(ModuleInstaller::class, $installer);
 
         $response = $app->handle(new Request(
@@ -470,22 +445,18 @@ class AdminHttpTest extends TestCase
             ['Accept' => 'application/json'],
         ));
 
-        self::assertSame(200, $response->getStatusCode());
-        self::assertSame(
-            'Module installed successfully.',
-            json_decode((string) $response->getContent(), true)['message'],
-        );
+        self::assertSame(409, $response->getStatusCode());
     }
 
-    public function testAdminCanUpdateModule(): void
+    public function testModuleUpdateRequiresMaintenance(): void
     {
         $app = $this->app();
         $session = new InMemoryUserSession();
-        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin']));
+        $session->login(new AuthenticatedUser(1, 'admin', 'admin@example.com', ['admin'], superadministrator: true));
         $app->getContainer()->instance(UserSessionInterface::class, $session);
 
         $updater = $this->createMock(ModuleUpdater::class);
-        $updater->expects(self::once())->method('update')->with('Demo');
+        $updater->expects(self::never())->method('update');
         $app->getContainer()->instance(ModuleUpdater::class, $updater);
 
         $response = $app->handle(new Request(
@@ -496,17 +467,16 @@ class AdminHttpTest extends TestCase
             ['Accept' => 'application/json'],
         ));
 
-        self::assertSame(200, $response->getStatusCode());
-        self::assertSame(
-            'Module updated successfully.',
-            json_decode((string) $response->getContent(), true)['message'],
-        );
+        self::assertSame(409, $response->getStatusCode());
     }
 
     private function app(): Application
     {
         $app = require dirname(__DIR__, 2) . '/bootstrap/app.php';
         $app->getContainer()->instance(InstallationState::class, new InstalledInstallationState());
+        $throttle = $this->createStub(AdminThrottle::class);
+        $throttle->method('handle')->willReturnCallback(static fn (Request $request, callable $next) => $next($request));
+        $app->getContainer()->instance(AdminThrottle::class, $throttle);
 
         $settings = $this->createStub(SiteSettings::class);
         $settings->method('current')->willReturn(new SiteSetting([

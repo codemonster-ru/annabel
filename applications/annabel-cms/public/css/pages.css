@@ -1,0 +1,14 @@
+body {
+    margin: 0;
+    background: var(--cm-color-background-canvas);
+    color: var(--cm-color-text-primary);
+    font-family: var(--cm-font-family-base);
+}
+
+.cms-page {
+    padding-block: var(--cm-space-12);
+}
+
+.cms-page__content {
+    white-space: pre-line;
+}

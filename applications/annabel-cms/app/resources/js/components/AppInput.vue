@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../i18n.js';
 import { computed, ref, useAttrs } from 'vue';
 
 defineOptions({ inheritAttrs: false });
@@ -58,11 +59,11 @@ function updateValue(event) {
     <button
       class="app-input__reveal"
       type="button"
-      :aria-label="passwordVisible ? 'Hide password' : 'Show password'"
+      :aria-label="passwordVisible ? t('ui.hide_password') : t('ui.show_password')"
       :aria-pressed="passwordVisible ? 'true' : 'false'"
       :disabled="disabled || undefined"
       @click="passwordVisible = !passwordVisible"
-    >{{ passwordVisible ? 'Hide' : 'Show' }}</button>
+    >{{ passwordVisible ? t('ui.hide') : t('ui.show') }}</button>
   </span>
   <input
     v-else

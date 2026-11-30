@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../i18n.js';
 import { ref, watch } from 'vue';
 import AppNavMenuItem from './AppNavMenuItem.vue';
 
@@ -13,7 +14,7 @@ const props = defineProps({
   },
   ariaLabel: {
     type: String,
-    default: 'Navigation',
+    default: t('ui.navigation'),
   },
   expandMode: {
     type: String,

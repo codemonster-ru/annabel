@@ -36,7 +36,11 @@ class ViteAssetManifestTest extends TestCase
             ],
         ];
 
-        file_put_contents($publicPath . '/main.js', 'export {};');
+        $files = ['main.js', 'feature-a.js', 'feature-b.js', 'foundation.js', 'main.css',
+            'feature-a.css', 'feature-b.css', 'shared.css', 'foundation.css'];
+        foreach ($files as $file) {
+            file_put_contents($publicPath . '/' . $file, str_ends_with($file, '.js') ? 'export {};' : '');
+        }
         file_put_contents($publicPath . '/.vite/manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR));
 
         try {
@@ -55,7 +59,9 @@ class ViteAssetManifestTest extends TestCase
             ], $assets['styles']);
         } finally {
             unlink($publicPath . '/.vite/manifest.json');
-            unlink($publicPath . '/main.js');
+            foreach ($files as $file) {
+                unlink($publicPath . '/' . $file);
+            }
             rmdir($publicPath . '/.vite');
             rmdir($publicPath);
         }
@@ -86,6 +92,28 @@ class ViteAssetManifestTest extends TestCase
                 unlink($publicPath . '/main.js');
             }
             unlink($publicPath . '/.vite/manifest.json');
+            rmdir($publicPath . '/.vite');
+            rmdir($publicPath);
+        }
+    }
+
+    public function testItRejectsAMissingDynamicChunk(): void
+    {
+        $publicPath = sys_get_temp_dir() . '/annabel-vite-manifest-' . bin2hex(random_bytes(8));
+        mkdir($publicPath . '/.vite', 0700, true);
+        file_put_contents($publicPath . '/main.js', 'export {};');
+        file_put_contents($publicPath . '/.vite/manifest.json', json_encode([
+            'resources/js/main.js' => ['file' => 'main.js', 'dynamicImports' => ['resources/js/feature.js']],
+        ], JSON_THROW_ON_ERROR));
+
+        try {
+            $this->expectException(\RuntimeException::class);
+            $this->expectExceptionMessage('Invalid bundle.');
+            (new ViteAssetManifest($publicPath, '/assets', 'resources/js/main.js'))
+                ->entrypoints('Missing manifest.', 'Invalid bundle.');
+        } finally {
+            unlink($publicPath . '/.vite/manifest.json');
+            unlink($publicPath . '/main.js');
             rmdir($publicPath . '/.vite');
             rmdir($publicPath);
         }

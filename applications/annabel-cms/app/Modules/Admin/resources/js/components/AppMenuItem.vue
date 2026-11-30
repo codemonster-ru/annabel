@@ -28,8 +28,9 @@ function select(event) {
     event.preventDefault();
     return;
   }
-  emit('select');
-  event.currentTarget.dispatchEvent(new CustomEvent('app-menu-select', { bubbles: true }));
+  const menu = event.currentTarget.closest('[role="menu"]');
+  const trigger = document.getElementById(menu?.getAttribute('aria-labelledby') || '');
+  emit('select', trigger);
 }
 </script>
 
@@ -42,7 +43,7 @@ function select(event) {
     role="menuitem"
     :disabled="!href && disabled ? true : undefined"
     :aria-disabled="href && disabled ? 'true' : undefined"
-    data-app-menu-item
+    tabindex="-1"
     @click="select"
   >
     <CmIcon v-if="icon" :icon="icon" aria-hidden="true" />

@@ -2,9 +2,15 @@
 
 namespace Codemonster\Cms\Modules\AdminUsers\Controllers;
 
+use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
+use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
+use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Models\Role;
+use Codemonster\Cms\Modules\Auth\Services\AccessAdministration;
+use Codemonster\Cms\Modules\Auth\Services\AccessPolicy;
+use Codemonster\Cms\Modules\Auth\Services\AccessState;
 use Codemonster\Cms\Modules\Auth\Services\PermissionRegistry;
 use Codemonster\DateTime\DateTime;
 use Codemonster\DateTime\InvalidDateTimeException;
@@ -34,6 +40,9 @@ class RoleListController
         private PermissionRegistry $permissions,
         private Validator $validator,
         private ClockInterface $clock,
+        private AccessAdministration $access,
+        private AccessPolicy $policy,
+        private AuthorizationInterface $authorization,
     ) {
     }
 
@@ -50,7 +59,7 @@ class RoleListController
     public function edit(string $id): Response
     {
         if (!Role::find($id) instanceof Role) {
-            abort(404);
+            throw new HttpException(404);
         }
 
         return $this->admin->renderAuthenticated('admin.roles.list', 'admin.users.roles', 'Edit role');
@@ -136,9 +145,11 @@ class RoleListController
             return Response::json(['message' => 'Role not found.'], 404);
         }
 
+        $actions = $this->editActions($role);
+
         return Response::json([
-            'role' => $this->payload($role),
-            'permissions' => $this->permissionOptionPayload($role),
+            'role' => $this->payload($role) + $actions,
+            'permissions' => $this->permissionOptionPayload($role, $actions['edit_permissions']),
             'csrf_token' => csrf_token(),
         ]);
     }
@@ -153,38 +164,27 @@ class RoleListController
 
     public function store(Request $request): Response
     {
-        return $this->save($request, new Role());
+        return $this->save($request, null);
     }
 
     public function update(Request $request, string $id): Response
     {
-        $role = Role::find($id);
-        if (!$role instanceof Role) {
-            return Response::json(['message' => 'Role not found.'], 404);
-        }
-
-        return $this->save($request, $role);
+        return $this->save($request, $id);
     }
 
-    public function destroy(string $id): Response
+    public function destroy(Request $request, string $id): Response
     {
-        $role = Role::find($id);
-        if (!$role instanceof Role) {
-            return Response::json(['message' => 'Role not found.'], 404);
-        }
-        if ((string) $role->code === 'admin') {
-            return Response::json(['message' => 'The admin role cannot be deleted.'], 422);
-        }
-        if (db()->table('role_user')->where('role_id', $role->id)->exists()) {
-            return Response::json(['message' => 'Role cannot be deleted while assigned to users.'], 422);
-        }
-
-        $role->delete();
+        $this->access->deleteRole($this->actor(), $id, (int) $request->input('access_revision'));
 
         return Response::json(['message' => 'Role deleted successfully.']);
     }
 
-    private function save(Request $request, Role $role): Response
+    private function actor(): AuthenticatedUser
+    {
+        return $this->users->current(true) ?? throw new HttpException(401);
+    }
+
+    private function save(Request $request, ?string $id): Response
     {
         $validated = $this->validator->validateOrFail([
             'name' => trim((string) $request->input('name')),
@@ -194,7 +194,7 @@ class RoleListController
             'active_from' => trim((string) $request->input('active_from')),
             'active_until' => trim((string) $request->input('active_until')),
             'sort_order' => $request->input('sort_order'),
-        ], ['name' => 'required|string|min:2|max:60', 'code' => 'required|string|min:2|max:60', 'description' => 'nullable|string|max:255', 'is_active' => 'nullable|boolean', 'active_from' => 'nullable|string', 'active_until' => 'nullable|string', 'sort_order' => 'nullable|integer|min:1|max:1000000']);
+        ], ['name' => 'required|string|min:2|max:60', 'code' => 'required|string|min:2|max:60', 'description' => 'nullable|string|max:255', 'is_active' => 'required|boolean', 'active_from' => 'nullable|string', 'active_until' => 'nullable|string', 'sort_order' => 'nullable|integer|min:0|max:1000000']);
 
         $activeFrom = $this->toUtc($validated['active_from']);
         $activeUntil = $this->toUtc($validated['active_until']);
@@ -209,7 +209,7 @@ class RoleListController
             return $this->invalid('active_until', 'The activity end must be after the activity start.');
         }
 
-        $permissionCodes = $this->validatedPermissionCodes($request);
+        $permissionCodes = $request->input('permissions') === null ? null : $this->validatedPermissionCodes($request);
 
         if ($permissionCodes instanceof Response) {
             return $permissionCodes;
@@ -221,39 +221,19 @@ class RoleListController
         if (preg_match('/\A[a-z0-9][a-z0-9_-]{1,59}\z/', $validated['code']) !== 1) {
             return $this->invalid('code', 'Code may contain only lowercase letters, numbers, underscores, or hyphens and must start with a letter or number.');
         }
-        if ((string) $role->code === 'admin' && $validated['name'] !== 'Admin') {
-            return $this->invalid('name', 'The admin role cannot be renamed.');
-        }
-        if ((string) $role->code === 'admin' && $validated['code'] !== 'admin') {
-            return $this->invalid('code', 'The admin role code cannot be changed.');
-        }
-
-        $duplicate = Role::query()->where('name', $validated['name'])->where('id', '!=', $role->id ?? 0)->first();
-        if ($duplicate instanceof Role) {
-            return $this->invalid('name', 'This role name is already in use.');
-        }
-        $duplicateCode = Role::query()->where('code', $validated['code'])->where('id', '!=', $role->id ?? 0)->first();
-        if ($duplicateCode instanceof Role) {
-            return $this->invalid('code', 'This role code is already in use.');
-        }
-
-        transaction(function () use ($request, $validated, $activeFrom, $activeUntil, $permissionCodes, $role): void {
-            $role->fill([
-                'name' => $validated['name'],
-                'code' => $validated['code'],
-                'description' => $validated['description'] !== '' ? $validated['description'] : null,
-                'is_active' => in_array((string) $request->input('is_active'), ['1', 'true', 'on'], true),
-                'active_from' => $activeFrom,
-                'active_until' => $activeUntil,
-                'sort_order' => (int) ($validated['sort_order'] ?? 0),
-            ]);
-            $role->save();
-            $this->syncPermissions($role, $permissionCodes);
-        });
+        $role = $this->access->saveRole($this->actor(), $id, [
+            'name' => $validated['name'],
+            'code' => $validated['code'],
+            'description' => $validated['description'] !== '' ? $validated['description'] : null,
+            'is_active' => in_array((string) $validated['is_active'], ['1', 'true', 'on'], true),
+            'active_from' => $activeFrom,
+            'active_until' => $activeUntil,
+            'sort_order' => (int) ($validated['sort_order'] ?? 0),
+        ], $permissionCodes, (int) $request->input('access_revision'));
 
         return Response::json([
             'message' => 'Role saved successfully.',
-            'role' => $this->payload($role),
+            'role' => $this->payload($role) + $this->editActions($role),
             'permissions' => $this->permissionOptionPayload($role),
         ]);
     }
@@ -293,35 +273,12 @@ class RoleListController
         return $codes;
     }
 
-    /** @param list<string> $codes */
-    private function syncPermissions(Role $role, array $codes): void
-    {
-        $knownCodes = array_column($this->permissions->all(), 'code');
-
-        if ($knownCodes !== []) {
-            db()->table('role_permission')
-                ->where('role_id', $role->id)
-                ->whereIn('permission', $knownCodes)
-                ->delete();
-        }
-
-        if ((string) $role->code === 'admin' || $codes === []) {
-            return;
-        }
-
-        foreach ($codes as $code) {
-            db()->table('role_permission')->insert([
-                'role_id' => $role->id,
-                'permission' => $code,
-            ]);
-        }
-    }
-
     /** @return list<array{id: string, code: string, name: string, category: string, selected: bool, locked: bool}> */
-    private function permissionOptionPayload(?Role $role = null): array
+    private function permissionOptionPayload(?Role $role = null, bool $canManage = false): array
     {
         $selected = [];
-        $locked = $role !== null && (string) $role->code === 'admin';
+        $locked = $role !== null && $role->code === AccessState::SYSTEM_ROLE;
+        $actor = $this->actor();
 
         if ($role !== null && !$locked) {
             foreach (db()->table('role_permission')->where('role_id', $role->id)->get() as $assignment) {
@@ -338,11 +295,32 @@ class RoleListController
                 'name' => $permission['name'],
                 'category' => $permission['category'],
                 'selected' => $locked || isset($selected[$permission['code']]),
-                'locked' => $locked,
+                'locked' => $locked || !$canManage || (!$actor->superadministrator
+                    && (!$this->permissions->isDelegable($permission['code']) || !$actor->hasPermission($permission['code']))),
             ];
         }
 
         return $payload;
+    }
+
+    /** @return array{edit_metadata: bool, edit_activity: bool, edit_permissions: bool} */
+    private function editActions(Role $role): array
+    {
+        $actor = $this->actor();
+        $canEdit = $role->code !== AccessState::SYSTEM_ROLE
+            && $this->policy->canGrant($actor, $this->policy->roleCodes($role->id));
+        $metadata = $canEdit && $this->authorization->allows($actor, 'roles.update');
+        $permissions = $canEdit && $this->authorization->allows($actor, 'roles.permissions.manage');
+        if ($permissions && !$actor->superadministrator) {
+            foreach (db()->table('role_user')->where('role_id', $role->id)->get() as $membership) {
+                if (!$this->policy->canManageTarget($actor, (string) $membership['user_id'])) {
+                    $permissions = false;
+                    break;
+                }
+            }
+        }
+
+        return ['edit_metadata' => $metadata, 'edit_activity' => $metadata && $permissions, 'edit_permissions' => $permissions];
     }
 
     /** @return array<string, mixed> */
@@ -351,6 +329,8 @@ class RoleListController
         return [
             'id' => $role->id,
             'name' => (string) $role->name,
+            'access_revision' => $role->access_revision,
+            'system' => $role->code === AccessState::SYSTEM_ROLE,
             'code' => (string) $role->code,
             'description' => $role->description !== null ? (string) $role->description : null,
             'is_active' => (bool) $role->is_active,

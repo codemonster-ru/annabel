@@ -1,0 +1,727 @@
+<?php
+
+namespace Codemonster\Cms\Tests\Integration;
+
+use Codemonster\Annabel\Application;
+use Codemonster\Annabel\Http\Exceptions\HttpException;
+use Codemonster\Cms\Modules\Admin\Services\AdminAssetManager;
+use Codemonster\Cms\Modules\Auth\Models\User;
+use Codemonster\Cms\Modules\Auth\Services\AccessConfirmation;
+use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
+use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
+use Codemonster\Cms\Modules\Auth\Services\AccountEmail;
+use Codemonster\Cms\Modules\Auth\Services\AccountEmailPurpose;
+use Codemonster\Cms\Modules\Auth\Services\AdminAccountCreator;
+use Codemonster\Cms\Modules\Auth\Services\PasswordResetTokenService;
+use Codemonster\Cms\Modules\Auth\Services\PermissionRegistry;
+use Codemonster\Cms\Modules\Core\ModuleDefinition;
+use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
+use Codemonster\Cms\Modules\Setup\Services\DatabaseProbe;
+use Codemonster\Cms\Modules\Setup\Services\DatabaseTarget;
+use Codemonster\Cms\Modules\Setup\Services\EnvironmentFile;
+use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Http\Request;
+use Codemonster\Http\Response;
+use Codemonster\Security\Csrf\CsrfTokenManager;
+use Codemonster\Session\Session;
+use PDO;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
+final class AccessControlMySqlTest extends TestCase
+{
+    private PDO $server;
+    private string $database;
+    private string $directory;
+    private Application $app;
+    private int $root;
+    private int $systemRole;
+    private string $firstAdminPassword;
+
+    protected function setUp(): void
+    {
+        if (getenv('ANNABEL_S1_MYSQL_TEST') !== '1') {
+            self::markTestSkipped('Requires an isolated MySQL test server. Set ANNABEL_S1_MYSQL_TEST=1 to run.');
+        }
+
+        $host = getenv('ANNABEL_S1_MYSQL_HOST') ?: '127.0.0.1';
+        $port = getenv('ANNABEL_S1_MYSQL_PORT') ?: '3306';
+        $username = getenv('ANNABEL_S1_MYSQL_USER') ?: 'root';
+        $password = getenv('ANNABEL_S1_MYSQL_PASSWORD') ?: '';
+        $this->server = new PDO("mysql:host={$host};port={$port}", $username, $password);
+        $this->database = 'annabel_s1_' . bin2hex(random_bytes(8));
+        $this->server->exec('CREATE DATABASE ' . $this->database);
+        $this->directory = sys_get_temp_dir() . '/' . $this->database;
+        mkdir($this->directory, 0700);
+        $_ENV['DB_CONNECTION'] = 'mysql';
+        $_ENV['DB_HOST'] = $host;
+        $_ENV['DB_PORT'] = $port;
+        $_ENV['DB_DATABASE'] = $this->database;
+        $_ENV['DB_USERNAME'] = $username;
+        $_ENV['DB_PASSWORD'] = $password;
+        $this->app = require dirname(__DIR__, 2) . '/bootstrap/app.php';
+        $state = new InstallationState($this->directory . '/installed.json');
+        $this->app->getContainer()->instance(InstallationState::class, $state);
+
+        $installer = new CmsInstaller(
+            $this->app,
+            new EnvironmentFile($this->directory . '/environment.json'),
+            $state,
+            $this->app->make(ModuleManager::class),
+            $this->app->make(AdminAccountCreator::class),
+            new DatabaseProbe(),
+            $this->app->make(AccessTransaction::class),
+            $this->app->make(AdminAssetManager::class),
+            $this->app->make(LoggerInterface::class),
+        );
+        $database = (array) config('database.connections.mysql');
+        $status = $installer->start(DatabaseTarget::from($database), $database);
+        config(['database.installation_id' => $status['installation_id']]);
+        $this->firstAdminPassword = bin2hex(random_bytes(24));
+        $administrator = [
+            'username' => 'first-admin',
+            'email' => 'first@example.test',
+            'password' => $this->firstAdminPassword,
+        ];
+        while ($status['state'] !== 'installed') {
+            $status = $installer->advance($status['installation_id'], $status['revision'], $administrator);
+        }
+        self::assertTrue($state->isInstalled());
+        $this->root = (int) db()->table('users')->where('username', 'first-admin')->first()['id'];
+        $this->systemRole = (int) db()->table('roles')->where('code', 'admin')->first()['id'];
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->database)) {
+            $this->server->exec('DROP DATABASE ' . $this->database);
+        }
+        if (isset($this->directory)) {
+            foreach (['environment.json', 'installed.json', 'installed.json.lock', 'worker.log'] as $file) {
+                if (is_file($this->directory . '/' . $file)) {
+                    unlink($this->directory . '/' . $file);
+                }
+            }
+            rmdir($this->directory);
+        }
+    }
+
+    public function testDirectApiEnforcesActorTargetAndGrantAndKeepsTheLastAdmin(): void
+    {
+        $operator = $this->user('operator');
+        $target = $this->user('target-user');
+        $operatorRole = $this->role('operator-role', [
+            'admin.access', 'users.view', 'users.create', 'users.update', 'users.delete', 'users.roles.manage',
+            'roles.view', 'roles.create', 'roles.permissions.manage', 'pages.view', 'pages.create', 'modules.manage',
+        ]);
+        $pageRole = $this->role('page-reader', ['pages.view']);
+        $this->assign($operator, $operatorRole);
+        $this->login('operator', 'User-test-password');
+
+        $originalAudit = db()->table('access_audit')->count();
+        self::assertSame(403, $this->call('GET', '/admin/settings/modules/data')->getStatusCode());
+        self::assertSame(403, $this->call('POST', "/admin/users/data/{$operator}", $this->userFields('operator') + [
+            'roles' => [],
+        ])->getStatusCode());
+        self::assertSame(403, $this->call('POST', "/admin/users/data/{$target}", $this->userFields('target-user') + [
+            'roles' => [['id' => $this->systemRole]],
+        ])->getStatusCode());
+        $denied = $this->call('POST', "/admin/users/data/{$this->root}/temporary-password", [
+            'access_revision' => '1',
+            'password' => 'Fixture-replacement-password',
+            'password_confirmation' => 'Fixture-replacement-password',
+        ]);
+        self::assertSame(403, $denied->getStatusCode());
+        self::assertStringContainsString('application/json', $denied->getHeaderLine('Content-Type'));
+        self::assertSame(403, $this->call('POST', "/admin/roles/data/{$pageRole}", $this->roleFields('page-reader') + [
+            'permissions' => ['pages.view', 'settings.update'],
+        ])->getStatusCode());
+        self::assertSame(403, $this->call('POST', "/admin/users/data/{$this->root}", array_replace(
+            $this->userFields('first-admin', 'first@example.test'),
+            ['is_active' => '0'],
+        ))->getStatusCode());
+        self::assertSame($originalAudit, db()->table('access_audit')->count());
+        self::assertFalse(db()->table('role_user')->where('user_id', $target)->exists());
+
+        self::assertSame(200, $this->call('POST', "/admin/users/data/{$target}", $this->userFields('target-user') + [
+            'roles' => [['id' => $pageRole]],
+        ])->getStatusCode());
+        self::assertTrue(db()->table('role_user')->where('user_id', $target)->where('role_id', $pageRole)->exists());
+        self::assertSame($originalAudit + 1, db()->table('access_audit')->count());
+        self::assertSame(200, $this->call('POST', "/admin/roles/data/{$pageRole}", $this->roleFields('page-reader') + [
+            'permissions' => ['pages.view', 'pages.create'],
+        ])->getStatusCode());
+        self::assertTrue(db()->table('role_permission')->where('role_id', $pageRole)->where('permission', 'pages.create')->exists());
+        self::assertSame(409, $this->call('POST', "/admin/users/data/{$target}", $this->userFields('target-user'))->getStatusCode());
+
+        db()->table('role_permission')->where('role_id', $operatorRole)->where('permission', 'admin.access')->delete();
+        self::assertSame(403, $this->call('GET', '/admin/users/data')->getStatusCode());
+        $this->login('first-admin', $this->firstAdminPassword);
+        self::assertSame(403, $this->call('POST', "/admin/users/data/{$this->root}/superadministrator", [
+            'access_revision' => '1',
+            'grant' => '0',
+        ])->getStatusCode());
+
+        $backup = $this->user('temporary-admin');
+        $this->assign($backup, $this->systemRole);
+        db()->table('role_user')->where('user_id', $backup)->update(['active_until' => '2037-01-01 00:00:00']);
+        self::assertTrue($this->app->make(AccessTransaction::class)->hasPermanentAdministrator());
+        try {
+            $this->app->make(AccessTransaction::class)->run(function (): void {
+                db()->table('users')->where('id', $this->root)->update(['is_active' => 0]);
+            });
+            self::fail('The transaction committed without a permanent superadministrator.');
+        } catch (HttpException $error) {
+            self::assertSame(409, $error->getStatusCode());
+        }
+        self::assertSame(1, (int) db()->table('users')->where('id', $this->root)->first()['is_active']);
+    }
+
+    public function testScheduledMembershipSurvivesProfileAndRoleChanges(): void
+    {
+        $target = $this->user('scheduled-user');
+        $existing = $this->role('first-role', ['pages.view']);
+        $new = $this->role('second-role', ['pages.create']);
+        $this->assign($target, $existing);
+        $membership = db()->table('role_user')->where('user_id', $target)->where('role_id', $existing);
+        $membership->update(['active_until' => '2035-01-01 01:02:03']);
+        $this->login('first-admin', $this->firstAdminPassword);
+
+        $fields = $this->userFields('scheduled-user', 'changed@example.test');
+        self::assertSame(200, $this->call('POST', "/admin/users/data/{$target}", $fields)->getStatusCode());
+        self::assertSame('2035-01-01 01:02:03', $membership->first()['active_until']);
+
+        $fields['access_revision'] = '2';
+        $roles = [
+            ['id' => $existing, 'active_until' => '2035-01-01T01:02:03.000Z'],
+            ['id' => $new],
+        ];
+        self::assertSame(200, $this->call('POST', "/admin/users/data/{$target}", $fields + ['roles' => $roles])->getStatusCode());
+        self::assertSame('2035-01-01 01:02:03', $membership->first()['active_until']);
+        self::assertTrue(db()->table('role_user')->where('user_id', $target)->where('role_id', $new)->exists());
+
+        $empty = $this->role('empty-role', []);
+        self::assertSame(409, $this->call('POST', "/admin/roles/data/{$empty}/delete", ['access_revision' => '2'])->getStatusCode());
+        self::assertSame(200, $this->call('POST', "/admin/roles/data/{$empty}/delete", ['access_revision' => '1'])->getStatusCode());
+        self::assertFalse(db()->table('roles')->where('id', $empty)->exists());
+    }
+
+    public function testTemporaryPasswordAndAuditFailureAreAtomic(): void
+    {
+        $target = $this->user('content-user');
+        $role = $this->role('content-reader', ['admin.access', 'pages.view']);
+        $this->assign($target, $role);
+        $this->login('content-user', 'User-test-password', true);
+        $oldStore = session();
+        $account = db()->table('users')->where('id', $target);
+        $oldRememberToken = $account->first()['remember_token'];
+        self::assertIsString($oldRememberToken);
+        $user = User::find($target);
+        self::assertInstanceOf(User::class, $user);
+        $tokens = $this->app->make(PasswordResetTokenService::class);
+        $oldResetToken = $tokens->issue($user, 600);
+
+        $this->login('first-admin', $this->firstAdminPassword);
+        $payload = ['access_revision' => '1', 'password' => 'Temporary-test-password', 'password_confirmation' => 'Temporary-test-password'];
+        db()->statement("CREATE TRIGGER reject_access_audit BEFORE INSERT ON access_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test audit failure'");
+        self::assertSame(500, $this->call('POST', "/admin/users/data/{$target}/temporary-password", $payload)->getStatusCode());
+        db()->statement('DROP TRIGGER reject_access_audit');
+        self::assertSame($oldRememberToken, $account->first()['remember_token']);
+        self::assertSame(1, (int) $account->first()['auth_version']);
+        self::assertNotNull($tokens->validRecord($oldResetToken));
+
+        self::assertSame(200, $this->call('POST', "/admin/users/data/{$target}/temporary-password", $payload)->getStatusCode());
+        $temporary = $account->first();
+        self::assertSame(2, (int) $temporary['auth_version']);
+        self::assertTrue((bool) $temporary['temporary_password']);
+        self::assertNull($temporary['remember_token']);
+        self::assertNull($tokens->validRecord($oldResetToken));
+        $this->app->getContainer()->instance('session', $oldStore);
+        self::assertSame(401, $this->call('GET', '/admin/pages/data')->getStatusCode());
+
+        $response = $this->login('content-user', 'Temporary-test-password', true);
+        self::assertStringContainsString('/admin/password', $response->getContent());
+        self::assertSame(403, $this->call('GET', '/admin/pages/data')->getStatusCode());
+        self::assertNull($account->first()['remember_token']);
+        self::assertSame(200, $this->call('POST', '/admin/password', [
+            'current_password' => 'Temporary-test-password',
+            'password' => 'Permanent-test-password',
+            'password_confirmation' => 'Permanent-test-password',
+        ])->getStatusCode());
+        $permanent = $account->first();
+        self::assertSame(3, (int) $permanent['auth_version']);
+        self::assertFalse((bool) $permanent['temporary_password']);
+        self::assertNull($permanent['remember_token']);
+        self::assertSame(401, $this->call('POST', '/admin/login', [
+            'login' => 'content-user',
+            'password' => 'Temporary-test-password',
+        ])->getStatusCode());
+        $this->login('content-user', 'Permanent-test-password');
+        self::assertSame(200, $this->call('GET', '/admin/pages/data')->getStatusCode());
+        $audit = db()->table('access_audit')->where('target', "user:{$target}")->orderBy('id')->get();
+        self::assertSame(['user.temporary_password', 'user.password_change'], array_column($audit, 'action'));
+        self::assertSame([(string) $this->root, (string) $target], array_column($audit, 'actor'));
+        self::assertSame(['[]', '[]'], array_column($audit, 'changes'));
+    }
+
+    public function testOperatorRecoveryRestoresAnInactiveSuperadministrator(): void
+    {
+        db()->table('users')->where('id', $this->root)->update(['is_active' => 0]);
+        self::assertFalse($this->app->make(AccessTransaction::class)->hasPermanentAdministrator());
+        $this->app->make(AccountCredentials::class)->recoverPrivileged($this->root, 'Restored-test-password');
+        self::assertTrue($this->app->make(AccessTransaction::class)->hasPermanentAdministrator());
+        $this->login('first-admin', 'Restored-test-password');
+        self::assertSame(200, $this->call('GET', '/admin/users/data')->getStatusCode());
+    }
+
+    public function testAccountEmailPreservesProvisioningAndResetBoundaries(): void
+    {
+        $target = $this->user('invited-user');
+        db()->table('users')->where('id', $target)->update(['temporary_password' => 1]);
+        $email = $this->app->make(AccountEmail::class);
+        $this->login('first-admin', $this->firstAdminPassword);
+        $invite = "/admin/users/data/{$target}/invite";
+        $body = ['access_revision' => '1'];
+        self::assertSame(503, $this->call('POST', $invite, $body)->getStatusCode());
+
+        config([
+            'cms.account_email_enabled' => true,
+            'cms.origin' => 'https://cms.example.test',
+            'mail.default' => 'smtp',
+            'mail.from.address' => 'noreply@example.test',
+            'mail.mailers.smtp.transport' => 'smtp',
+            'mail.mailers.smtp.dsn' => 'smtps://smtp.example.test',
+        ]);
+        $this->app->make(AccessConfirmation::class)->forget();
+        self::assertSame(403, $this->call('POST', $invite, $body)->getStatusCode());
+        self::assertSame(200, $this->call('POST', '/admin/confirm-password', ['password' => $this->firstAdminPassword])->getStatusCode());
+        self::assertSame(202, $this->call('POST', $invite, $body)->getStatusCode());
+        $queue = db()->table('cms_password_reset_jobs')->first();
+        self::assertNotNull($queue);
+        $job = json_decode($queue['payload'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(['user_id', 'purpose', 'request_id', 'requested_at'], array_keys($job));
+        $first = $email->issue($target, AccountEmailPurpose::Invitation, $job['request_id']);
+        self::assertNotNull($first);
+        self::assertSame(202, $this->call('POST', $invite, $body)->getStatusCode());
+        self::assertFalse($email->validLink(AccountEmailPurpose::Invitation, $first['token']));
+        self::assertNull($email->issue($target, AccountEmailPurpose::Invitation, $job['request_id']));
+        $request = db()->table('cms_account_email_tokens')->where('user_id', $target)->first();
+        self::assertNotNull($request);
+        $issued = $email->issue($target, AccountEmailPurpose::Invitation, $request['request_id']);
+        self::assertNotNull($issued);
+        self::assertFalse($email->validLink(AccountEmailPurpose::Verification, $issued['token']));
+        $accept = ['token' => $issued['token'], 'password' => 'Accepted-account-password', 'password_confirmation' => 'Accepted-account-password'];
+        self::assertSame(200, $this->call('POST', '/admin/invitation', $accept)->getStatusCode());
+        self::assertSame(422, $this->call('POST', '/admin/invitation', $accept)->getStatusCode());
+        $user = User::find($target);
+        self::assertInstanceOf(User::class, $user);
+        self::assertFalse($user->temporary_password);
+        self::assertNotNull($user->email_verified_at);
+        self::assertSame(2, $user->auth_version);
+        self::assertFalse(db()->table('role_user')->where('user_id', $target)->exists());
+
+        $existing = $this->user('existing-ordinary');
+        $role = $this->role('email-reader', ['admin.access']);
+        $this->assign($existing, $role);
+        $this->login('existing-ordinary', 'User-test-password');
+        $this->app->make(AccessConfirmation::class)->forget();
+        self::assertSame(403, $this->call('POST', '/admin/account/verify-email')->getStatusCode());
+        self::assertSame(200, $this->call('POST', '/admin/confirm-password', ['password' => 'User-test-password'])->getStatusCode());
+        self::assertSame(202, $this->call('POST', '/admin/account/verify-email')->getStatusCode());
+        $request = db()->table('cms_account_email_tokens')->where('user_id', $existing)->first();
+        self::assertNotNull($request);
+        $issued = $email->issue($existing, AccountEmailPurpose::Verification, $request['request_id']);
+        self::assertNotNull($issued);
+        db()->table('cms_account_email_tokens')->where('id', $request['id'])->update(['expires_at' => 1]);
+        self::assertFalse($email->validLink(AccountEmailPurpose::Verification, $issued['token']));
+        self::assertSame(422, $this->call('POST', '/admin/verify-email', ['token' => $issued['token']])->getStatusCode());
+        self::assertNull(db()->table('users')->where('id', $existing)->first()['email_verified_at']);
+        self::assertSame(202, $this->call('POST', '/admin/account/verify-email')->getStatusCode());
+        $request = db()->table('cms_account_email_tokens')->where('user_id', $existing)->first();
+        self::assertNotNull($request);
+        $issued = $email->issue($existing, AccountEmailPurpose::Verification, $request['request_id']);
+        self::assertNotNull($issued);
+        self::assertSame(200, $this->call('POST', '/admin/verify-email', ['token' => $issued['token']])->getStatusCode());
+        $verified = User::find($existing);
+        self::assertInstanceOf(User::class, $verified);
+        self::assertSame(1, $verified->auth_version);
+        self::assertTrue(password_verify('User-test-password', $verified->password));
+        self::assertNotNull($verified->email_verified_at);
+        self::assertNotNull($this->app->make(AccountCredentials::class)->issueReset($verified->email, 3600));
+    }
+
+    public function testPagesAndSettingsRejectStaleWrites(): void
+    {
+        $this->login('first-admin', $this->firstAdminPassword);
+        $created = $this->call('POST', '/admin/pages/data', [
+            'slug' => 'unpublished',
+            'title' => 'Unpublished page',
+            'content' => 'Draft',
+            'is_active' => '0',
+        ]);
+        self::assertSame(200, $created->getStatusCode());
+        self::assertFalse(json_decode($created->getContent(), true)['page']['is_active']);
+        $page = db()->table('pages')->where('slug', 'home')->first();
+        self::assertNotNull($page);
+        $path = '/admin/pages/data/' . $page['id'];
+        $form = ['revision' => '1', 'slug' => 'home', 'title' => 'First editor', 'content' => 'Updated text', 'is_active' => '1'];
+        self::assertSame(200, $this->call('POST', $path, $form)->getStatusCode());
+        $form['title'] = 'Stale editor';
+        $stale = $this->call('POST', $path, $form);
+        self::assertSame(409, $stale->getStatusCode());
+        self::assertSame('revision_conflict', json_decode($stale->getContent(), true)['code']);
+        self::assertSame(409, $this->call('POST', $path . '/delete', ['revision' => '1'])->getStatusCode());
+        self::assertSame('First editor', db()->table('pages')->where('id', $page['id'])->first()['title']);
+
+        $settings = '/admin/settings/general/data';
+        $body = ['revision' => '1', 'site_name' => 'First setting', 'locale' => 'en'];
+        self::assertSame(200, $this->call('POST', $settings, $body)->getStatusCode());
+        $body['site_name'] = 'Stale setting';
+        self::assertSame(409, $this->call('POST', $settings, $body)->getStatusCode());
+        self::assertSame('First setting', db()->table('site_settings')->where('id', 1)->first()['site_name']);
+    }
+
+    public function testResetRevokesExistingSessionAndRememberCredentials(): void
+    {
+        $target = $this->user('reset-user');
+        $this->assign($target, $this->role('reset-reader', ['admin.access', 'pages.view']));
+        $account = db()->table('users')->where('id', $target);
+        $credentials = $this->app->make(AccountCredentials::class);
+        $unverified = $credentials->issueReset('reset-user@example.test', 3600);
+        self::assertNull($unverified);
+        $account->update(['email_verified_at' => gmdate('Y-m-d H:i:s')]);
+        db()->table('users')->where('id', $this->root)->update(['email_verified_at' => gmdate('Y-m-d H:i:s')]);
+        self::assertNull($credentials->issueReset('first@example.test', 3600));
+
+        $this->login('reset-user', 'User-test-password', true);
+        $previousSession = session();
+        self::assertNotNull($account->first()['remember_expires_at']);
+        $first = $credentials->issueReset('reset-user@example.test', 3600);
+        $last = $credentials->issueReset('reset-user@example.test', 3600);
+        self::assertNotNull($first);
+        self::assertNotNull($last);
+        self::assertNull($this->app->make(PasswordResetTokenService::class)->validRecord($first['token']));
+        config([
+            'cms.password_reset_enabled' => true,
+            'cms.origin' => 'https://cms.example.test',
+            'cms.password_reset_origin' => 'https://cms.example.test',
+            'mail.default' => 'smtp',
+            'mail.from.address' => 'noreply@example.test',
+            'mail.mailers.smtp.transport' => 'smtp',
+            'mail.mailers.smtp.dsn' => 'smtps://smtp.example.test',
+        ]);
+        Session::start('array');
+        $this->app->getContainer()->instance('session', Session::store());
+        $page = $this->app->handle(new Request('GET', '/admin/reset-password', ['token' => $last['token']]));
+        self::assertSame(200, $page->getStatusCode());
+        self::assertStringContainsString('"screen":"reset-password"', $page->getContent());
+
+        db()->statement("CREATE TRIGGER reject_reset_audit BEFORE INSERT ON access_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'test audit failure'");
+        $failed = false;
+        try {
+            $credentials->recoverOrdinary($last['token'], 'Replacement-password');
+        } catch (\Codemonster\Database\Exceptions\QueryException) {
+            $failed = true;
+        } finally {
+            db()->statement('DROP TRIGGER reject_reset_audit');
+        }
+        self::assertTrue($failed);
+        self::assertSame(1, (int) $account->first()['auth_version']);
+        self::assertNotNull($account->first()['remember_token']);
+        self::assertNotNull($this->app->make(PasswordResetTokenService::class)->validRecord($last['token']));
+
+        $credentials->recoverOrdinary($last['token'], 'Replacement-password');
+        self::assertNull($account->first()['remember_token']);
+        self::assertSame(2, (int) $account->first()['auth_version']);
+        self::assertNull($this->app->make(PasswordResetTokenService::class)->validRecord($last['token']));
+        self::assertSame(1, db()->table('access_audit')->where('action', 'user.password_reset')->count());
+        $this->app->getContainer()->instance('session', $previousSession);
+        self::assertSame(401, $this->call('GET', '/admin/pages/data')->getStatusCode());
+        $this->login('reset-user', 'Replacement-password');
+    }
+
+    public function testRememberRotatesAndPreservesPasswordDeadline(): void
+    {
+        $target = $this->user('remember-user');
+        $this->assign($target, $this->role('remember-reader', ['admin.access', 'pages.view']));
+        $this->login('remember-user', 'User-test-password');
+        $identity = $this->app->make(\Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface::class)->current();
+        self::assertNotNull($identity);
+        $remember = $this->app->make(\Codemonster\Cms\Modules\Auth\Services\RememberMeService::class);
+        $token = $remember->issue($identity, time() + 3600, 86400);
+        self::assertNotNull($token);
+        $replaced = $remember->consume($token);
+        self::assertNotNull($replaced);
+        self::assertNull($remember->consume($token));
+        $again = $remember->consume($replaced['value']);
+        self::assertNotNull($again);
+        self::assertSame($replaced['auth_until'], $again['auth_until']);
+        self::assertSame($replaced['expires'], $again['expires']);
+
+        db()->table('users')->where('id', $target)->update(['remember_auth_until' => time() - 1]);
+        self::assertNull($remember->consume($again['value']));
+        $beforeVersionChange = $remember->issue($identity, time() + 3600, 86400);
+        self::assertNotNull($beforeVersionChange);
+        db()->table('users')->where('id', $target)->update(['auth_version' => $identity->authVersion + 1]);
+        self::assertNull($remember->consume($beforeVersionChange));
+        $this->login('first-admin', $this->firstAdminPassword, true);
+        self::assertNull(db()->table('users')->where('id', $this->root)->first()['remember_token']);
+    }
+
+    public function testAuthThrottleIsSharedAcrossSessionsAndFailsClosed(): void
+    {
+        for ($attempt = 0; $attempt < 6; ++$attempt) {
+            Session::start('array');
+            $this->app->getContainer()->instance('session', Session::store());
+            $response = $this->call('POST', '/admin/login', ['login' => 'unknown-user', 'password' => 'wrong-password']);
+            self::assertSame($attempt < 5 ? 401 : 429, $response->getStatusCode());
+        }
+        self::assertNotEmpty($response->getHeader('Retry-After'));
+
+        db()->statement('RENAME TABLE cms_auth_throttle TO cms_auth_throttle_offline');
+        try {
+            $response = $this->call('POST', '/admin/login', ['login' => 'unknown-other', 'password' => 'wrong-password']);
+            self::assertSame(503, $response->getStatusCode());
+        } finally {
+            db()->statement('RENAME TABLE cms_auth_throttle_offline TO cms_auth_throttle');
+        }
+    }
+
+    public function testModulePermissionsRequireTheAdmittedVersionAndExplicitRestoration(): void
+    {
+        $core = $this->app->make(ModuleManager::class);
+        $digest = str_repeat('a', 64);
+        $extension = new ModuleDefinition('Example', '1.2.0', $this->directory, metadata: [
+            'permissions' => [
+                ['code' => 'example.read', 'name' => 'Example reader', 'category' => 'Test', 'delegation' => 'delegable'],
+                ['code' => 'example.manage', 'name' => 'Example manager', 'category' => 'Test'],
+            ],
+        ], digest: $digest);
+        (new \ReflectionProperty(ModuleManager::class, 'verified'))->setValue($core, [$digest => $extension]);
+        $active = new \ReflectionProperty(ModuleManager::class, 'modules');
+        $system = $core->definitions();
+        db()->table('module_installations')->insert([
+            'name' => 'Example', 'installed_version' => '1.1.0', 'artifact_digest' => $digest,
+            'is_enabled' => 1, 'installed_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $catalog = $this->app->make(PermissionRegistry::class);
+        self::assertFalse($catalog->hasAdmittedVersion('Example'));
+        self::assertFalse($catalog->has('example.read'));
+
+        db()->table('module_installations')->where('name', 'Example')->update(['installed_version' => '1.2.0']);
+        $active->setValue($core, $system + ['Example' => $extension]);
+        $catalog->refresh();
+        self::assertTrue($catalog->hasAdmittedVersion('Example'));
+        self::assertTrue($catalog->isDelegable('example.read'));
+        self::assertFalse($catalog->isDelegable('example.manage'));
+
+        $role = $this->role('example-reader', ['example.read']);
+        $this->login('first-admin', $this->firstAdminPassword);
+        $csrf = $this->app->make(\Codemonster\Security\Csrf\CsrfTokenManager::class)->token();
+        self::assertSame(200, $this->call('POST', '/admin/confirm-password', ['_token' => $csrf, 'password' => $this->firstAdminPassword])->getStatusCode());
+        $identity = $this->app->make(\Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface::class)->current(true);
+        $administration = $this->app->make(\Codemonster\Cms\Modules\Auth\Services\AccessAdministration::class);
+        $registry = $this->app->make(\Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry::class);
+        $administration->changeModuleState($identity, 'Example', 'disable', false, fn () => $registry->disable('Example'));
+        $active->setValue($core, $system);
+        self::assertFalse($catalog->has('example.read'));
+        self::assertTrue(db()->table('role_permission')->where('role_id', $role)->exists());
+        try {
+            $administration->changeModuleState($identity, 'Example', 'enable', false, fn () => $registry->enable('Example'));
+            self::fail('Retained grants require explicit restoration.');
+        } catch (\Codemonster\Annabel\Http\Exceptions\HttpException $failure) {
+            self::assertSame(409, $failure->getStatusCode());
+        }
+        $administration->changeModuleState($identity, 'Example', 'enable', true, fn () => $registry->enable('Example'));
+        $active->setValue($core, $system + ['Example' => $extension]);
+        self::assertTrue($catalog->has('example.read'));
+        $administration->changeModuleState($identity, 'Example', 'disable', false, fn () => $registry->disable('Example'));
+        $active->setValue($core, $system);
+        $administration->changeModuleState($identity, 'Example', 'uninstall', false, fn () => $registry->uninstall('Example'));
+        self::assertFalse(db()->table('role_permission')->where('role_id', $role)->exists());
+        self::assertFalse($catalog->has('example.read'));
+    }
+
+    public function testConcurrentAdministratorsCannotRemoveEachOther(): void
+    {
+        $second = $this->user('second-admin');
+        $this->assign($second, $this->systemRole);
+        $before = db()->table('access_audit')->count();
+
+        $this->server->exec('USE ' . $this->database);
+        $this->server->beginTransaction();
+        $this->server->query('SELECT id FROM roles WHERE id = ' . $this->systemRole . ' FOR UPDATE');
+        $workers = [];
+        try {
+            $workers[] = $this->worker('first-admin', $this->firstAdminPassword, $second);
+            $workers[] = $this->worker('second-admin', 'User-test-password', $this->root);
+            $ids = [];
+            foreach ($workers as [, $pipe]) {
+                stream_set_timeout($pipe, 10);
+                $ready = fgets($pipe);
+                self::assertIsString($ready);
+                self::assertMatchesRegularExpression('/^mysql:[0-9]+$/', trim($ready));
+                $ids[] = (int) substr($ready, 6);
+            }
+            self::assertCount(2, array_unique($ids));
+
+            $deadline = microtime(true) + 5;
+            do {
+                $rows = $this->server->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC);
+                $waiting = array_filter($rows, fn (array $row): bool => in_array((int) $row['Id'], $ids, true)
+                    && str_contains((string) $row['Info'], 'FOR UPDATE'));
+                if (count($waiting) === 2) {
+                    break;
+                }
+                usleep(20_000);
+            } while (microtime(true) < $deadline);
+            self::assertCount(2, $waiting, 'Both database connections must wait at the serialization row.');
+            $this->server->commit();
+
+            $codes = [];
+            foreach ($workers as [, $pipe]) {
+                $result = fgets($pipe);
+                self::assertIsString($result);
+                $codes[] = (int) trim($result);
+            }
+            sort($codes);
+            self::assertSame([200, 401], $codes);
+            self::assertSame(1, db()->table('role_user')->where('role_id', $this->systemRole)->count());
+            self::assertSame($before + 1, db()->table('access_audit')->count());
+        } finally {
+            if ($this->server->inTransaction()) {
+                $this->server->rollBack();
+            }
+            foreach ($workers as [$process, $pipe]) {
+                fclose($pipe);
+                proc_close($process);
+            }
+        }
+    }
+
+    /** @return array{resource,resource} */
+    private function worker(string $username, string $password, int $target): array
+    {
+        $script = <<<'WORKER'
+            foreach (['DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_USERNAME', 'DB_PASSWORD'] as $key) {
+                $value = getenv('S1_WORKER_' . $key);
+                $_ENV[$key] = $value === false ? '' : $value;
+            }
+            $_ENV['DB_DATABASE'] = $argv[5];
+            $app = require 'bootstrap/app.php';
+            $app->getContainer()->instance(
+                \Codemonster\Cms\Support\Installation\InstallationState::class,
+                new \Codemonster\Cms\Support\Installation\InstallationState($argv[1]),
+            );
+            $send = static function (string $uri, array $body) use ($app) {
+                $body['_token'] = $app->make(\Codemonster\Security\Csrf\CsrfTokenManager::class)->token();
+                return $app->handle(new \Codemonster\Http\Request('POST', $uri, [], $body, ['Accept' => 'application/json']));
+            };
+            try {
+                $connection = db()->selectOne('SELECT DATABASE() AS schema_name, CONNECTION_ID() AS id');
+                if ($connection['schema_name'] !== $argv[5]) {
+                    fwrite(STDOUT, 'schema mismatch' . PHP_EOL);
+                    exit(1);
+                }
+                $available = $app->make(\Codemonster\Cms\Modules\Auth\Services\AccessTransaction::class)->hasPermanentAdministrator();
+            } catch (Throwable $error) {
+                fwrite(STDOUT, 'connection: ' . $error->getMessage() . PHP_EOL);
+                exit(1);
+            }
+            if (!$available) {
+                fwrite(STDOUT, 'no usable administrator' . PHP_EOL);
+                exit(1);
+            }
+            $login = $send('/admin/login', ['login' => $argv[2], 'password' => $argv[3]]);
+            if ($login->getStatusCode() !== 200) {
+                fwrite(STDOUT, 'login:' . $login->getStatusCode() . ' ' . trim(preg_replace('/\s+/', ' ', strip_tags($login->getContent()))) . PHP_EOL);
+                exit(1);
+            }
+            fwrite(STDOUT, 'mysql:' . $connection['id'] . PHP_EOL);
+            $response = $send('/admin/users/data/' . $argv[4] . '/superadministrator', [
+                'access_revision' => '1',
+                'grant' => '0',
+            ]);
+            fwrite(STDOUT, (string) $response->getStatusCode() . PHP_EOL);
+            WORKER;
+        $environment = getenv();
+        foreach (['DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD'] as $key) {
+            $environment['S1_WORKER_' . $key] = $_ENV[$key];
+        }
+        $environment['SESSION_DRIVER'] = 'array';
+        $process = proc_open(
+            [PHP_BINARY, '-d', 'variables_order=EGPCS', '-d', 'pdo_mysql.default_socket=' . ini_get('pdo_mysql.default_socket'), '-r', $script, $this->directory . '/installed.json', $username, $password, (string) $target, $this->database],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $this->directory . '/worker.log', 'a']],
+            $pipes,
+            dirname(__DIR__, 2),
+            $environment,
+        );
+        if ($process === false) {
+            self::fail('Unable to start the concurrent request.');
+        }
+
+        return [$process, $pipes[1]];
+    }
+
+    /** @param list<string> $permissions */
+    private function role(string $code, array $permissions): int
+    {
+        $id = (int) db()->table('roles')->insertGetId(['name' => $code, 'code' => $code, 'sort_order' => 0]);
+        foreach ($permissions as $permission) {
+            db()->table('role_permission')->insert(['role_id' => $id, 'permission' => $permission]);
+        }
+
+        return $id;
+    }
+
+    private function user(string $username): int
+    {
+        return (int) db()->table('users')->insertGetId([
+            'username' => $username,
+            'email' => $username . '@example.test',
+            'password' => password_hash('User-test-password', PASSWORD_DEFAULT),
+        ]);
+    }
+
+    private function assign(int $user, int $role): void
+    {
+        db()->table('role_user')->insert(['user_id' => $user, 'role_id' => $role]);
+    }
+
+    private function login(string $name, string $password, bool $remember = false): Response
+    {
+        Session::start('array');
+        $this->app->getContainer()->instance('session', Session::store());
+        $response = $this->call('POST', '/admin/login', ['login' => $name, 'password' => $password, 'remember' => $remember ? '1' : '0']);
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+
+        return $response;
+    }
+
+    /** @param array<string,mixed> $body */
+    private function call(string $method, string $path, array $body = []): Response
+    {
+        if ($method === 'POST') {
+            $body['_token'] = $this->app->make(CsrfTokenManager::class)->token();
+        }
+
+        return $this->app->handle(new Request($method, $path, [], $body, ['Accept' => 'application/json']));
+    }
+
+    /** @return array<string,string> */
+    private function userFields(string $username, ?string $email = null): array
+    {
+        return ['username' => $username, 'email' => $email ?? $username . '@example.test', 'is_active' => '1', 'access_revision' => '1'];
+    }
+
+    /** @return array<string,string> */
+    private function roleFields(string $code): array
+    {
+        return ['name' => $code, 'code' => $code, 'is_active' => '1', 'sort_order' => '0', 'access_revision' => '1'];
+    }
+}

@@ -1,8 +1,8 @@
 <script setup>
-import { computed, inject } from 'vue';
-import { CmButton, CmIcon, CmSwitch } from '@codemonster-ru/ui-vue';
+import { t } from '../../../../../resources/js/i18n.js';
+import { computed } from 'vue';
+import { CmButton, CmIcon, CmSwitch, useCmTheme } from '@codemonster-ru/ui-vue';
 import { moon, sun } from '@codemonster-ru/ui-icons';
-import { appThemeKey } from './appTheme';
 
 const props = defineProps({
   variant: {
@@ -20,12 +20,11 @@ const props = defineProps({
   },
 });
 
-const theme = inject(appThemeKey);
-if (!theme) throw new Error('AppThemeSwitch must be used inside AppThemeProvider.');
+const theme = useCmTheme();
 
 const checked = computed(() => theme.resolvedTheme.value === 'dark');
 const icon = computed(() => (checked.value ? moon : sun));
-const label = computed(() => (checked.value ? 'Switch to light theme' : 'Switch to dark theme'));
+const label = computed(() => (checked.value ? t('ui.switch_to_light_theme') : t('ui.switch_to_dark_theme')));
 
 function updateTheme(value) {
   theme.setTheme(value ? 'dark' : 'light');

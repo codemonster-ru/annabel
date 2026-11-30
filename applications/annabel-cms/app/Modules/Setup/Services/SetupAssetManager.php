@@ -3,6 +3,7 @@
 namespace Codemonster\Cms\Modules\Setup\Services;
 
 use Codemonster\Annabel\Application;
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Support\Assets\ViteAssetManifest;
 
 class SetupAssetManager
@@ -21,7 +22,7 @@ class SetupAssetManager
     public function entrypoints(): array
     {
         return (new ViteAssetManifest(
-            $this->app->getBasePath() . '/public/setup/assets',
+            ArtifactIntegrity::path($this->app->getBasePath(), 'public/setup/assets', directory: true),
             '/setup/assets',
             self::ENTRY,
             self::FAVICON,

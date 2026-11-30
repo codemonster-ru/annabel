@@ -2,67 +2,47 @@
 
 namespace Codemonster\Cms\Modules\Setup\Services;
 
-use Codemonster\Database\Connection;
-use Throwable;
+use Codemonster\Cms\Support\Installation\SetupFailure;
+use Codemonster\Database\Contracts\ConnectionInterface;
 
 class DatabaseProbe
 {
-    /**
-     * @param array<string, mixed> $config
-     */
-    public function assertReady(array $config): void
+    /** @param array<string, mixed> $target */
+    public function identify(ConnectionInterface $db, array $target): string
     {
-        $connection = new Connection($config);
-        $table = 'annabel_setup_permission_check_' . bin2hex(random_bytes(6));
-        $identifier = $this->quoteIdentifier($table);
-        $created = false;
-
-        $connection->select('SELECT 1');
-
-        try {
-            $connection->statement("CREATE TABLE {$identifier} (id INT NOT NULL PRIMARY KEY)");
-            $created = true;
-            $connection->statement("ALTER TABLE {$identifier} ADD COLUMN value VARCHAR(16) NULL");
-        } finally {
-            if ($created) {
-                $connection->statement("DROP TABLE {$identifier}");
+        $identity = $db->selectOne('SELECT DATABASE() AS schema_name, @@server_uuid AS server_id, VERSION() AS version, @@default_storage_engine AS engine');
+        if ($identity === null || $identity['schema_name'] !== $target['database']
+            || !is_string($identity['server_id']) || $identity['server_id'] === ''
+            || !is_string($identity['version']) || !str_starts_with($identity['version'], '8.4.')
+            || strcasecmp((string) $identity['engine'], 'InnoDB') !== 0
+        ) {
+            throw new SetupFailure('database_profile_unsupported', 422);
+        }
+        if (!in_array($target['host'], ['localhost', '127.0.0.1'], true)) {
+            $tls = $db->selectOne("SHOW SESSION STATUS LIKE 'Ssl_cipher'");
+            if (empty($tls['Value'])) {
+                throw new SetupFailure('database_transport_unapproved', 422);
             }
         }
 
-        $this->assertEmpty($connection);
+        return $identity['server_id'];
     }
 
-    /**
-     * @param array<string, mixed> $config
-     */
-    public function errorMessage(Throwable $e, array $config): string
+    /** @return list<array<string, mixed>> */
+    public function objects(ConnectionInterface $db): array
     {
-        $message = $e->getMessage();
-        $debug = env('APP_DEBUG', false, true);
-        $host = (string) ($config['host'] ?? '');
+        return $db->select(
+            'SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
+             UNION ALL SELECT ROUTINE_NAME, NULL FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()
+             UNION ALL SELECT EVENT_NAME, NULL FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE()
+             UNION ALL SELECT TRIGGER_NAME, NULL FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()',
+        );
+    }
 
-        if (str_contains($message, '[2002] No such file or directory')) {
-            return $host === 'localhost'
-                ? 'Unable to connect to MySQL through the local socket. Use 127.0.0.1 instead of localhost, or check the database host.'
-                : 'Unable to connect to MySQL through the local socket. Check the database host or socket configuration.';
+    public function assertEmpty(ConnectionInterface $db): void
+    {
+        if ($this->objects($db) !== []) {
+            throw new SetupFailure('database_not_empty');
         }
-
-        return $debug
-            ? 'Unable to verify database access: ' . $message
-            : 'Unable to verify database access. Check the host, port, database name, username, and password.';
-    }
-
-    private function assertEmpty(Connection $connection): void
-    {
-        if ($connection->select('SHOW TABLES') !== []) {
-            throw new \RuntimeException(
-                'The selected database is not empty. Use an empty database before continuing.',
-            );
-        }
-    }
-
-    private function quoteIdentifier(string $identifier): string
-    {
-        return '`' . str_replace('`', '``', $identifier) . '`';
     }
 }

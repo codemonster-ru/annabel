@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ $site->locale ?? 'en' }}">
+<html lang="{{ $site->locale ?? 'en' }}" data-cm-theme="system">
 
 <head>
     <meta charset="UTF-8">
@@ -10,22 +10,7 @@
     @endif
     <link rel="stylesheet" href="/vendor/codemonster-ui/css/tokens/tokens.css">
     <link rel="stylesheet" href="/vendor/codemonster-ui/css/css/styles.css">
-    <style>
-        body {
-            margin: 0;
-            background: var(--cm-color-background-canvas);
-            color: var(--cm-color-text-primary);
-            font-family: var(--cm-font-family-base);
-        }
-
-        .cms-page {
-            padding-block: var(--cm-space-12);
-        }
-
-        .cms-page__content {
-            white-space: pre-line;
-        }
-    </style>
+    <link rel="stylesheet" href="/css/pages.css">
 </head>
 
 <body>

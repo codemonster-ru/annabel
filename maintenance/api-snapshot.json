@@ -12502,6 +12502,35 @@
                 }
             }
         },
+        "Codemonster\\Razor\\RenderScope": {
+            "package": "codemonster-ru/razor",
+            "file": "src/RenderScope.php",
+            "kind": "class",
+            "abstract": false,
+            "final": true,
+            "extends": [],
+            "implements": [],
+            "constants": [],
+            "properties": [],
+            "methods": {
+                "run": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "parameters": "Closure$param",
+                    "return": "mixed"
+                },
+                "verifySource": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "parameters": "string$param,string$param",
+                    "return": "bool"
+                }
+            }
+        },
         "Codemonster\\Router\\Route": {
             "package": "codemonster-ru/router",
             "file": "src/Route.php",

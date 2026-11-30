@@ -14,6 +14,7 @@ use Codemonster\Razor\Components\Parsing\ComponentSlotParser;
 use Codemonster\Razor\Exceptions\RazorException;
 use Codemonster\Razor\Internal\CompiledTemplate;
 use Codemonster\Razor\Internal\SourceFragment;
+use Codemonster\Razor\Internal\SourceSnapshots;
 
 final class Compiler
 {
@@ -59,7 +60,8 @@ final class Compiler
             throw new RazorException("Unable to read Razor template: {$file}");
         }
 
-        $source = file_get_contents($realFile);
+        $snapshot = SourceSnapshots::current()?->read($realFile);
+        $source = $snapshot['bytes'] ?? file_get_contents($realFile);
 
         if ($source === false) {
             throw new RazorException("Unable to read Razor template: {$realFile}");
@@ -67,7 +69,8 @@ final class Compiler
 
         $signature = hash(
             'sha256',
-            self::CACHE_VERSION . "\0" . $this->components->cacheSignature() . "\0" . $realFile . "\0" . $source,
+            ($snapshot === null ? self::CACHE_VERSION : self::CACHE_VERSION . ':snapshot')
+                . "\0" . $this->components->cacheSignature() . "\0" . $realFile . "\0" . ($snapshot['digest'] ?? $source),
         );
         $cacheFile = $this->cachePath . DIRECTORY_SEPARATOR . $signature . '.php';
         $marker = "<?php /* razor-cache:{$signature} */";

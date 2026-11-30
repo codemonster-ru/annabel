@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Add an opt-in render scope that shares source bytes and their SHA-256
+  digest across synchronous Razor engines. Trusted locators can verify their
+  expected digest against the same bytes that the compiler uses.
+
 ## [2.2.0] - 2026-11-30
 
 ### Added

@@ -138,3 +138,49 @@ it, then retire it with the old release.
 Read the [contribution guide](https://github.com/codemonster-ru/annabel/blob/main/CONTRIBUTING.md) before proposing a change. Report vulnerabilities through the [security policy](https://github.com/codemonster-ru/annabel/blob/main/SECURITY.md).
 
 Licensed under the [MIT License](./LICENSE).
+
+
+### Explicit source snapshots
+
+Use `RenderScope::run()` around one synchronous page or preview operation
+when it renders the same templates through several calls or engines:
+
+```php
+use Codemonster\Razor\RenderScope;
+
+$html = RenderScope::run(static function () use ($engine, $limits): string {
+    return $engine->renderBounded('header', $limits)
+        . $engine->renderBounded('body', $limits);
+});
+```
+
+The scope captures the bytes of each canonical local source file on first
+read. Includes, layouts, section/slot bodies and other Razor engines called
+by the operation use those same bytes if their locator still resolves the
+same file. Lookups and compiled cache marker checks still run. The compiler
+keeps separate cache identities for each source path and compiler/component
+policy. Each call still executes its template with its own data and budgets.
+
+A trusted locator can call `RenderScope::verifySource($canonicalPath, $sha256)`
+after validating the path and its ownership. The method compares the
+independently expected digest with the same bytes the compiler will use.
+Each call compares its own expected digest. A previous successful check
+grants no authority to a second caller. Outside a scope the method hashes the
+file directly. It returns false if the file cannot be read or the digest
+does not match. The locator remains responsible for the error it reports.
+
+A successful snapshot stays fixed until the closure returns or throws.
+Changes to bytes at the same path are observed in the next scope. If a
+locator or the compiler can no longer resolve a file, rendering stops.
+A failed read does not create a snapshot. An explicit nested scope starts
+with its own snapshots and restores the outer scope on exit. Render one
+request and one trust context per scope. Open separate scopes for public
+and preview operations. No source bytes carry over between requests in a
+long-lived process.
+
+Regular rendering outside the scope keeps the existing freshness behavior.
+A scope retains one copy of the source bytes per file until it ends. The
+output limits do not bound that memory. This API is for synchronous
+execution outside PHP Fibers. Starting a scope in a Fiber raises a
+`LogicException`, and ordinary rendering in a Fiber does not use the
+main execution's source scope.

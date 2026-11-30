@@ -67,8 +67,9 @@ final readonly class AssetEntry
             || !is_string($kind) || !isset(self::TYPES[$kind]) || ($record['scope'] ?? null) !== $scope->value
             || !is_array($requires) || !array_is_list($requires) || count($requires) > 128
             || !is_array($versions) || !is_bool($independent)
-            || (str_starts_with($owner, 'module/') && $scope !== AssetScope::Public)
+            || ((str_starts_with($owner, 'module/') || str_starts_with($owner, 'theme/')) && $scope !== AssetScope::Public)
             || ($cohort !== null && $cohort !== AssetRules::UI_COHORT)
+            || (str_starts_with($owner, 'theme/') && $cohort !== AssetRules::UI_COHORT)
         ) {
             throw new AssetFailure('asset_definition_invalid');
         }
@@ -86,6 +87,13 @@ final readonly class AssetEntry
         foreach ($requires as $dependency) {
             if (!is_string($dependency) || !AssetRules::validId($dependency)) {
                 throw new AssetFailure('asset_dependency_invalid ' . $id);
+            }
+            $dependencyOwner = strstr($dependency, ':', true);
+            if ((str_starts_with($dependency, 'theme/') && $dependencyOwner !== $owner)
+                || (str_starts_with($owner, 'theme/') && $dependencyOwner !== $owner
+                    && !in_array($dependency, ['ui/codemonster:tokens', 'ui/codemonster:styles',
+                        'ui/codemonster:fonts', 'ui/codemonster:utilities'], true))) {
+                throw new AssetFailure('asset_theme_dependency_forbidden ' . $id);
             }
         }
         foreach ($versions as $dependency => $expected) {

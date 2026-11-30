@@ -103,6 +103,12 @@ Commercial conformance remains separate.
 
 ## 6. Theme System
 
+**CLOSED for the qualified local profile on 2026-11-30.**
+[ANN-004](theme-standard.md) is Accepted. D4 and D5 are closed. The accepted
+production payload meets the final owner-approved performance budgets and
+passed the functional, operational and rollback checks. Commercial host
+qualification remains separate. See the [Stage 6 evidence record](theme-acceptance.md).
+
 - **Dependencies.** Stages 4 and 5, Razor view resolution, the existing public
   routes and templates, and the S4 trusted template boundary.
 - **Decisions.** Choose supported layout and override points, lookup and

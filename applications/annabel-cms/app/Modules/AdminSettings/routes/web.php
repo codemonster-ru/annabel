@@ -15,3 +15,24 @@ router()->get('/admin/settings/general/data', [SiteSettingsController::class, 'd
 router()->post('/admin/settings/general/data', [SiteSettingsController::class, 'update'])
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'settings.update');
+
+router()->get('/admin/settings/themes', [\Codemonster\Cms\Modules\AdminSettings\Controllers\ThemeController::class, 'index'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'themes.view');
+
+router()->get('/admin/settings/themes/data', [\Codemonster\Cms\Modules\AdminSettings\Controllers\ThemeController::class, 'data'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'themes.view');
+
+router()->get('/admin/settings/themes/image', [\Codemonster\Cms\Modules\AdminSettings\Controllers\ThemeController::class, 'image'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'themes.view');
+
+router()->post('/admin/settings/themes/{operation}', [\Codemonster\Cms\Modules\AdminSettings\Controllers\ThemeController::class, 'write'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'themes.activate,themes.settings.update')
+    ->where('operation', 'activate|save|reset|restore');
+
+router()->post('/admin/settings/themes/preview', [\Codemonster\Cms\Modules\AdminSettings\Controllers\ThemeController::class, 'handoff'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'themes.preview');

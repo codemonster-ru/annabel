@@ -11,6 +11,7 @@ final class AssetRules
 {
     public const SCHEMA = 1;
     public const POLICY = 1;
+    public const THEME_POLICY = 2;
     public const MAX_CATALOGUE = 2_097_152;
     public const MAX_FILE = 67_108_864;
     public const UI_COHORT = 'ui-razor/2.0.0';

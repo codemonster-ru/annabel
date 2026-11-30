@@ -1,6 +1,6 @@
 import { t, translateError, translateLabel } from '../../../../../resources/js/i18n.js';
 import { onScopeDispose } from 'vue';
-import { boot } from '../boot.js';
+import { boot } from '../../../../../resources/js/boot.js';
 
 const statusMessages = {
   401: t('ui.sign_in_again_to_continue'),

@@ -63,6 +63,12 @@ Public resources from optional owners require an exact active admission.
 See [ANN-003](cms/asset-management-standard.md) and
 [operator instructions](cms/installation.md#publish-activate-and-retain-asset-generations).
 
+## Public theme rendering
+
+Pages supplies a public view model after route and publication checks.
+[ANN-004](cms/theme-standard.md) defines the strict Razor lookup and
+activation of exact themes over a prepared ANN-003 generation.
+
 ## Horizontal Scaling
 
 The supported CMS web profile uses private file sessions on one node.

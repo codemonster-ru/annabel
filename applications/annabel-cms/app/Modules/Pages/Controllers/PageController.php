@@ -8,13 +8,21 @@ use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
 use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\Assets\AssetScope;
+use Codemonster\Cms\Support\Themes\ThemeDeployment;
+use Codemonster\Cms\Support\Themes\ThemeFailure;
+use Codemonster\Cms\Support\Themes\ThemeMetadata;
+use Codemonster\Cms\Support\Themes\ThemeRenderer;
+use Codemonster\Cms\Support\Themes\ThemeResponseFailure;
+use Codemonster\Cms\Support\Themes\ThemeState;
+use Codemonster\Cms\Support\Themes\ThemeTexts;
+use Codemonster\Database\Exceptions\QueryException;
 use Codemonster\Http\Response;
 use Codemonster\Razor\Exceptions\RazorException;
 use Codemonster\View\View;
 
 class PageController
 {
-    private const PUBLIC_HEADERS = [
+    public const PUBLIC_HEADERS = [
         'Cache-Control' => 'private, no-store',
         'Content-Security-Policy' => "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
     ];
@@ -24,20 +32,77 @@ class PageController
         private SiteSettings $settings,
         private View $view,
         private AssetRuntime $assets,
+        private ThemeDeployment $deployment,
+        private ThemeState $themes,
+        private ThemeRenderer $renderer,
     ) {
     }
 
     public function index(): Response
     {
-        return $this->render($this->pages->home());
+        return $this->render($this->pages->home(), 'home');
     }
 
     public function show(string $slug): Response
     {
-        return $this->render($this->pages->bySlug($slug));
+        return $this->render($this->pages->bySlug($slug), 'page');
     }
 
-    private function render(?Page $page): Response
+    /** @param array<string,mixed>|null $preview */
+    public function render(?Page $page, string $surface, ?array $preview = null): Response
+    {
+        if ($preview === null && !$this->assets->configured()) {
+            return $this->renderLocalDevelopment($page);
+        }
+        $headers = $preview === null ? self::PUBLIC_HEADERS : [
+            'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex, nofollow', 'Referrer-Policy' => 'no-referrer',
+            'Content-Security-Policy' => self::PUBLIC_HEADERS['Content-Security-Policy'] . "; frame-ancestors 'none'",
+        ];
+        try {
+            $deployment = $preview['deployment'] ?? $this->deployment->snapshot();
+            $selection = $preview['selection'] ?? $this->themes->active();
+            if ($selection['asset_generation'] !== $deployment['catalogue']->generation) {
+                throw new ThemeFailure('theme_generation_changed');
+            }
+            $theme = $this->deployment->target($deployment, $selection['theme_id'], $selection['artifact_version'], $selection['artifact_digest']);
+            $settings = $preview['settings'] ?? $this->themes->values($theme, $selection);
+            $site = $this->settings->current();
+            $locale = ThemeMetadata::locale($site->locale) === null ? 'en' : (string) $site->locale;
+            $origin = (string) config('cms.origin');
+            $home = $origin . '/';
+            $texts = new ThemeTexts($locale, $theme['localization']['default'], $theme['localization']['catalogues']);
+            $surface = $page === null ? 'not-found' : $surface;
+            $url = $page === null ? null : ($page->slug === 'home' ? $home : $origin . '/pages/' . rawurlencode($page->slug));
+            $title = $page === null ? ($texts->localeFor('error.not-found') === null ? 'Page not found' : $texts->get('error.not-found'))
+                : ($page->meta_title ?: $page->title);
+            $entry = match ($surface) {
+                'not-found' => 'error.not-found',
+                'home' => isset($theme['views']['page.home']) ? 'page.home' : 'page.content',
+                default => 'page.content',
+            };
+            $data = [
+                'site' => (object) ['name' => (string) $site->site_name, 'locale' => $locale, 'homeUrl' => $home],
+                'page' => $page === null ? null : (object) ['title' => $page->title, 'slug' => $page->slug, 'url' => $url,
+                    'content' => (object) ['kind' => 'plain-text', 'text' => $page->content]],
+                'meta' => (object) ['title' => $title . ' | ' . $site->site_name, 'canonicalUrl' => $url,
+                    'description' => trim((string) $page?->meta_description) === '' ? null : $page->meta_description],
+                'context' => (object) ['surface' => $surface, 'themeId' => $theme['id'], 'isPreview' => $preview !== null],
+                'settings' => $settings,
+                'texts' => $texts,
+                'uiMode' => in_array($settings['colorModeDefault'] ?? null, ['light', 'dark', 'system'], true) ? $settings['colorModeDefault'] : 'system',
+            ];
+
+            return new Response(
+                $this->renderer->render($deployment['catalogue'], $theme, $entry, $data, $preview !== null),
+                $page === null ? 404 : 200,
+                $headers,
+            );
+        } catch (ThemeFailure|ThemeResponseFailure|AssetFailure|QueryException $error) {
+            return ThemeRenderer::failure($error, $headers);
+        }
+    }
+
+    private function renderLocalDevelopment(?Page $page): Response
     {
         $site = $this->settings->current();
 

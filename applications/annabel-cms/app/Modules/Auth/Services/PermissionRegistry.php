@@ -16,6 +16,7 @@ final class PermissionRegistry
         'modules' => 'AdminModules',
         'system_updates' => 'AdminModules',
         'settings' => 'AdminSettings',
+        'themes' => 'AdminSettings',
         'pages' => 'AdminPages',
     ];
 

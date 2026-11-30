@@ -28,6 +28,11 @@ Status: Accepted for the qualified local profile on 2026-11-30. See the
 - Changes to the catalogue schema or validation policy MUST carry an explicit version. Producers and consumers MUST declare exact compatibility where required. An incompatible version or owner MUST fail before asset tags are sent.
 - Conformance requires the reference Public and Vanilla pages, Admin, Setup, admitted and disabled module behavior, dependency errors, byte corruption, generation switch, stale HTML and rollback on the recorded platform. Production host qualification is separate.
 
+The draft [ANN-004](theme-standard.md) uses optional Public
+\`theme/vendor/name\` owners. Policy 2 binds a protected theme index to the
+generation digest and checks exact owner eligibility. Policy 1 generations
+remain available for their retained Stage 5 releases.
+
 ## Performance qualification
 
 - Qualification MUST record warm requests, replacement workers with a populated shared OPcache, and a full FPM restart separately. Record fresh deployment caches and a dropped guest page cache as distinct conditions.
@@ -35,7 +40,7 @@ Status: Accepted for the qualified local profile on 2026-11-30. See the
 - The maintenance readiness smoke MUST verify the pinned generation before ingress reopens. Use credential-free GETs and retain the existing Setup authorization boundary. Measure readiness separately from full cold FPM, publication, activation and process restart.
 - A normal HTML response MUST read at most one prepared metadata slice for its scope and MUST NOT read JavaScript, CSS or font bodies for asset validation. An ordinary Public Page MUST load zero bytes of Vanilla JavaScript.
 
-The following p95 budgets apply to the qualified local profile. HTTP
+The following p95 budgets apply to the qualified Stage 5 local profile. HTTP
 triplets are Public / Admin / Setup. Qualify a commercial host separately.
 
 | Phase | Resolver | HTTP |
@@ -45,6 +50,22 @@ triplets are Public / Admin / Setup. Qualify a commercial host separately.
 | Fully cold FPM and OPcache | ≤ 1.00 ms | ≤ 40 / 42 / 36 ms |
 | After deployment readiness smoke | — | ≤ 5 / 4 / 3 ms |
 | Readiness smoke sequence | — | ≤ 150 ms after FPM is listening. |
+
+The owner approved the following Stage 6 limits for the qualified local
+profile on 2026-11-30. Each resolver limit applies to all three surfaces.
+
+| Phase | Resolver p95 | HTTP p95 |
+| --- | ---: | --- |
+| Normal warm requests | ≤ 0.25 ms | Public and Admin regression ≤ max(1.50 ms, 5%). Setup regression ≤ max(1.00 ms, 5%). Compare each surface with the paired Stage 5 baseline. |
+| New worker with populated shared OPcache | ≤ 0.40 ms | ≤ 8.00 / 7.50 / 5.00 ms |
+| Fully cold FPM and OPcache | ≤ 1.75 ms | ≤ 43 / 42 / 36 ms |
+| After deployment readiness smoke | — | ≤ 7 / 5 / 4 ms |
+| Readiness smoke sequence | — | ≤ 150 ms after FPM is listening. |
+
+The [Stage 6 acceptance record](theme-acceptance.md#final-owner-decision-and-evaluation)
+records the original and final budgets, the evidence and the historical
+failures. The metadata, SQL, integrity, static resource and JavaScript
+boundaries continue to apply.
 
 Record guest page-cache cold measurements separately. The [paired
 qualification](asset-management-acceptance.md#budget-decision) retains the

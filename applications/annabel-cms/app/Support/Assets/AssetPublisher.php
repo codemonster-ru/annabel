@@ -7,6 +7,7 @@ namespace Codemonster\Cms\Support\Assets;
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManifest;
+use Codemonster\Cms\Support\Themes\ThemeRegistry;
 use Codemonster\Ui\Assets\AssetManifest as UiManifest;
 use Codemonster\Ui\Assets\AssetPublisher as UiPublisher;
 use FilesystemIterator;
@@ -19,10 +20,13 @@ final class AssetPublisher
     {
     }
 
-    /** @param list<ModuleDefinition> $modules */
-    public function publish(array $modules = []): string
+    /**
+     * @param list<ModuleDefinition> $modules
+     * @param array<string,array<string,mixed>> $themes
+     */
+    public function publish(array $modules = [], array $themes = []): string
     {
-        return $this->store->publish(function (string $stage) use ($modules): array {
+        return $this->store->publish(function (string $stage) use ($modules, $themes): array {
             $public = $stage . '/public';
             self::directory($public);
             $files = $entries = [];
@@ -42,11 +46,52 @@ final class AssetPublisher
                     $this->publishModule($definition, $public, $files, $entries);
                 }
             }
+            $registry = new ThemeRegistry($this->release);
+            foreach ($themes as $theme) {
+                if ($theme['assets'] !== null) {
+                    $this->publishTheme($registry->root($theme), $theme, $public, $files, $entries);
+                }
+            }
             ksort($files, SORT_STRING);
             ksort($entries, SORT_STRING);
 
             return ['files' => $files, 'entries' => array_values($entries)];
-        });
+        }, $themes);
+    }
+
+    /**
+     * @param array<string,mixed> $theme
+     * @param array<string,array{sha256:string,mime:string,size:int}> $files
+     * @param array<string,array<string,mixed>> $entries
+     */
+    private function publishTheme(string $root, array $theme, string $public, array &$files, array &$entries): void
+    {
+        $manifest = $theme['assets'];
+        $source = ArtifactIntegrity::path($root, $manifest['base'], true);
+        $prefix = 'themes/' . $theme['id'] . '/';
+        foreach ($manifest['files'] as $relative => $expected) {
+            $path = $prefix . $relative;
+            $this->copy($source, $relative, $public, $path, $files);
+            if ($files[$path]['sha256'] !== $expected['sha256'] || $files[$path]['mime'] !== $expected['mime']) {
+                throw new AssetFailure('asset_theme_integrity');
+            }
+        }
+        foreach ($manifest['entries'] as $entry) {
+            $this->declare(
+                $entries,
+                $files,
+                AssetScope::Public,
+                'theme/' . $theme['id'] . ':' . $entry['name'],
+                $prefix . $entry['file'],
+                $entry['kind'],
+                $theme['version'],
+                $theme['digest'],
+                $entry['requires'],
+                $entry['versions'],
+                $entry['media'] ?? null,
+                AssetRules::UI_COHORT,
+            );
+        }
     }
 
     /**

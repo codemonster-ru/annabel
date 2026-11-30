@@ -10,6 +10,10 @@ use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Installation\SetupFailure;
+use Codemonster\Cms\Support\Themes\ThemeArtifact;
+use Codemonster\Cms\Support\Themes\ThemeMetadata;
+use Codemonster\Cms\Support\Themes\ThemeRegistry;
+use Codemonster\Cms\Support\Themes\ThemeState;
 use Codemonster\Database\Contracts\ConnectionInterface;
 use Codemonster\Database\DatabaseManager;
 use Codemonster\Database\Migrations\Migration;
@@ -327,6 +331,11 @@ final class CmsInstaller
     private function finalize(ConnectionInterface $db, array $local, array $record): array
     {
         $this->verify($db, (int) $record['administrator_id']);
+        $generation = $this->app->make(SetupAssetManager::class)->themeGeneration();
+        if ($generation !== null) {
+            $system = (new ThemeRegistry(base_path()))->root(['id' => ThemeMetadata::SYSTEM]);
+            (new ThemeState())->initialize($db, ThemeArtifact::prepare($system, true), $generation);
+        }
         if ($record['phase'] !== 'complete') {
             $this->journal($db, ['phase' => 'complete']);
         }

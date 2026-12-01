@@ -204,6 +204,21 @@ final class ComponentContractsTest extends TestCase
         ContentPreview::response('Title', 'en', RenderedHtml::fromTrustedString('<a href="/pages/docs">Docs</a>'));
     }
 
+    public function testPreviewFailsClosedWithoutTheHtml5Dom(): void
+    {
+        if (class_exists(\Dom\HTMLDocument::class)) {
+            self::markTestSkipped('This checks the unavailable response without the PHP HTML5 DOM.');
+        }
+
+        try {
+            ContentPreview::response('Title', 'en', RenderedHtml::fromTrustedString('<p>Text</p>'));
+            self::fail('Expected Preview to require the HTML5 DOM.');
+        } catch (ComponentFailure $failure) {
+            self::assertSame('content_preview_html5_unavailable', $failure->getMessage());
+            self::assertSame(503, $failure->status);
+        }
+    }
+
     public function testEscapedRichTextChecksRemainingOutputBytes(): void
     {
         $ast = (object) ['nodes' => [(object) ['type' => 'p', 'children' => [(object) ['type' => 'text', 'text' => '<&']]]]];

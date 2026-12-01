@@ -6,7 +6,6 @@ namespace Codemonster\Cms\Support\Components;
 
 use Codemonster\Http\Response;
 use Codemonster\Razor\Components\RenderedHtml;
-use Dom\Element;
 use Dom\HTMLDocument;
 
 final class ContentPreview
@@ -48,10 +47,25 @@ final class ContentPreview
         $document = HTMLDocument::createFromString($html, LIBXML_NOERROR, 'UTF-8');
         $headStyle = $document->head?->getElementsByTagName('style')->item(0);
         $meta = $document->head?->getElementsByTagName('meta')->item(0);
-        foreach ($document->getElementsByTagName('*') as $node) {
-            if ($node->namespaceURI !== 'http://www.w3.org/1999/xhtml'
-                || !self::allowed($node, $headStyle, $meta)) {
+        foreach ($document->getElementsByTagName('*') as $element) {
+            if ($element->namespaceURI !== 'http://www.w3.org/1999/xhtml') {
                 throw new ComponentFailure('content_preview_markup_forbidden', status: 500);
+            }
+            $tag = $element->localName;
+            $allowed = match ($tag) {
+                'html' => ['lang'],
+                'head', 'body', 'title' => [],
+                'style' => $headStyle !== null && $element->isSameNode($headStyle) && $element->textContent === self::TYPOGRAPHY ? [] : null,
+                'meta' => $meta !== null && $element->isSameNode($meta) && $element->getAttribute('charset') === 'utf-8' ? ['charset'] : null,
+                default => in_array($tag, self::CONTENT_TAGS, true) ? self::CONTENT_ATTRIBUTES : null,
+            };
+            if ($allowed === null) {
+                throw new ComponentFailure('content_preview_markup_forbidden', status: 500);
+            }
+            foreach ($element->attributes as $attribute) {
+                if (!in_array($attribute->localName, $allowed, true) || $attribute->namespaceURI !== null) {
+                    throw new ComponentFailure('content_preview_markup_forbidden', status: 500);
+                }
             }
         }
 
@@ -79,28 +93,6 @@ final class ContentPreview
     public static function unavailable(int $status): Response
     {
         return new Response('<!doctype html><meta charset="utf-8"><p>Content preview is unavailable.</p>', $status, self::headers());
-    }
-
-    private static function allowed(Element $element, ?Element $headStyle, ?Element $meta): bool
-    {
-        $tag = $element->localName;
-        $allowed = match ($tag) {
-            'html' => ['lang'],
-            'head', 'body', 'title' => [],
-            'style' => $headStyle !== null && $element->isSameNode($headStyle) && $element->textContent === self::TYPOGRAPHY ? [] : null,
-            'meta' => $meta !== null && $element->isSameNode($meta) && $element->getAttribute('charset') === 'utf-8' ? ['charset'] : null,
-            default => in_array($tag, self::CONTENT_TAGS, true) ? self::CONTENT_ATTRIBUTES : null,
-        };
-        if ($allowed === null) {
-            return false;
-        }
-        foreach ($element->attributes as $attribute) {
-            if (!in_array($attribute->localName, $allowed, true) || $attribute->namespaceURI !== null) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private static function escape(string $value): string

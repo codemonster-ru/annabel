@@ -3,11 +3,11 @@
   "id": "example/fieldnotes",
   "name": "Fieldnotes",
   "description": "A public editorial theme.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "Annabel reference",
   "license": "MIT",
   "compatibility": { "cmsThemeApi": 1, "uiRazor": "2.0.0" },
-  "requires": ["ui.vanilla-forms"],
+  "requires": ["content.components-v1", "ui.vanilla-forms"],
   "templates": {
     "root": "views",
     "layout": "layouts/main.razor.php",

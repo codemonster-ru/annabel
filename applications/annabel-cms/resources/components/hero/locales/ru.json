@@ -1,0 +1,8 @@
+{
+    "component.name": "Вступительный блок",
+    "field.heading": "Заголовок",
+    "field.body": "Текст",
+    "field.actionlabel": "Подпись действия",
+    "field.actionurl": "Адрес действия",
+    "field.variant": "Вариант"
+}

@@ -1,0 +1,43 @@
+{
+    "schemaVersion": 1,
+    "id": "annabel/plain-text",
+    "name": "Plain Text",
+    "version": "1.0.0",
+    "compatibility": {
+        "componentApi": 1,
+        "uiRazor": "2.0.0"
+    },
+    "instanceSchemaVersion": 1,
+    "dataSchema": {
+        "fields": [
+            {
+                "key": "text",
+                "type": "multiline",
+                "labelKey": "field.text",
+                "required": true,
+                "maxBytes": 98304
+            }
+        ]
+    },
+    "settingsSchema": {
+        "fields": []
+    },
+    "renderer": {
+        "entry": "component.main",
+        "views": {
+            "component.main": "views/main.razor.php"
+        }
+    },
+    "assets": {
+        "required": [
+            "core/pages:components"
+        ]
+    },
+    "localization": {
+        "defaultLocale": "en",
+        "catalogues": {
+            "en": "locales/en.json",
+            "ru": "locales/ru.json"
+        }
+    }
+}

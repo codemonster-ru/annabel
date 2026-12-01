@@ -1,0 +1,111 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Codemonster\Cms\Modules\Core\AdmissionCatalog;
+use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\ModuleManifest;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
+use Codemonster\Cms\Support\Assets\AssetScope;
+use Codemonster\Cms\Support\Assets\AssetStore;
+use Codemonster\Cms\Support\Components\ComponentDocument;
+use Codemonster\Cms\Support\Components\ComponentRegistry;
+use Codemonster\Cms\Support\Components\ComponentRows;
+use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Env\Env;
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+ini_set('display_errors', '0');
+ini_set('zend.exception_ignore_args', '1');
+$release = dirname(__DIR__);
+require $release . '/vendor/autoload.php';
+
+try {
+    $uid = function_exists('posix_geteuid') ? posix_geteuid() : -1;
+    if ($uid !== 0 && $uid !== fileowner($release)) {
+        throw new RuntimeException('component_operator_required');
+    }
+    $operation = $argv[1] ?? '';
+    $cmsOperationLock = new ModuleOperationLock($release, exclusive: true);
+    if ($operation === 'check' && count($argv) === 2
+        || $operation === 'emergency-disable' && count($argv) === 4 && $argv[3] === '--confirm' && ModuleManifest::validId($argv[2])) {
+        if (is_file($release . '/.env')) {
+            Env::load($release . '/.env');
+        }
+        $cmsInstalledState = (new InstallationState($release . '/storage/app/setup/installed.json'))->data();
+        if (($cmsInstalledState['phase'] ?? null) !== 'installed') {
+            throw new RuntimeException('confirmed_installation_required');
+        }
+        $cmsProfile = ModuleProfile::Management;
+        require $release . '/bootstrap/app.php';
+        $modules = app(ModuleManager::class);
+        $installation = app(ModuleInstallationRegistry::class);
+        $records = $installation->snapshot();
+        if ($operation === 'emergency-disable') {
+            $owner = $argv[2];
+            if ($modules->isReleaseModule($owner) || !($records[$owner]['is_enabled'] ?? false)
+                || $modules->hasInstalledDependent($owner, $records, enabledOnly: true)
+                || ComponentRegistry::active($modules)->ownedTypes($owner) === []
+            ) {
+                throw new RuntimeException('component_emergency_owner_unavailable');
+            }
+            $installation->disable($owner);
+            echo ComponentDocument::encode(['owner' => $owner, 'status' => 'disabled_preserving_content']), PHP_EOL;
+            exit(0);
+        }
+        $generation = (string) env('CMS_ASSET_GENERATION');
+        $catalogue = (new AssetStore((string) env('CMS_ASSET_STORE')))->catalogue($generation, AssetScope::Public);
+        $snapshot = ComponentRegistry::load($release, $catalogue->generation,
+            (string) env('CMS_COMPONENT_REGISTRY_SHA256'), $modules->eligible($records)->modules);
+        $count = 0;
+        foreach (ComponentRows::structured() as $row) {
+            ComponentDocument::persisted($row['content_document'], $row['content'], $snapshot);
+            $count++;
+        }
+        echo ComponentDocument::encode(['status' => 'ready', 'documents' => $count]), PHP_EOL;
+        exit(0);
+    }
+    if (count($argv) !== 4 || $operation !== 'prepare') {
+        throw new RuntimeException('Usage: components prepare ASSET_STORE GENERATION | check | emergency-disable OWNER --confirm');
+    }
+    $admission = new AdmissionCatalog($release);
+    $issues = [];
+    $definitions = $admission->verify($admission->entries(), $issues);
+    $catalogue = (new AssetStore($argv[2]))->catalogue($argv[3], AssetScope::Public);
+    $config = require $release . '/config/cms.php';
+    $bytes = ComponentRegistry::prepare($release, $catalogue, $config['version'], $definitions);
+    $target = $release . '/component-registry.json';
+    if (is_link($target)) {
+        throw new RuntimeException('component_registry_link');
+    }
+    $stage = $release . '/.component-registry-' . bin2hex(random_bytes(16));
+    $handle = fopen($stage, 'xb');
+    if ($handle === false) {
+        throw new RuntimeException('component_registry_write_failed');
+    }
+    try {
+        if (fwrite($handle, $bytes) !== strlen($bytes) || !fflush($handle) || !chmod($stage, 0644)) {
+            throw new RuntimeException('component_registry_write_failed');
+        }
+        fclose($handle);
+        if (!rename($stage, $target)) {
+            throw new RuntimeException('component_registry_publish_failed');
+        }
+    } finally {
+        if (is_resource($handle)) {
+            fclose($handle);
+        }
+        if (is_file($stage)) {
+            unlink($stage);
+        }
+    }
+    echo hash('sha256', $bytes), PHP_EOL;
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . PHP_EOL);
+    exit(1);
+}

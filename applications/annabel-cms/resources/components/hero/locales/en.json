@@ -1,0 +1,8 @@
+{
+    "component.name": "Hero",
+    "field.heading": "Heading",
+    "field.body": "Body",
+    "field.actionlabel": "Action label",
+    "field.actionurl": "Action URL",
+    "field.variant": "Variant"
+}

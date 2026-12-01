@@ -85,6 +85,7 @@ final readonly class ThemeController
                     $schema[] = $field;
                 }
                 $themes[] = [
+                    'structuredContent' => in_array('content.components-v1', $theme['requires'], true),
                     'id' => $id, 'version' => $theme['version'], 'digest' => $theme['digest'],
                     'system' => $id === ThemeMetadata::SYSTEM, 'status' => $status,
                     'active' => $id === $current['theme_id'] && $theme['digest'] === $current['artifact_digest'],

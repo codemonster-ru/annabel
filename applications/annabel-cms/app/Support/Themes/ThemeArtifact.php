@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Themes;
 
+use Codemonster\Razor\RenderScope;
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Support\Assets\AssetPublisher;
 use Codemonster\Cms\Support\Assets\AssetRules;
@@ -93,7 +94,7 @@ final class ThemeArtifact
         $range = $data['cmsVersion'] ?? null;
 
         return $data['cmsThemeApi'] === ThemeMetadata::API && $data['uiRazor'] === ThemeMetadata::UI
-            && !array_diff($theme['requires'], ['ui.icons', 'ui.vanilla-forms'])
+            && !array_diff($theme['requires'], ['ui.icons', 'ui.vanilla-forms', 'content.components-v1'])
             && ($range === null || (ThemeMetadata::version($cmsVersion)
                 && version_compare($cmsVersion, $range['minInclusive'], '>=') && version_compare($cmsVersion, $range['maxExclusive'], '<')));
     }
@@ -125,12 +126,13 @@ final class ThemeArtifact
         }
     }
 
-    public static function verify(string $root, string $relative, string $digest): string
+    public static function verify(string $root, string $relative, string $digest, bool $template = false): string
     {
         try {
             $path = ArtifactIntegrity::path($root, $relative);
             self::protectedPath($path, false);
-            if (!hash_equals($digest, @hash_file('sha256', $path) ?: '')) {
+            $valid = $template ? RenderScope::verifySource($path, $digest) : hash_equals($digest, @hash_file('sha256', $path) ?: '');
+            if (!$valid) {
                 throw new ThemeFailure('theme_file_integrity');
             }
 

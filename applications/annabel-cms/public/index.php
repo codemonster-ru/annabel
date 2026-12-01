@@ -4,6 +4,7 @@ use Codemonster\Cms\Modules\Admin\Services\RememberCookieResponseFactory;
 use Codemonster\Cms\Modules\Auth\Services\RememberMeService;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Cms\Support\Components\ComponentTransport;
 use Codemonster\Cms\Support\Ingress;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Installation\SetupFailure;
@@ -16,6 +17,15 @@ use Codemonster\Session\UnreadableSession;
 
 require __DIR__ . '/../vendor/autoload.php';
 
+$transportRejection = ComponentTransport::rejection($_SERVER);
+if ($transportRejection !== null) {
+    http_response_code($transportRejection);
+    header('Cache-Control: private, no-store');
+    header('Content-Type: application/json');
+    echo '{"message":"The structured request could not be accepted.","code":"content_transport"}';
+
+    return;
+}
 $request = Request::capture()->withCookieParams($_COOKIE);
 $path = rtrim($request->uri(), '/');
 $setupRequest = $path === '/setup' || str_starts_with($path, '/setup/');

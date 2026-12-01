@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { CmAlert, CmButton, CmCard, CmInput, CmSelect, CmSwitch } from '@codemonster-ru/ui-vue';
-import { t, translateLabel } from '../../../../../resources/js/i18n.js';
+import { t } from '../../../../../resources/js/componentI18n.js';
+import { translateLabel } from '../../../../../resources/js/i18n.js';
 import AppField from '../../../../../resources/js/components/AppField.vue';
 import AppConfirmDialog from '../../../../Admin/resources/js/components/AppConfirmDialog.vue';
 import { requestAdmin } from '../../../../Admin/resources/js/support/adminApi.js';
@@ -161,6 +162,7 @@ onMounted(load);
         <p v-if="selected.metadata.description">{{ selected.metadata.description }}</p>
         <p v-if="selected.metadata.author || selected.metadata.license">{{ [selected.metadata.author, selected.metadata.license].filter(Boolean).join(' · ') }}</p>
         <p>{{ t('theme.' + selected.status) }} <strong v-if="selected.active">{{ t('theme.active') }}</strong></p>
+        <p v-if="selected.structuredContent === false" role="status">{{ t('component.theme_plain') }}</p>
         <div v-if="privileged" class="theme-actions">
           <CmButton v-if="!selected.active" type="button" :disabled="!available || pending" @click="ask('activate', $event)">{{ t('theme.activate') }}</CmButton>
           <CmButton v-if="system && !system.active" type="button" variant="secondary" :disabled="system.status !== 'available' || pending" @click="ask('system', $event)">

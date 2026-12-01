@@ -4,6 +4,7 @@ namespace Codemonster\Cms\Modules\Core\Services;
 
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Support\Components\ComponentOwnerGuard;
 
 class ModuleInstaller
 {
@@ -31,6 +32,7 @@ class ModuleInstaller
             throw new \RuntimeException('module_uninstall_unavailable');
         }
 
+        ComponentOwnerGuard::beforeRemoval($this->modules, $name);
         $this->installations->uninstall($name);
     }
 

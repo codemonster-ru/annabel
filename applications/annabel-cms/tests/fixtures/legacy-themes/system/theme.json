@@ -1,0 +1,11 @@
+{
+    "schemaVersion": 1,
+    "id": "annabel/system",
+    "name": "Annabel",
+    "version": "1.0.0",
+    "compatibility": {"cmsThemeApi": 1, "uiRazor": "2.0.0"},
+    "templates": {"root": "views", "layout": "layout.razor.php", "page": "page.razor.php", "notFound": "not-found.razor.php"},
+    "assets": {"manifest": "assets/manifest.json"},
+    "settings": {"schema": "settings.schema.json"},
+    "localization": {"defaultLocale": "en", "catalogues": {"en": "locales/en.json", "ru": "locales/ru.json"}}
+}

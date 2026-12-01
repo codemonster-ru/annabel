@@ -34,8 +34,8 @@ operator's admission record stores the digest outside the hashed tree.
 The version 1 compatibility declaration MUST specify Theme API 1 and exact
 published UI Razor 2.0.0 for this profile. Optional CMS version bounds use
 inclusive minimum and exclusive maximum. Up to eight distinct capability
-codes MAY be declared. The version 1 profile recognizes `ui.icons` and
-`ui.vanilla-forms`. An unavailable capability, API or cohort makes the
+codes MAY be declared. The version 1 profile recognizes `ui.icons`,
+`ui.vanilla-forms` and the ANN-005 candidate `content.components-v1`. An unavailable capability, API or cohort makes the
 theme incompatible.
 
 ## Manifest and tree
@@ -144,6 +144,14 @@ and one main landmark. Themes MUST escape public text and settings,
 preserve plain-text line breaks and use validated URL contexts.
 Use native keyboard and focus behavior, test all palettes and UI modes,
 and retain access to essential content without JavaScript.
+
+The [ANN-005 candidate](component-standard.md) adds the
+`content.components-v1` capability. When enabled, a structured Page carries
+`content.kind=components-v1` and a `RenderedHtml` `content.html` fragment.
+Place that fragment once inside the content area. Legacy Pages keep
+`plain-text` and `text`. A theme without the capability receives the
+verified plain-text projection. The current selection screen reports this
+behavior. Theme Preview continues to render saved published content.
 
 ## ANN-003 assets
 

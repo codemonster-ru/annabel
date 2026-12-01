@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "example/minimal",
+  "name": "Minimal",
+  "version": "1.0.0",
+  "compatibility": { "cmsThemeApi": 1, "uiRazor": "2.0.0" },
+  "templates": {
+    "root": "views",
+    "layout": "layout.razor.php",
+    "page": "page.razor.php",
+    "notFound": "not-found.razor.php"
+  }
+}

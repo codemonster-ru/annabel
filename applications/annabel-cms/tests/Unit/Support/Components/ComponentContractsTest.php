@@ -1,0 +1,251 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Codemonster\Cms\Tests\Unit\Support\Components;
+
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use Codemonster\Cms\Modules\Core\ModuleManifest;
+use Codemonster\Cms\Support\Assets\AssetCatalogue;
+use Codemonster\Cms\Support\Assets\AssetScope;
+use Codemonster\Cms\Support\Components\ComponentDocument;
+use Codemonster\Cms\Support\Components\ComponentFailure;
+use Codemonster\Cms\Support\Components\ComponentLocator;
+use Codemonster\Cms\Support\Components\ComponentRegistry;
+use Codemonster\Cms\Support\Components\ComponentSchema;
+use Codemonster\Cms\Support\Components\ComponentTransport;
+use Codemonster\Cms\Support\Components\ContentPreview;
+use Codemonster\Cms\Support\Components\RichText;
+use Codemonster\Razor\Components\RenderedHtml;
+use FilesystemIterator;
+use PHPUnit\Framework\TestCase;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+
+final class ComponentContractsTest extends TestCase
+{
+    private string $temporary;
+    private string $generation;
+    private string $registryHash;
+    private ComponentRegistry $registry;
+
+    protected function setUp(): void
+    {
+        $this->temporary = realpath(sys_get_temp_dir()) . '/annabel-components-' . bin2hex(random_bytes(8));
+        mkdir($this->temporary . '/resources/components', 0700, true);
+        $base = dirname(__DIR__, 4);
+        $source = $base . '/resources/components';
+        $tree = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST,
+        );
+        foreach ($tree as $entry) {
+            $path = $this->temporary . '/resources/components/' . substr($entry->getPathname(), strlen($source) + 1);
+            if ($entry->isDir()) {
+                mkdir($path);
+            } else {
+                copy($entry->getPathname(), $path);
+            }
+        }
+        $this->generation = str_repeat('a', 64);
+        $entries = [
+            $this->asset('ui/codemonster', 'styles', 'ui/styles.css'),
+            $this->asset('core/pages', 'components', 'core/components.css'),
+            $this->asset('core/pages', 'disclosure', 'core/disclosure.mjs', 'module-script'),
+        ];
+        $catalogue = AssetCatalogue::load(AssetCatalogue::slice($this->generation, AssetScope::Public, $entries), $this->generation, AssetScope::Public);
+        $moduleRoot = $base . '/tests/fixtures/modules/content-reference';
+        $ownerDigest = ArtifactIntegrity::digest($moduleRoot);
+        $owner = ModuleManifest::read($moduleRoot, false, $ownerDigest);
+        $componentDigest = ArtifactIntegrity::digest($moduleRoot . '/components/faq');
+        file_put_contents($this->temporary . '/component-enrollment.json', ComponentDocument::encode([
+            'version' => 1, 'components' => [['id' => 'example/faq', 'version' => '1.0.0', 'digest' => $componentDigest,
+                'owner' => $owner->name, 'ownerVersion' => $owner->version, 'ownerDigest' => $ownerDigest, 'root' => 'components/faq']],
+        ]));
+        $index = ComponentRegistry::prepare($this->temporary, $catalogue, '1.1.0', [$ownerDigest => $owner]);
+        file_put_contents($this->temporary . '/component-registry.json', $index);
+        $this->registryHash = hash('sha256', $index);
+        $this->registry = ComponentRegistry::load($this->temporary, $this->generation, $this->registryHash, [$owner->name => $owner]);
+    }
+
+    protected function tearDown(): void
+    {
+        $files = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($this->temporary, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST,
+        );
+        foreach ($files as $entry) {
+            $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+        }
+        rmdir($this->temporary);
+    }
+
+    public function testRegistryHasEightBuiltInsAndExactOptionalComponent(): void
+    {
+        $definition = $this->registry->get('example/faq');
+        self::assertSame(['core/pages:components', 'core/pages:disclosure'], $definition->requirements);
+        self::assertCount(9, $this->registry->editor('ru'));
+        self::assertSame('Частые вопросы', $this->registry->editor('ru')[8]['name']);
+
+        $disabled = ComponentRegistry::load($this->temporary, $this->generation, $this->registryHash, []);
+        self::assertCount(8, $disabled->editor('en'));
+        $this->expectExceptionMessage('component_definition_unavailable');
+        $disabled->get('example/faq');
+    }
+
+    public function testBuiltInConformanceFixtureUsesEveryDefinition(): void
+    {
+        $json = file_get_contents(dirname(__DIR__, 4) . '/tests/fixtures/components/built-ins.json');
+        self::assertIsString($json);
+        $document = ComponentDocument::validate($json, $this->registry);
+        self::assertCount(8, $document->blocks);
+        $projection = ComponentDocument::projection($document, $this->registry);
+        self::assertStringContainsString('Home' . "\n" . '/', $projection);
+        self::assertStringContainsString('Read more' . "\n" . '/pages/docs', $projection);
+    }
+
+    public function testRegistryRejectsMismatchedGeneration(): void
+    {
+        $this->expectExceptionMessage('component_registry_unavailable');
+        ComponentRegistry::load($this->temporary, str_repeat('b', 64), $this->registryHash, []);
+    }
+
+    public function testProjectionKeepsPlainTextBytesAndRejectsDrift(): void
+    {
+        $plain = " \tfirst\rsecond\r\nthird\n fourth\t ";
+        $input = $this->document('annabel/plain-text', ['text' => $plain]);
+        $document = ComponentDocument::validate($input, $this->registry);
+        self::assertSame($plain, ComponentDocument::projection($document, $this->registry));
+        self::assertEquals($document, ComponentDocument::persisted(ComponentDocument::encode($document), $plain, $this->registry));
+        $this->expectExceptionMessage('persisted_representation_mismatch');
+        ComponentDocument::persisted(ComponentDocument::encode($document), trim($plain), $this->registry);
+    }
+
+    public function testMissingDefaultsAreValidationErrors(): void
+    {
+        $this->expectExceptionMessage('field_required');
+        ComponentDocument::validate($this->document('annabel/heading', ['text' => 'Title']), $this->registry);
+    }
+
+    public function testHeroAndFeatureActionsMustBePaired(): void
+    {
+        $input = $this->document('annabel/features', ['items' => [(object) ['title' => 'Docs', 'actionLabel' => 'Read']]]);
+        try {
+            ComponentDocument::validate($input, $this->registry);
+            self::fail('Incomplete feature action was accepted');
+        } catch (ComponentFailure $error) {
+            self::assertStringEndsWith('.data.items.0.actionUrl', $error->field);
+        }
+        $this->expectExceptionMessage('action_pair_required');
+        ComponentDocument::validate($this->document('annabel/hero', ['heading' => 'Docs', 'actionUrl' => '/'], ['variant' => 'default']), $this->registry);
+    }
+
+    public function testRichTextPresenterAndProjection(): void
+    {
+        $rich = (object) ['nodes' => [(object) ['type' => 'p', 'children' => [
+            (object) ['type' => 'text', 'text' => '<example> '], (object) ['type' => 'link', 'text' => 'Docs', 'url' => '/pages/docs'],
+        ]]]];
+        $input = $this->document('annabel/rich-text', ['body' => $rich]);
+        $document = ComponentDocument::validate($input, $this->registry);
+        self::assertSame('<example> Docs /pages/docs', ComponentDocument::projection($document, $this->registry));
+        self::assertSame('<p>&lt;example&gt; <a href="/pages/docs">Docs</a></p>', RichText::html($rich, false)->value());
+        self::assertSame('<p>&lt;example&gt; Docs</p>', RichText::html($rich, true)->value());
+    }
+
+    public function testLiteralIncludesAndRequestResolutionBudget(): void
+    {
+        $definition = $this->registry->get('annabel/plain-text');
+        $locator = new ComponentLocator();
+        $locator->begin($this->registry->root($definition), $definition->templates);
+        for ($i = 0; $i < 16; $i++) {
+            self::assertFileExists($locator->resolve('component.main', 'razor.php'));
+        }
+        $this->expectExceptionMessage('component_resolution_limit');
+        $locator->resolve('component.main', 'razor.php');
+    }
+
+    public function testDecimalAndUrlTypeRules(): void
+    {
+        $schema = ComponentSchema::definition((object) ['fields' => [
+            (object) ['key' => 'precise', 'type' => 'decimal', 'scale' => 3, 'required' => true, 'min' => '-1.000', 'max' => '1.101'],
+        ]], false);
+        $nodes = 0;
+        self::assertSame('1.101', ComponentSchema::object($schema->fields, (object) ['precise' => '1.101'], 'data', $nodes)->precise);
+        self::assertTrue(ComponentSchema::url('https://docs.example.com:443/path?a=1'));
+        self::assertTrue(ComponentSchema::url('#section-2'));
+        self::assertFalse(ComponentSchema::url('http://docs.example.com/path'));
+        self::assertFalse(ComponentSchema::url('/pages/newline' . "\n"));
+        $this->expectExceptionMessage('invalid_value');
+        ComponentSchema::object($schema->fields, (object) ['precise' => 1.101], 'data', $nodes);
+    }
+
+    public function testStructuredTransportLimitIsCheckedBeforeCapture(): void
+    {
+        $server = ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/admin/pages/structured/101?x=1',
+            'CONTENT_TYPE' => 'application/json', 'CONTENT_LENGTH' => '524288'];
+        self::assertNull(ComponentTransport::rejection($server));
+        $server['CONTENT_LENGTH'] = '524289';
+        self::assertSame(413, ComponentTransport::rejection($server));
+        unset($server['CONTENT_LENGTH']);
+        self::assertSame(411, ComponentTransport::rejection($server));
+        $server['REQUEST_URI'] = '/admin/pages/data/101';
+        self::assertNull(ComponentTransport::rejection($server));
+    }
+
+    public function testPreviewChecksTheFinalHtml(): void
+    {
+        if (!class_exists(\Dom\HTMLDocument::class)) {
+            self::markTestSkipped('The qualified preview uses the PHP HTML5 DOM.');
+        }
+        $response = ContentPreview::response('<Title>', 'en', RenderedHtml::fromTrustedString('<p>Text</p>'));
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('<h1>&lt;Title&gt;</h1>', (string) $response->getBody());
+        $this->expectExceptionMessage('content_preview_markup_forbidden');
+        ContentPreview::response('Title', 'en', RenderedHtml::fromTrustedString('<a href="/pages/docs">Docs</a>'));
+    }
+
+    public function testEscapedRichTextChecksRemainingOutputBytes(): void
+    {
+        $ast = (object) ['nodes' => [(object) ['type' => 'p', 'children' => [(object) ['type' => 'text', 'text' => '<&']]]]];
+        $expected = '<p>&lt;&amp;</p>';
+        self::assertSame($expected, RichText::html($ast, false, strlen($expected))->value());
+
+        $this->expectExceptionMessage('rich_text_output_limit');
+        RichText::html($ast, false, strlen($expected) - 1);
+    }
+
+    public function testPreviewAccountsForItsEscapedShellBeforeAssembly(): void
+    {
+        if (!class_exists(\Dom\HTMLDocument::class)) {
+            self::markTestSkipped('The qualified preview uses the PHP HTML5 DOM.');
+        }
+        $title = 'Title <&>';
+        $budget = ContentPreview::fragmentBudget($title, 'en');
+        $html = '<p>' . str_repeat('x', $budget - 7) . '</p>';
+        $response = ContentPreview::response($title, 'en', RenderedHtml::fromTrustedString($html));
+        self::assertSame(ComponentDocument::HTML_BYTES, strlen((string) $response->getBody()));
+
+        $this->expectExceptionMessage('content_preview_output_limit');
+        ContentPreview::response($title, 'en', RenderedHtml::fromTrustedString($html . 'x'));
+    }
+
+    /**
+     * @param array<string,mixed> $data
+     * @param array<string,mixed> $settings
+     */
+    private function document(string $type, array $data, array $settings = []): string
+    {
+        return ComponentDocument::encode(['version' => 1, 'blocks' => [[
+            'id' => 'd089bc5c-b664-48fd-8e3f-bc9e6c5b9459',
+            'type' => $type, 'schemaVersion' => 1, 'data' => (object) $data, 'settings' => (object) $settings,
+        ]]]);
+    }
+
+    /** @return array<string,mixed> */
+    private function asset(string $owner, string $name, string $path, string $kind = 'stylesheet'): array
+    {
+        return ['id' => $owner . ':' . $name, 'owner' => $owner, 'path' => $path,
+            'scope' => 'public', 'version' => '1', 'artifact' => $this->generation, 'sha256' => $this->generation,
+            'mime' => $kind === 'stylesheet' ? 'text/css' : 'text/javascript', 'kind' => $kind, 'requires' => []];
+    }
+}

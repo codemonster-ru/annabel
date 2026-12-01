@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "blocks": [
+    {
+      "id": "287c8218-d91f-4a3d-83eb-000000000001",
+      "type": "annabel/plain-text",
+      "schemaVersion": 1,
+      "data": {
+        "text": "A heading-safe plain text line.\r\n  Second line.\t"
+      },
+      "settings": {}
+    },
+    {
+      "id": "287c8218-d91f-4a3d-83eb-000000000002",
+      "type": "annabel/rich-text",
+      "schemaVersion": 1,
+      "data": {
+        "body": {
+          "nodes": [
+            {
+              "type": "p",
+              "children": [
+                {
+                  "type": "strong",
+                  "text": "Overview"
+                },
+                {
+                  "type": "link",
+                  "text": "Read the docs",
+                  "url": "/pages/docs"
+                }
+              ]
+            },
+            {
+              "type": "ul",
+              "items": [
+                [
+                  {
+                    "type": "em",
+                    "text": "A feature"
+                  }
+                ]
+              ]
+            }
+          ]
+        }
+      },
+      "settings": {}
+    },
+    {
+      "id": "287c8218-d91f-4a3d-83eb-000000000003",
+      "type": "annabel/heading",
+      "schemaVersion": 1,
+      "data": {
+        "text": "A documented heading"
+      },
+      "settings": {
+        "level": 2
+      }
+    },
+    {
+      "id": "287c8218-d91f-4a3d-83eb-000000000004",
+      "type": "annabel/hero",
+      "schemaVersion": 1,
+      "data": {
+        "heading": "Welcome",
+        "body": "Before the first action.",
+        "actionLabel": "Home",
+        "actionUrl": "/"
+      },
+      "settings": {
+        "variant": "muted"
+      }
+    },
+    {
+      "id": "287c8218-d91f-4a3d-83eb-000000000005",
+      "type": "annabel/call-to-action",
+      "schemaVersion": 1,
+      "data": {
+        "heading": "Next step",
+        "label": "Documentation",
+        "url": "/pages/docs"
+      },
+      "settings": {
+        "emphasis": "primary"
+      }
+    },
+    {
+      "id": "287c8218-d91f-4a3d-83eb-000000000006",
+      "type": "annabel/code-block",
+      "schemaVersion": 1,
+      "data": {
+        "code": "<example>\n    Plain source listing.",
+        "language": "html"
+      },
+      "settings": {}
+    },
+    {
+      "id": "287c8218-d91f-4a3d-83eb-000000000007",
+      "type": "annabel/features",
+      "schemaVersion": 1,
+      "data": {
+        "heading": "Features",
+        "items": [
+          {
+            "title": "Theme support",
+            "description": "Progressive enhancement.",
+            "actionLabel": "Read more",
+            "actionUrl": "/pages/docs"
+          },
+          {
+            "title": "Structured Pages"
+          }
+        ]
+      },
+      "settings": {}
+    },
+    {
+      "id": "287c8218-d91f-4a3d-83eb-000000000008",
+      "type": "annabel/divider",
+      "schemaVersion": 1,
+      "data": {},
+      "settings": {}
+    }
+  ]
+}

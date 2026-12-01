@@ -1,0 +1,75 @@
+{
+    "schemaVersion": 1,
+    "id": "example/faq",
+    "name": "FAQ",
+    "version": "1.0.0",
+    "compatibility": {
+        "componentApi": 1,
+        "uiRazor": "2.0.0",
+        "capabilities": [
+            "ui.accordion"
+        ]
+    },
+    "instanceSchemaVersion": 1,
+    "dataSchema": {
+        "fields": [
+            {
+                "key": "items",
+                "type": "list",
+                "labelKey": "field.items",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 12,
+                "item": {
+                    "type": "object",
+                    "fields": [
+                        {
+                            "key": "question",
+                            "type": "string",
+                            "labelKey": "field.question",
+                            "required": true,
+                            "minBytes": 1,
+                            "maxBytes": 240
+                        },
+                        {
+                            "key": "answer",
+                            "type": "multiline",
+                            "labelKey": "field.answer",
+                            "required": true,
+                            "minBytes": 1,
+                            "maxBytes": 2048
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "settingsSchema": {
+        "fields": [
+            {
+                "key": "allowMultiple",
+                "type": "boolean",
+                "labelKey": "field.allowmultiple",
+                "default": true
+            }
+        ]
+    },
+    "renderer": {
+        "entry": "component.main",
+        "views": {
+            "component.main": "views/main.razor.php"
+        }
+    },
+    "assets": {
+        "required": [
+            "core/pages:components"
+        ]
+    },
+    "localization": {
+        "defaultLocale": "en",
+        "catalogues": {
+            "en": "locales/en.json",
+            "ru": "locales/ru.json"
+        }
+    }
+}

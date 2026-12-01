@@ -1,0 +1,9 @@
+{
+    "component.name": "Возможности",
+    "field.heading": "Заголовок раздела",
+    "field.items": "Возможности",
+    "field.title": "Заголовок",
+    "field.description": "Описание",
+    "field.actionlabel": "Подпись действия",
+    "field.actionurl": "Адрес действия"
+}

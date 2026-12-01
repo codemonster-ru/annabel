@@ -68,3 +68,14 @@ failures and the passing results under the approved phase-specific budgets.
   package test double handles the empty case and its PHPStan check passes.
   The Session release checks reproduced the finding with cached PHPStan 2.2.2.
   A fresh PHPStan 2.3.7 resolution passed on Linux and in CI.
+
+## Component qualification
+
+D4 and D5 are closed for the qualified Stage 7 local profile. Published
+Razor 2.3.0 bounds retained output, reuses each source within one render
+scope and preserves source diagnostics. Resolver and Theme context p95
+met the existing limits. The historical Typical failure and final Admin
+warm failure remain in the record. The owner exception is specific to
+the tested runtime. Deployment memory and time limits remain separate
+from Razor's output bounds.
+See the [component acceptance record](component-acceptance.md).

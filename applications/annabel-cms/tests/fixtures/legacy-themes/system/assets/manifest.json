@@ -1,0 +1,19 @@
+{
+    "schema_version": 1,
+    "files": {
+        "site.css": {
+            "sha256": "8eec537f931b05eb333a48a4572ebce3581a34e85f7c3fea716a2c13e1d26b96",
+            "mime": "text/css"
+        }
+    },
+    "entries": [
+        {
+            "name": "styles",
+            "file": "site.css",
+            "kind": "stylesheet",
+            "requires": [
+                "ui/codemonster:styles"
+            ]
+        }
+    ]
+}

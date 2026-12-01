@@ -17,7 +17,7 @@
         "codemonster-ru/datetime": "^1.0",
         "codemonster-ru/env": "^2.4",
         "codemonster-ru/http": "^2.1",
-        "codemonster-ru/razor": "^2.1.1",
+        "codemonster-ru/razor": "^2.3.0",
         "codemonster-ru/security": "^1.1",
         "codemonster-ru/session": "^2.2",
         "codemonster-ru/ui-razor": "^2.0",

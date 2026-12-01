@@ -34,10 +34,14 @@ final class AssetPublisher
             $this->copy($core, 'css/pages.css', $public, 'core/pages.css', $files);
             $this->copy($core, 'favicon.svg', $public, 'core/favicon.svg', $files);
             $this->copy($this->release . '/resources/assets', 'forms.mjs', $public, 'core/forms.mjs', $files);
+            $this->copy($this->release . '/resources/assets', 'components.css', $public, 'core/components.css', $files);
+            $this->copy($this->release . '/resources/assets', 'disclosure.mjs', $public, 'core/disclosure.mjs', $files);
             $coreDigest = hash('sha256', AssetRules::encode($files));
             $this->declare($entries, $files, AssetScope::Public, 'core/pages:styles', 'core/pages.css', 'stylesheet', '1', $coreDigest, ['ui/codemonster:styles']);
             $this->declare($entries, $files, AssetScope::Public, 'core/pages:icon', 'core/favicon.svg', 'icon', '1', $coreDigest);
             $this->declare($entries, $files, AssetScope::Public, 'core/pages:forms', 'core/forms.mjs', 'module-script', '1', $coreDigest, ['core/pages:styles']);
+            $this->declare($entries, $files, AssetScope::Public, 'core/pages:components', 'core/components.css', 'stylesheet', '1', $coreDigest, ['ui/codemonster:styles']);
+            $this->declare($entries, $files, AssetScope::Public, 'core/pages:disclosure', 'core/disclosure.mjs', 'module-script', '1', $coreDigest, ['core/pages:components']);
             $this->publishUi($public, $files, $entries);
             $this->publishVite(AssetScope::Admin, 'resources/images/codemonster-icon.svg', $public, $files, $entries);
             $this->publishVite(AssetScope::Setup, 'resources/images/setup-brand.svg', $public, $files, $entries);

@@ -2,6 +2,10 @@
 @section('content')
     <article>
         <h1>{{ $page->title }}</h1>
-        <p class="fieldnotes-text">{{ $page->content->text }}</p>
+        @if ($page->content->kind === 'components-v1')
+            {{ $page->content->html }}
+        @else
+            <p class="fieldnotes-text">{{ $page->content->text }}</p>
+        @endif
     </article>
 @endsection

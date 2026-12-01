@@ -1,0 +1,82 @@
+{
+    "schemaVersion": 1,
+    "id": "annabel/features",
+    "name": "Features",
+    "version": "1.0.0",
+    "compatibility": {
+        "componentApi": 1,
+        "uiRazor": "2.0.0"
+    },
+    "instanceSchemaVersion": 1,
+    "dataSchema": {
+        "fields": [
+            {
+                "key": "heading",
+                "type": "string",
+                "labelKey": "field.heading",
+                "minBytes": 1,
+                "maxBytes": 180
+            },
+            {
+                "key": "items",
+                "type": "list",
+                "labelKey": "field.items",
+                "required": true,
+                "minItems": 1,
+                "maxItems": 12,
+                "item": {
+                    "type": "object",
+                    "fields": [
+                        {
+                            "key": "title",
+                            "type": "string",
+                            "labelKey": "field.title",
+                            "required": true,
+                            "minBytes": 1,
+                            "maxBytes": 180
+                        },
+                        {
+                            "key": "description",
+                            "type": "multiline",
+                            "labelKey": "field.description",
+                            "maxBytes": 2048
+                        },
+                        {
+                            "key": "actionLabel",
+                            "type": "string",
+                            "labelKey": "field.actionlabel",
+                            "minBytes": 1,
+                            "maxBytes": 120
+                        },
+                        {
+                            "key": "actionUrl",
+                            "type": "url",
+                            "labelKey": "field.actionurl"
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "settingsSchema": {
+        "fields": []
+    },
+    "renderer": {
+        "entry": "component.main",
+        "views": {
+            "component.main": "views/main.razor.php"
+        }
+    },
+    "assets": {
+        "required": [
+            "core/pages:components"
+        ]
+    },
+    "localization": {
+        "defaultLocale": "en",
+        "catalogues": {
+            "en": "locales/en.json",
+            "ru": "locales/ru.json"
+        }
+    }
+}

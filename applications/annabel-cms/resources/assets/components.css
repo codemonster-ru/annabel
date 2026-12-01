@@ -1,0 +1,27 @@
+.annabel-content-text,
+.annabel-code,
+[data-annabel-disclosure] .cm-accordion__panel {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.annabel-features__items {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+
+.annabel-hero,
+.annabel-cta {
+    border: 1px solid currentColor;
+    padding: 1rem;
+}
+
+.annabel-hero--muted,
+.annabel-cta--secondary {
+    border-style: dashed;
+}
+
+[data-annabel-disclosure] [hidden] {
+    display: none !important;
+}

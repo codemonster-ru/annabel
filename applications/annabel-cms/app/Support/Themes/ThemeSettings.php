@@ -116,7 +116,7 @@ final class ThemeSettings
         return $field['type'] === 'color' ? strtolower($value) : $value;
     }
 
-    private static function url(string $value, string $policy): bool
+    public static function url(string $value, string $policy): bool
     {
         if ($value === '' || strlen($value) > 2048 || preg_match('/[\x00-\x20\x7f]/', $value) || str_contains($value, '\\')
             || preg_match('/%(?:0[0-9a-f]|1[0-9a-f]|7f|5c)/i', $value)

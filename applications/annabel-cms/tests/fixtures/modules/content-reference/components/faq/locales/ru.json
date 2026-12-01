@@ -1,0 +1,7 @@
+{
+    "component.name": "Частые вопросы",
+    "field.items": "Вопросы и ответы",
+    "field.allowmultiple": "Разрешить несколько открытых ответов",
+    "field.question": "Вопрос",
+    "field.answer": "Ответ"
+}

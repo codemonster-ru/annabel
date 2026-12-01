@@ -1,0 +1,10 @@
+{
+    "schema_version": 1,
+    "type": "cms-module",
+    "id": "example/content-reference",
+    "version": "1.1.0",
+    "compatibility": ">=1.1.0 <2.0.0",
+    "requires": {},
+    "namespace": "AnnabelExtension\\Example\\ContentReference",
+    "source": "src"
+}

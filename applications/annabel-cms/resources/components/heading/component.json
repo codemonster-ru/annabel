@@ -1,0 +1,55 @@
+{
+    "schemaVersion": 1,
+    "id": "annabel/heading",
+    "name": "Heading",
+    "version": "1.0.0",
+    "compatibility": {
+        "componentApi": 1,
+        "uiRazor": "2.0.0"
+    },
+    "instanceSchemaVersion": 1,
+    "dataSchema": {
+        "fields": [
+            {
+                "key": "text",
+                "type": "string",
+                "labelKey": "field.text",
+                "required": true,
+                "minBytes": 1,
+                "maxBytes": 180
+            }
+        ]
+    },
+    "settingsSchema": {
+        "fields": [
+            {
+                "key": "level",
+                "type": "enum",
+                "labelKey": "field.level",
+                "values": [
+                    2,
+                    3
+                ],
+                "default": 2
+            }
+        ]
+    },
+    "renderer": {
+        "entry": "component.main",
+        "views": {
+            "component.main": "views/main.razor.php"
+        }
+    },
+    "assets": {
+        "required": [
+            "core/pages:components"
+        ]
+    },
+    "localization": {
+        "defaultLocale": "en",
+        "catalogues": {
+            "en": "locales/en.json",
+            "ru": "locales/ru.json"
+        }
+    }
+}

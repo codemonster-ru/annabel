@@ -16,6 +16,7 @@ use Codemonster\Database\ORM\Model;
  * @property string|null $meta_title
  * @property string|null $meta_description
  * @property string $content
+ * @property string|null $content_document
  * @property bool $is_active
  * @property \DateTimeInterface|null $created_at
  * @property \DateTimeInterface|null $activated_at
@@ -39,6 +40,7 @@ class Page extends Model
         'meta_title',
         'meta_description',
         'content',
+        'content_document',
         'is_active',
         'activated_at',
         'active_from',

@@ -2,7 +2,8 @@
   "schemaVersion": 1,
   "id": "example/minimal",
   "name": "Minimal",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "requires": ["content.components-v1"],
   "compatibility": { "cmsThemeApi": 1, "uiRazor": "2.0.0" },
   "templates": {
     "root": "views",

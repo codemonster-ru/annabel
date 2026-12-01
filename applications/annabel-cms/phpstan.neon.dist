@@ -15,4 +15,7 @@ parameters:
         analyse:
             - app/Modules/Core/views (?)
             - tests/fixtures/themes
+            - tests/fixtures/legacy-themes
+            - tests/fixtures/modules/content-reference/components/faq/views
+            - tests/fixtures/component-upgrades/content-reference-v2/components/faq/views
     tmpDir: /tmp/annabel-cms-phpstan

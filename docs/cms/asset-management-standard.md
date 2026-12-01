@@ -18,6 +18,11 @@ Status: Accepted for the qualified local profile on 2026-11-30. See the
 - Trusted routes, controllers, views and Razor components MAY request IDs. Razor body requirements MUST be collected once, before layout head or an explicit freeze. Lazy content after freeze MUST declare required assets earlier.
 - The renderer MUST escape typed tags and support only its kind-specific attributes. JavaScript MUST be external. Classic scripts SHOULD defer. Async requires independent execution. Producer ESM imports express evaluation dependencies. Preload and modulepreload MAY be explicitly requested. Applicable script and stylesheet entries MUST carry SRI.
 
+The [ANN-005 candidate](component-standard.md) uses the same Public
+collector and freezes one plan from component and theme requirements.
+Use existing shared, core and S3 owner namespaces. Static Content Preview
+uses its own fixed typography and no Public bundle.
+
 ## Publication and conformance
 
 - A generation MUST include exact schema and policy versions, catalogue digest, immutable owner/file records and scope slices. The publisher MUST stage outside HTTP, validate the full inventory, and atomically publish the complete directory. HTTP MUST serve the exact named generation under `/_assets/<generation>/` with approved MIME, `nosniff` and a static 404.

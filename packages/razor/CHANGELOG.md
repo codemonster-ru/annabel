@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.3.0] - 2026-12-01
+
+### Added
+
+- Add `RenderScope::run()` to reuse source snapshots and SHA-256 digests
+  across synchronous Razor engines within one operation.
+- Add `RenderScope::verifySource()` for trusted locators that verify an
+  independently expected digest against the bytes used by the compiler.
+
 ## [2.2.0] - 2026-11-30
 
 ### Added

@@ -117,6 +117,51 @@ This API does not provide a sandbox for trusted PHP.
 Bounded and ordinary rendering use the same generated PHP. They can use
 the same compiled cache, including with OPcache timestamp checks disabled.
 
+## Explicit source snapshots
+
+Use `RenderScope::run()` around one synchronous page or preview operation
+when it renders the same templates through several calls or engines:
+
+```php
+use Codemonster\Razor\RenderScope;
+
+$html = RenderScope::run(static function () use ($engine, $limits): string {
+    return $engine->renderBounded('header', $limits)
+        . $engine->renderBounded('body', $limits);
+});
+```
+
+The scope captures the bytes of each canonical local source file on first
+read. Includes, layouts, section/slot bodies and other Razor engines called
+by the operation use those same bytes if their locator still resolves the
+same file. Lookups and compiled cache marker checks still run. The compiler
+keeps separate cache identities for each source path and compiler/component
+policy. Each call still executes its template with its own data and budgets.
+
+A trusted locator can call `RenderScope::verifySource($canonicalPath, $sha256)`
+after validating the path and its ownership. The method compares the
+independently expected digest with the same bytes the compiler will use.
+Each call compares its own expected digest. A previous successful check
+grants no authority to a second caller. Outside a scope the method hashes the
+file directly. It returns false if the file cannot be read or the digest
+does not match. The locator remains responsible for the error it reports.
+
+A successful snapshot stays fixed until the closure returns or throws.
+Changes to bytes at the same path are observed in the next scope. If a
+locator or the compiler can no longer resolve a file, rendering stops.
+A failed read does not create a snapshot. An explicit nested scope starts
+with its own snapshots and restores the outer scope on exit. Render one
+request and one trust context per scope. Open separate scopes for public
+and preview operations. No source bytes carry over between requests in a
+long-lived process.
+
+Regular rendering outside the scope keeps the existing freshness behavior.
+A scope retains one copy of the source bytes per file until it ends. The
+output limits do not bound that memory. This API is for synchronous
+execution outside PHP Fibers. Starting a scope in a Fiber raises a
+`LogicException`, and ordinary rendering in a Fiber does not use the
+main execution's source scope.
+
 ## Diagnostics and compiled caches
 
 Razor reports the authored view and source location for compiler failures and
@@ -128,10 +173,12 @@ that it can establish. The original exception remains available through
 `getPrevious()`. Keep diagnostic paths and traces in private logs.
 
 Compiled cache format 4 derives the filename from the compiler generation,
-source bytes, canonical source path, and component cache signature. Upgrades
-and source edits create new paths, so OPcache can keep timestamp validation
-disabled. Leave the old private cache intact while earlier workers still use
-it, then retire it with the old release.
+canonical source path, component cache signature, and source bytes. Scoped
+renders use a separate key format with the snapshot digest in place of
+the source bytes. Both formats verify the compiled marker before reuse.
+Upgrades and source edits create new paths, so OPcache can keep timestamp
+validation disabled. Leave the old private cache intact while earlier workers
+still use it, then retire it with the old release.
 
 ## Support and contributing
 

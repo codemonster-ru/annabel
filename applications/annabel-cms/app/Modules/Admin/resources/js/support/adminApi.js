@@ -15,7 +15,10 @@ const statusMessages = {
 
 export async function requestAdmin(url, options = {}) {
   const target = new URL(url, window.location.origin);
-  if (target.origin !== window.location.origin || !target.pathname.startsWith('/admin/')) {
+  const { moduleSettings, ...fetchOptions } = options;
+  const moduleUrl = moduleSettings && [boot.moduleSettings?.read, boot.moduleSettings?.write].includes(url)
+    && /^\/extensions\/[a-z0-9-]+\/[a-z0-9-]+\/api\/(?:[a-z0-9][a-z0-9_-]*\/?)+$/.test(target.pathname);
+  if (target.origin !== window.location.origin || (moduleSettings ? !moduleUrl : !target.pathname.startsWith('/admin/'))) {
     throw new TypeError('Invalid Admin API URL.');
   }
 
@@ -26,10 +29,11 @@ export async function requestAdmin(url, options = {}) {
   if (csrf && options.body instanceof FormData && !options.body.get('_token')) {
     options.body.set('_token', csrf);
   }
+  if (csrf && moduleSettings && options.method === 'POST') headers.set('X-CSRF-TOKEN', csrf);
 
   let response;
   try {
-    response = await fetch(target, { ...options, headers, credentials: 'same-origin', redirect: 'error' });
+    response = await fetch(target, { ...fetchOptions, headers, credentials: 'same-origin', redirect: 'error' });
   } catch (failure) {
     if (options.signal?.aborted) throw failure;
     throw new Error(t('error.network'));
@@ -45,7 +49,9 @@ export async function requestAdmin(url, options = {}) {
   const message = typeof payload?.message === 'string' ? payload.message : '';
   const errors = payload?.errors && typeof payload.errors === 'object'
     ? Object.fromEntries(Object.entries(payload.errors).filter(([, values]) => Array.isArray(values))
-      .map(([field, values]) => [field, values.map(translateError)]))
+      .map(([field, values]) => [field, values.map((value) => (
+        moduleSettings && code !== 'module_input_invalid' && typeof value === 'string' ? value : translateError(value)
+      ))]))
     : undefined;
   const retryAfter = Number(response.headers.get('Retry-After'));
   return {
@@ -74,7 +80,7 @@ export function useLatestAdminRead() {
     latest = controller;
 
     return {
-      request: (url) => requestAdmin(url, { signal: controller.signal }),
+      request: (url, options = {}) => requestAdmin(url, { ...options, signal: controller.signal }),
       current: () => latest === controller && !controller.signal.aborted,
     };
   };

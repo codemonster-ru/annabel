@@ -35,7 +35,7 @@ try {
         }
         if ($operation === 'digest') {
             $path = ArtifactIntegrity::path($catalog->root(), 'candidates/' . $argv[2], true);
-            echo ArtifactIntegrity::digest($path), PHP_EOL;
+            echo ModuleManifest::digest($path), PHP_EOL;
         } else {
             $artifact = $catalog->admit($argv[2], $argv[3]);
             echo json_encode(['id' => $artifact->name, 'version' => $artifact->version, 'digest' => $artifact->digest], JSON_THROW_ON_ERROR), PHP_EOL;

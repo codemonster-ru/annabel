@@ -120,6 +120,9 @@ async function runAction(module, action) {
   const body = new FormData();
   body.append('_token', csrfToken.value);
   if (action === 'enable') body.append('restore_permissions', '1');
+  if ((action === 'install' || action === 'update') && module.admitted_digest) {
+    body.append('artifact_digest', module.admitted_digest);
+  }
 
   try {
     const response = await requestAdmin(`/admin/settings/modules/data/${module.name.split('/').map(encodeURIComponent).join('/')}/${action}`, {
@@ -241,6 +244,9 @@ const dialogTrigger = shallowRef(null);
       <template #cell-name="{ value }"><strong>{{ value }}</strong></template>
       <template #cell-version="{ value, row }">
         <span>{{ value }}</span>
+        <small v-if="row.admitted_digest" class="modules-screen__version">
+          SHA-256 <code>{{ row.admitted_digest }}</code>
+        </small>
         <small v-if="row.is_installed && row.installed_version !== value" class="modules-screen__version">
           Installed: {{ row.installed_version || t('ui.unknown_2') }}
         </small>

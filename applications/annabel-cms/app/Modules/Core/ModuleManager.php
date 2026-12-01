@@ -4,9 +4,7 @@ namespace Codemonster\Cms\Modules\Core;
 
 use Codemonster\Annabel\Application;
 use Codemonster\Annabel\Contracts\ServiceProviderInterface;
-use Codemonster\Cms\Modules\Admin\Middleware\RequirePermission;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
-use Codemonster\Cms\Support\Installation\Middleware\RequireInstalled;
 
 class ModuleManager
 {
@@ -30,6 +28,7 @@ class ModuleManager
     private ?ModuleLoadPlan $plan = null;
     private ?\Closure $autoload = null;
     private int $planningNanoseconds = 0;
+    private int $artifactVerificationNanoseconds = 0;
 
     public function __construct(
         private Application $app,
@@ -56,6 +55,9 @@ class ModuleManager
             ModuleProfile::Runtime, ModuleProfile::Management => array_diff_key($this->system, ['Setup' => true]),
             ModuleProfile::Maintenance => $this->system,
         };
+        if ($profile !== ModuleProfile::Recovery) {
+            $this->registerSystemRoutes(array_diff_key($selected, array_fill_keys($exclude, true)));
+        }
 
         if ($profile === ModuleProfile::Runtime || $profile === ModuleProfile::Management) {
             $registry = $this->app->make(ModuleInstallationRegistry::class);
@@ -75,13 +77,18 @@ class ModuleManager
                 }
                 $entries = array_intersect_key($entries, $wanted);
             }
-            $this->verified = $catalog->verify($entries, $this->issues);
-            $this->checkOwnership();
+            if ($entries !== []) {
+                $verificationStarted = hrtime(true);
+                $this->verified = $catalog->verify($entries, $this->issues);
+                $this->artifactVerificationNanoseconds = hrtime(true) - $verificationStarted;
+            }
+            $this->checkOwnership(new ModuleRoutes(router()));
             if ($profile === ModuleProfile::Management) {
                 $candidates = $catalog->discover($this->issues);
                 foreach ($candidates as $candidate) {
-                    if (!ModuleManifest::supports((string) config('cms.version'), $candidate->compatibility)) {
-                        $this->issues[$candidate->name] = 'incompatible_cms';
+                    $issue = ModuleManifest::compatibilityIssue($candidate, (string) config('cms.version'));
+                    if ($issue !== null) {
+                        $this->issues[$candidate->name] = $issue;
                     }
                     if ($this->isReleaseModule($candidate->name)) {
                         $this->issues['candidate:' . $candidate->name] = 'release_module_id_reserved';
@@ -113,7 +120,6 @@ class ModuleManager
             $this->registerDatabasePaths();
             if ($profile !== ModuleProfile::Recovery) {
                 $this->registerViews();
-                $this->registerSystemRoutes();
             }
             if (array_filter($this->modules, static fn (ModuleDefinition $module): bool => !$module->system) !== []) {
                 $this->autoload = ModuleAutoload::register($this->modules);
@@ -134,6 +140,11 @@ class ModuleManager
     public function planningNanoseconds(): int
     {
         return $this->planningNanoseconds;
+    }
+
+    public function artifactVerificationNanoseconds(): int
+    {
+        return $this->artifactVerificationNanoseconds;
     }
 
     /** @return array<string, string> */
@@ -169,11 +180,12 @@ class ModuleManager
     {
         foreach ($records as $id => $record) {
             $digest = $record['artifact_digest'] ?? null;
-            if ($digest === null || ($enabledOnly && !$record['is_enabled'])) {
+            if ($id === $name || $this->isReleaseModule($id) || ($enabledOnly && !$record['is_enabled'])) {
                 continue;
             }
-            $module = $this->verified($id, $digest);
-            if ($module !== null && in_array($name, $module->dependencies, true)) {
+            $module = is_string($digest) ? $this->verified($id, $digest) : null;
+            if ($module === null || $module->version !== ($record['installed_version'] ?? null)
+                || in_array($name, $module->dependencies, true)) {
                 return true;
             }
         }
@@ -233,14 +245,17 @@ class ModuleManager
         return ModuleLoadPlan::resolve($needed, $issues);
     }
 
-    private function checkOwnership(): void
+    private function checkOwnership(ModuleRoutes $http): void
     {
         $invalid = [];
         $namespaces = [];
+        $stems = [];
+        $tablePrefixes = [];
         $routes = [];
         foreach ($this->verified as $digest => $module) {
-            if (!ModuleManifest::supports((string) config('cms.version'), $module->compatibility)) {
-                $this->issues[$module->name] = 'incompatible_cms';
+            $issue = ModuleManifest::compatibilityIssue($module, (string) config('cms.version'));
+            if ($issue !== null) {
+                $this->issues[$module->name] = $issue;
                 unset($this->verified[$digest]);
                 continue;
             }
@@ -250,14 +265,31 @@ class ModuleManager
                 }
             }
             $namespace = strtolower((string) $module->namespace) . '\\';
-            foreach ($namespaces as $other => $owner) {
+            foreach ($namespaces as [$other, $owner]) {
                 if ((str_starts_with($namespace, $other) || str_starts_with($other, $namespace))
                     && ($owner !== $module->name || $namespace !== $other)) {
                     $invalid[$module->name] = $invalid[$owner] = 'module_namespace_collision';
                 }
             }
-            $namespaces[$namespace] = $module->name;
+            $namespaces[] = [$namespace, $module->name];
+            $stem = ModuleDefinition::permissionNamespace($module->name);
+            if (isset($stems[$stem]) && $stems[$stem] !== $module->name) {
+                $invalid[$module->name] = $invalid[$stems[$stem]] = 'module_permission_or_view_namespace_collision';
+            }
+            $stems[$stem] = $module->name;
+            if ($module->tables !== []) {
+                $prefix = 'm_' . ModuleDefinition::tableStem($module->name) . '_';
+                foreach ($tablePrefixes as [$other, $owner]) {
+                    if ($owner !== $module->name && (str_starts_with($prefix, $other) || str_starts_with($other, $prefix))) {
+                        $invalid[$module->name] = $invalid[$owner] = 'module_table_prefix_collision';
+                    }
+                }
+                $tablePrefixes[] = [$prefix, $module->name];
+            }
             foreach ($module->metadata['server_routes'] ?? [] as $route) {
+                if ($module->schemaVersion === 2 && $http->conflictsWithSystem($module, $route)) {
+                    $invalid[$module->name] = 'module_system_route_collision';
+                }
                 $path = $route['method'] . ' ' . ModuleDefinition::routePrefix($module->name) . $route['path'];
                 foreach (['path:' . $path, 'name:' . $route['name']] as $key) {
                     if (isset($routes[$key]) && $routes[$key] !== $module->name) {
@@ -402,15 +434,16 @@ class ModuleManager
                 throw new \RuntimeException('invalid_module_provider');
             }
             $provider = new $module->provider($this->app);
-            $provider->register();
+            $this->runProvider($module, $provider->register(...));
             $this->app->addProvider($provider);
             $this->providers[$name] = $provider;
         }
     }
 
-    private function registerSystemRoutes(): void
+    /** @param array<string, ModuleDefinition> $modules */
+    private function registerSystemRoutes(array $modules): void
     {
-        foreach ($this->modules as $module) {
+        foreach ($modules as $module) {
             $routesPath = $module->resolve($module->routes);
 
             if ($module->system && $routesPath !== null) {
@@ -421,23 +454,44 @@ class ModuleManager
 
     private function registerOptionalRoutes(): void
     {
+        $routes = new ModuleRoutes(router());
         foreach ($this->modules as $module) {
-            foreach ($module->metadata['server_routes'] ?? [] as $route) {
-                $registered = router()->add($route['method'], ModuleDefinition::routePrefix($module->name) . $route['path'], [
-                    $route['class'], $route['action'],
-                ]);
-                $registered->name($route['name'])->middleware(RequireInstalled::class);
-                if (isset($route['permission'])) {
-                    $registered->middleware(RequirePermission::class, $route['permission']);
-                }
-            }
+            $routes->register($module);
         }
     }
 
     private function bootProviders(): void
     {
-        foreach ($this->providers as $provider) {
-            $provider->boot();
+        foreach ($this->providers as $name => $provider) {
+            $this->runProvider($this->modules[$name], $provider->boot(...));
+        }
+    }
+
+    private function runProvider(ModuleDefinition $module, \Closure $run): void
+    {
+        if ($module->schemaVersion === 1) {
+            $run();
+
+            return;
+        }
+        $container = $this->app->getContainer();
+        $bindings = $container->getBindings();
+        $instances = $container->getInstances();
+        $routes = router()->routes();
+        $run();
+        $prefix = $module->namespace . '\\';
+        foreach ($container->getBindings() as $key => $binding) {
+            if (($bindings[$key] ?? null) !== $binding && !str_starts_with((string) $key, $prefix)) {
+                throw new ModuleBootFailure('module_foreign_binding');
+            }
+        }
+        foreach ($instances as $key => $instance) {
+            if (($container->getInstances()[$key] ?? null) !== $instance && !str_starts_with((string) $key, $prefix)) {
+                throw new ModuleBootFailure('module_foreign_instance');
+            }
+        }
+        if (router()->routes() !== $routes) {
+            throw new ModuleBootFailure('module_provider_route');
         }
     }
 }

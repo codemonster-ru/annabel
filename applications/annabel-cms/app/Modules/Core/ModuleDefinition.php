@@ -10,6 +10,7 @@ final class ModuleDefinition
      * @param array<string, mixed> $metadata
      * @param array<string, string> $constraints
      * @param array{name: string, url?: string}|null $author
+     * @param list<string> $tables
      */
     public function __construct(
         public readonly string $name,
@@ -30,6 +31,11 @@ final class ModuleDefinition
         public readonly ?string $source = null,
         public readonly array $constraints = [],
         public readonly string $compatibility = '*',
+        public readonly int $schemaVersion = 1,
+        public readonly ?int $moduleApi = null,
+        public readonly ?string $frameworkCompatibility = null,
+        public readonly ?string $phpCompatibility = null,
+        public readonly array $tables = [],
     ) {
     }
 
@@ -41,6 +47,11 @@ final class ModuleDefinition
     public static function routePrefix(string $name): string
     {
         return '/extensions/' . strtolower($name);
+    }
+
+    public static function tableStem(string $name): string
+    {
+        return str_replace(['/', '-'], '_', $name);
     }
 
     public function resolve(?string $relativePath): ?string

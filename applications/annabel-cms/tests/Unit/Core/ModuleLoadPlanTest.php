@@ -8,6 +8,22 @@ use PHPUnit\Framework\TestCase;
 
 final class ModuleLoadPlanTest extends TestCase
 {
+    public function testSchemaTwoSortsDependencyKeysAndSchemaOneRetainsDeclarationOrder(): void
+    {
+        $providers = [
+            'sample/y' => new ModuleDefinition('sample/y', '1.0.0', '/y'),
+            'sample/z' => new ModuleDefinition('sample/z', '1.0.0', '/z'),
+        ];
+        foreach ([
+            [1, ['sample/z', 'sample/y'], ['sample/z', 'sample/y', 'sample/a']],
+            [2, ['sample/z', 'sample/y'], ['sample/y', 'sample/z', 'sample/a']],
+            [2, ['sample/y', 'sample/z'], ['sample/y', 'sample/z', 'sample/a']],
+        ] as [$schema, $dependencies, $expected]) {
+            $consumer = new ModuleDefinition('sample/a', '1.0.0', '/a', $dependencies, schemaVersion: $schema);
+            self::assertSame($expected, array_keys(ModuleLoadPlan::resolve($providers + ['sample/a' => $consumer])->modules));
+        }
+    }
+
     public function testOrdersVerifiedDependenciesAndExcludesTheAffectedBranches(): void
     {
         $plan = ModuleLoadPlan::resolve([

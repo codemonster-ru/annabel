@@ -37,7 +37,11 @@ final class ModuleLoadPlan
 
             $module = $modules[$id];
             $visiting[$id] = true;
-            foreach ($module->dependencies as $dependency) {
+            $dependencies = $module->dependencies;
+            if ($module->schemaVersion === 2) {
+                sort($dependencies, SORT_STRING);
+            }
+            foreach ($dependencies as $dependency) {
                 $required = $modules[$dependency] ?? null;
                 if ($required === null || ($module->system && !$required->system)
                     || !ModuleManifest::supports($required->version, $module->constraints[$dependency] ?? '*')

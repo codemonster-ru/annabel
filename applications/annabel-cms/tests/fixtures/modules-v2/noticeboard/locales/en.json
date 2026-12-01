@@ -1,0 +1,14 @@
+{
+  "admin.title": "Noticeboard",
+  "settings.enabled": "Show the notice",
+  "settings.heading": "Heading",
+  "settings.message": "Message",
+  "settings.tone": "Tone",
+  "tone.information": "Information",
+  "tone.important": "Important",
+  "settings.contact": "Contact extension (0 disables display)",
+  "public.title": "Visitor notice",
+  "public.empty": "There is no current notice.",
+  "public.contact": "Contact extension",
+  "errors.message": "Enter a message before publishing the notice."
+}

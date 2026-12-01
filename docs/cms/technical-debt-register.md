@@ -20,6 +20,28 @@ D2 before an independent extension release. The
 [hardening contract](security-hardening.md) defines the executable roots
 and cache policy that future lookup and asset work must preserve.
 
+## Stage 8 module ownership
+
+ANN-006 records new table ownership with the S3 pending
+transition. It rejects an unowned physical table before module DDL and
+preserves the claim, data and migration history on uninstall. Optional
+module ownership is checked at the declaration and lifecycle boundary.
+Operator review still covers the actual SQL issued by trusted PHP.
+
+D1 remains open for general migration identity, runner coordination and
+recovery under Stage 9. D2 remains open for the listed built-in schema
+and service relationships. Historical migrations and those built-in owners
+retain their existing scope.
+
+Stage 8 repeated the local D4 and D5 resource checks. The measured HTML
+requests opened one scoped catalogue, opened no static JS, CSS or font
+bodies, and reached 13 source-template opens for Typical, Complex and
+Stress. The five matched legacy and structured routes added zero SELECTs.
+D4 and D5 remain closed for the qualified local profile. The
+[Stage 8 acceptance record](module-acceptance.md#a16-owner-exception)
+preserves the measured HTTP budget failures and the owner's one-time
+exception for the exact local runtime.
+
 ## Stage 3 Vite asset baseline
 
 Linux AArch64, PHP 8.5.13 CLI, one process, one initial resolution and 100

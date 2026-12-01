@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "files": {
+    "notice.css": {
+      "mime": "text/css",
+      "sha256": "c61dc2f1ade270fbd308d084d7c781686b32d253b6ebf6852bb2d8f8579283d8"
+    }
+  },
+  "entries": [
+    {
+      "name": "styles",
+      "file": "notice.css",
+      "kind": "stylesheet",
+      "requires": []
+    }
+  ]
+}

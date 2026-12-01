@@ -179,7 +179,7 @@ final class AssetPublisher
      */
     private function publishModule(ModuleDefinition $module, string $public, array &$files, array &$entries): void
     {
-        if ($module->system || $module->digest === null || !hash_equals($module->digest, ArtifactIntegrity::digest($module->path))) {
+        if ($module->system || $module->digest === null || !hash_equals($module->digest, ArtifactIntegrity::moduleDigest($module->path, $module->schemaVersion))) {
             throw new AssetFailure('asset_owner_invalid ' . $module->name);
         }
         $descriptor = $module->assets['manifest'] ?? null;

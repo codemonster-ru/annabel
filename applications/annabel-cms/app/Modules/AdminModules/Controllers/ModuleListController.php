@@ -72,6 +72,7 @@ class ModuleListController
             $modules[] = [
                 'name' => $name,
                 'version' => $module?->version,
+                'admitted_digest' => $module?->schemaVersion === 2 ? $module->digest : null,
                 'installed_version' => $installed,
                 'dependencies' => $module->dependencies ?? [],
                 'author' => $module?->author,
@@ -126,9 +127,9 @@ class ModuleListController
         return $this->changeState($name, false);
     }
 
-    public function install(string $name): Response
+    public function install(Request $request, string $name): Response
     {
-        return $this->changeInstallation($name, true);
+        return $this->changeInstallation($name, true, $request);
     }
 
     public function uninstall(string $name): Response
@@ -136,9 +137,10 @@ class ModuleListController
         return $this->changeInstallation($name, false);
     }
 
-    public function update(string $name): Response
+    public function update(Request $request, string $name): Response
     {
         $this->assertManagementRequest($name, schema: true);
+        $this->assertArtifactTarget($request, $name);
         try {
             $this->updater->update($name, fn () => $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'update'));
         } catch (\RuntimeException $exception) {
@@ -176,9 +178,12 @@ class ModuleListController
         ]);
     }
 
-    private function changeInstallation(string $name, bool $installed): Response
+    private function changeInstallation(string $name, bool $installed, ?Request $request = null): Response
     {
         $this->assertManagementRequest($name, schema: $installed);
+        if ($request !== null) {
+            $this->assertArtifactTarget($request, $name);
+        }
         try {
             if ($installed) {
                 $this->installer->install($name, fn () => $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'install'));
@@ -222,6 +227,16 @@ class ModuleListController
         if (($schema && config('cms.module_schema_maintenance') !== true) || !$this->modules->hasExclusiveLock()) {
             throw new HttpException(409, 'A module management operation is unavailable.', [
                 'X-Annabel-Error-Code' => 'module_operation_unavailable',
+            ]);
+        }
+    }
+
+    private function assertArtifactTarget(Request $request, string $name): void
+    {
+        $candidate = $this->modules->verified($name);
+        if ($candidate?->schemaVersion === 2 && $request->input('artifact_digest') !== $candidate->digest) {
+            throw new HttpException(409, 'Reload the module inventory before applying this version.', [
+                'X-Annabel-Error-Code' => 'module_artifact_changed',
             ]);
         }
     }

@@ -1,102 +1,102 @@
 {
   "../AdminModules/resources/js/screens/ModuleListScreen.vue": {
-    "file": "ModuleListScreen-D-_C6JBS.js",
+    "file": "ModuleListScreen-qG3Wdfwe.js",
     "name": "ModuleListScreen",
     "src": "../AdminModules/resources/js/screens/ModuleListScreen.vue",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/main.js",
-      "_AppDataTable-BL1yIaLA.js",
-      "_trash-Cus131NI.js"
+      "_AppDataTable-gGZVrTQi.js",
+      "_trash-kW64lWhB.js"
     ],
     "css": [
-      "ModuleListScreen-BACXrWI5.css"
+      "ModuleListScreen-CV8__rI0.css"
     ]
   },
   "../AdminModules/resources/js/screens/SystemUpdateScreen.vue": {
-    "file": "SystemUpdateScreen-Cd8gH2Ke.js",
+    "file": "SystemUpdateScreen-Jhl0zka8.js",
     "name": "SystemUpdateScreen",
     "src": "../AdminModules/resources/js/screens/SystemUpdateScreen.vue",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/main.js",
-      "_AppDataTable-BL1yIaLA.js",
-      "_dateTime-BEha8l14.js"
+      "_AppDataTable-gGZVrTQi.js",
+      "_dateTime-DxVVBY9Y.js"
     ],
     "css": [
       "SystemUpdateScreen-B_yjm-zE.css"
     ]
   },
   "../AdminPages/resources/js/screens/PagesScreen.vue": {
-    "file": "PagesScreen-ChyYqbXU.js",
+    "file": "PagesScreen-Czpzd5CD.js",
     "name": "PagesScreen",
     "src": "../AdminPages/resources/js/screens/PagesScreen.vue",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/main.js",
-      "_componentI18n-C0ltt4ty.js",
-      "_AppFormLayout-Cw6jS_dk.js",
-      "_AppDataTable-BL1yIaLA.js",
-      "_AppDataTableColumnChooser-DuOpDGQy.js",
-      "_trash-Cus131NI.js",
-      "_dateTime-BEha8l14.js"
+      "_componentI18n-DBR9CV0-.js",
+      "_useUnsavedChanges-BpW8R_UC.js",
+      "_AppDataTable-gGZVrTQi.js",
+      "_AppDataTableColumnChooser-DxUAjmjO.js",
+      "_trash-kW64lWhB.js",
+      "_dateTime-DxVVBY9Y.js"
     ],
     "css": [
       "PagesScreen-CzbmsmgJ.css"
     ]
   },
   "../AdminSettings/resources/js/screens/SiteSettingsScreen.vue": {
-    "file": "SiteSettingsScreen-BopUvad5.js",
+    "file": "SiteSettingsScreen-BlQe6cdU.js",
     "name": "SiteSettingsScreen",
     "src": "../AdminSettings/resources/js/screens/SiteSettingsScreen.vue",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/main.js",
-      "_AppFormLayout-Cw6jS_dk.js"
+      "_useUnsavedChanges-BpW8R_UC.js"
     ]
   },
   "../AdminSettings/resources/js/screens/ThemesScreen.vue": {
-    "file": "ThemesScreen-DqQLHdsM.js",
+    "file": "ThemesScreen-B7VTV7BH.js",
     "name": "ThemesScreen",
     "src": "../AdminSettings/resources/js/screens/ThemesScreen.vue",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/main.js",
-      "_componentI18n-C0ltt4ty.js"
+      "_componentI18n-DBR9CV0-.js"
     ],
     "css": [
       "ThemesScreen-CieFNRi4.css"
     ]
   },
   "../AdminUsers/resources/js/screens/RoleListScreen.vue": {
-    "file": "RoleListScreen-CF3HalcZ.js",
+    "file": "RoleListScreen-f70XNk0K.js",
     "name": "RoleListScreen",
     "src": "../AdminUsers/resources/js/screens/RoleListScreen.vue",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/main.js",
-      "_AppFormLayout-Cw6jS_dk.js",
-      "_AppDataTable-BL1yIaLA.js",
-      "_AppDataTableColumnChooser-DuOpDGQy.js",
-      "_trash-Cus131NI.js",
-      "_dateTime-BEha8l14.js"
+      "_useUnsavedChanges-BpW8R_UC.js",
+      "_AppDataTable-gGZVrTQi.js",
+      "_AppDataTableColumnChooser-DxUAjmjO.js",
+      "_trash-kW64lWhB.js",
+      "_dateTime-DxVVBY9Y.js"
     ],
     "css": [
       "RoleListScreen-BozrUfOY.css"
     ]
   },
   "../AdminUsers/resources/js/screens/UserListScreen.vue": {
-    "file": "UserListScreen-D7qJFbYf.js",
+    "file": "UserListScreen-DYBgrJ_y.js",
     "name": "UserListScreen",
     "src": "../AdminUsers/resources/js/screens/UserListScreen.vue",
     "isDynamicEntry": true,
     "imports": [
       "resources/js/main.js",
-      "_AppFormLayout-Cw6jS_dk.js",
-      "_AppDataTable-BL1yIaLA.js",
-      "_AppDataTableColumnChooser-DuOpDGQy.js",
-      "_trash-Cus131NI.js",
-      "_dateTime-BEha8l14.js"
+      "_useUnsavedChanges-BpW8R_UC.js",
+      "_AppDataTable-gGZVrTQi.js",
+      "_AppDataTableColumnChooser-DxUAjmjO.js",
+      "_trash-kW64lWhB.js",
+      "_dateTime-DxVVBY9Y.js"
     ],
     "css": [
       "UserListScreen-BnYPnlkB.css"
@@ -106,8 +106,8 @@
     "file": "AppDataTable-5NUYGknJ.css",
     "src": "_AppDataTable-5NUYGknJ.css"
   },
-  "_AppDataTable-BL1yIaLA.js": {
-    "file": "AppDataTable-BL1yIaLA.js",
+  "_AppDataTable-gGZVrTQi.js": {
+    "file": "AppDataTable-gGZVrTQi.js",
     "name": "AppDataTable",
     "imports": [
       "resources/js/main.js"
@@ -116,37 +116,37 @@
       "AppDataTable-5NUYGknJ.css"
     ]
   },
-  "_AppDataTableColumnChooser-DuOpDGQy.js": {
-    "file": "AppDataTableColumnChooser-DuOpDGQy.js",
+  "_AppDataTableColumnChooser-DxUAjmjO.js": {
+    "file": "AppDataTableColumnChooser-DxUAjmjO.js",
     "name": "AppDataTableColumnChooser",
     "imports": [
       "resources/js/main.js"
     ]
   },
-  "_AppFormLayout-Cw6jS_dk.js": {
-    "file": "AppFormLayout-Cw6jS_dk.js",
-    "name": "AppFormLayout",
-    "imports": [
-      "resources/js/main.js"
-    ]
-  },
-  "_componentI18n-C0ltt4ty.js": {
-    "file": "componentI18n-C0ltt4ty.js",
+  "_componentI18n-DBR9CV0-.js": {
+    "file": "componentI18n-DBR9CV0-.js",
     "name": "componentI18n",
     "imports": [
       "resources/js/main.js"
     ]
   },
-  "_dateTime-BEha8l14.js": {
-    "file": "dateTime-BEha8l14.js",
+  "_dateTime-DxVVBY9Y.js": {
+    "file": "dateTime-DxVVBY9Y.js",
     "name": "dateTime",
     "imports": [
       "resources/js/main.js"
     ]
   },
-  "_trash-Cus131NI.js": {
-    "file": "trash-Cus131NI.js",
+  "_trash-kW64lWhB.js": {
+    "file": "trash-kW64lWhB.js",
     "name": "trash",
+    "imports": [
+      "resources/js/main.js"
+    ]
+  },
+  "_useUnsavedChanges-BpW8R_UC.js": {
+    "file": "useUnsavedChanges-BpW8R_UC.js",
+    "name": "useUnsavedChanges",
     "imports": [
       "resources/js/main.js"
     ]
@@ -156,12 +156,13 @@
     "src": "resources/images/codemonster-icon.svg"
   },
   "resources/js/main.js": {
-    "file": "admin-BHCtZSF8.js",
+    "file": "admin-BG3s80dz.js",
     "name": "main",
     "src": "resources/js/main.js",
     "isEntry": true,
     "dynamicImports": [
       "resources/js/screens/DashboardScreen.vue",
+      "resources/js/screens/ModuleSettingsScreen.vue",
       "../AdminModules/resources/js/screens/ModuleListScreen.vue",
       "../AdminModules/resources/js/screens/SystemUpdateScreen.vue",
       "../AdminPages/resources/js/screens/PagesScreen.vue",
@@ -178,7 +179,7 @@
     ]
   },
   "resources/js/screens/DashboardScreen.vue": {
-    "file": "DashboardScreen-BACjFBJh.js",
+    "file": "DashboardScreen-BzTl5fVm.js",
     "name": "DashboardScreen",
     "src": "resources/js/screens/DashboardScreen.vue",
     "isDynamicEntry": true,
@@ -187,6 +188,19 @@
     ],
     "css": [
       "DashboardScreen-Bne0Jc21.css"
+    ]
+  },
+  "resources/js/screens/ModuleSettingsScreen.vue": {
+    "file": "ModuleSettingsScreen-B68QbcKq.js",
+    "name": "ModuleSettingsScreen",
+    "src": "resources/js/screens/ModuleSettingsScreen.vue",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/main.js",
+      "_useUnsavedChanges-BpW8R_UC.js"
+    ],
+    "css": [
+      "ModuleSettingsScreen-CNphKCRl.css"
     ]
   }
 }

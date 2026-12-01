@@ -125,12 +125,20 @@ class ModuleInstallationRegistry
             $repository = new MigrationRepository($this->connection, (string) config('database.migrations.table', 'migrations'));
             $ran = array_count_values(array_column($repository->getRan(), 'migration'));
             $owners = array_column($this->connection->table('module_migration_owners')->get(), null, 'migration');
+            $tableOwners = array_filter($optional, static fn (ModuleDefinition $module): bool => $module->tables !== [])
+                ? (new ModuleTableClaims($this->connection))->owners() : [];
         } catch (\Exception $error) {
             throw new ModuleBootFailure('module_schema_history_unavailable', previous: $error);
         }
 
         $issues = [];
         foreach ($optional as $name => $module) {
+            foreach ($module->tables as $table) {
+                if (($tableOwners[$table] ?? null) !== $name) {
+                    $issues[$name] = 'installed_table_owner_mismatch';
+                    continue 2;
+                }
+            }
             foreach (glob($module->path . '/' . $module->migrations . '/*.php') ?: [] as $file) {
                 $migration = basename($file, '.php');
                 $owner = $owners[strtolower($migration)] ?? null;

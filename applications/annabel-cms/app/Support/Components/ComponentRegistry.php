@@ -101,6 +101,7 @@ final readonly class ComponentRegistry
                 $owner = $admitted[$row->ownerDigest] ?? null;
                 if ($owner === null || $owner->name !== $row->owner || $owner->version !== $row->ownerVersion
                     || ($owners['module/' . $owner->name]['digest'] ?? $owner->digest) !== $owner->digest
+                    || ($owner->schemaVersion === 2 && !str_starts_with($row->id, explode('/', $owner->name, 2)[0] . '/'))
                 ) {
                     throw new ComponentFailure('component_owner_pin');
                 }

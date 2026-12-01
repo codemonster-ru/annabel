@@ -3,6 +3,8 @@
 namespace Codemonster\Cms\Modules\Core;
 
 use Codemonster\Annabel\Providers\ServiceProvider;
+use Codemonster\Cms\Modules\Core\Contracts\ModuleMessages;
+use Codemonster\Cms\Modules\Core\Contracts\ModulePublicPage;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Psr\Clock\ClockInterface;
 
@@ -21,6 +23,9 @@ class ModuleServiceProvider extends ServiceProvider
             ModuleManager::class,
             fn () => new ModuleManager($this->app(), $operationLock),
         );
+        $this->app()->singleton(ModuleRequestScope::class, ModuleRequestScope::class);
+        $this->app()->bind(ModuleMessages::class, ModuleMessageCatalog::class);
+        $this->app()->bind(ModulePublicPage::class, ModulePublicRenderer::class);
     }
 
     public function boot(bool $systemOnly = false, ?ModuleProfile $profile = null): void

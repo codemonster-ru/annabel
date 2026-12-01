@@ -30,7 +30,7 @@ final class ModuleSchemaTransition
         }
         $plan = $this->modules->schemaPlan($target, $this->installations->snapshot());
         if (!isset($plan->modules[$target->name]) || $target->digest === null
-            || !hash_equals($target->digest, ArtifactIntegrity::digest($target->path))
+            || !hash_equals($target->digest, ArtifactIntegrity::moduleDigest($target->path, $target->schemaVersion))
         ) {
             throw new RuntimeException('module_schema_plan_unavailable');
         }
@@ -45,9 +45,12 @@ final class ModuleSchemaTransition
         }
         try {
             $claims = $this->migrationClaims($target);
+            $tables = new ModuleTableClaims($this->connection);
+            $tableClaims = $tables->preflight($target);
             $authorize();
-            $this->connection->transaction(function () use ($target, $operation, $claims): void {
+            $this->connection->transaction(function () use ($target, $operation, $claims, $tables, $tableClaims): void {
                 $this->installations->beginTransition($target->name, $target->digest, $operation);
+                $tables->record($target, $tableClaims);
                 foreach ($claims as $name => $digest) {
                     $this->connection->table('module_migration_owners')->insert([
                         'migration' => $name, 'module' => $target->name, 'digest' => $digest,
@@ -57,6 +60,7 @@ final class ModuleSchemaTransition
             $loader = ModuleAutoload::register($plan->modules);
             try {
                 $this->migrate($target);
+                $tables->assertPhysical($target);
                 if ($operation === 'install') {
                     $this->seed($target);
                 }
@@ -89,7 +93,11 @@ final class ModuleSchemaTransition
             $key = strtolower($name);
             $hash = hash_file('sha256', $file);
             $owner = $owners[$key] ?? null;
-            if ($hash === false || strlen($name) > 255 || isset($system[$key]) || isset($seen[$key])
+            $validNewName = $module->schemaVersion !== 2 || $owner !== null || preg_match(
+                '/\A[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{6}_' . ModuleDefinition::tableStem($module->name) . '_[a-z][a-z0-9_]*\z/D',
+                $name,
+            ) === 1;
+            if (!$validNewName || $hash === false || strlen($name) > 255 || isset($system[$key]) || isset($seen[$key])
                 || ($owner === null && isset($taken[$key]))
                 || ($owner !== null && ($owner['module'] !== $module->name || $owner['digest'] !== $hash || ($ran[$name] ?? 0) !== 1))
             ) {
@@ -140,7 +148,8 @@ final class ModuleSchemaTransition
         if (config('cms.module_schema_maintenance') !== true || !$this->modules->hasExclusiveLock()
             || !isset($this->modules->schemaPlan($module, $this->installations->snapshot())->modules[$module->name])
             || $record['artifact_digest'] !== null || $record['installed_version'] !== $module->version
-            || $module->digest === null || !hash_equals($module->digest, ArtifactIntegrity::digest($module->path))
+            || $module->schemaVersion !== 1
+            || $module->digest === null || !hash_equals($module->digest, ArtifactIntegrity::moduleDigest($module->path, $module->schemaVersion))
         ) {
             throw new RuntimeException('legacy_adoption_preflight_failed');
         }

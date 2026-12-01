@@ -60,10 +60,7 @@ final class AdmissionCatalog
         foreach ($entries as $digest => $entry) {
             try {
                 $root = ArtifactIntegrity::path($this->root(), 'admitted/' . $digest, true);
-                if (!hash_equals($digest, ArtifactIntegrity::digest($root))) {
-                    throw new RuntimeException('artifact_digest_mismatch');
-                }
-                $module = ModuleManifest::read($root, digest: $digest);
+                $module = ModuleManifest::read($root, digest: $digest, verifyDigest: true);
                 if ($module->name !== $entry['id'] || $module->version !== $entry['version']) {
                     throw new RuntimeException('artifact_identity_mismatch');
                 }
@@ -117,10 +114,7 @@ final class AdmissionCatalog
         }
         $root = $this->root();
         $candidate = ArtifactIntegrity::path($root, 'candidates/' . $candidate, true);
-        if (!hash_equals($expectedDigest, ArtifactIntegrity::digest($candidate))) {
-            throw new RuntimeException('artifact_digest_mismatch');
-        }
-        $module = ModuleManifest::read($candidate, digest: $expectedDigest);
+        $module = ModuleManifest::read($candidate, digest: $expectedDigest, verifyDigest: true);
         foreach (ReleaseCatalog::MODULES as $id) {
             if (strcasecmp($id, $module->name) === 0) {
                 throw new RuntimeException('release_module_id_reserved');
@@ -173,7 +167,7 @@ final class AdmissionCatalog
             }
         }
 
-        if (!hash_equals($expectedDigest, ArtifactIntegrity::digest($target))) {
+        if (!hash_equals($expectedDigest, ArtifactIntegrity::moduleDigest($target, $module->schemaVersion))) {
             throw new RuntimeException('artifact_publication_digest_mismatch');
         }
         ModuleManifest::read($target, digest: $expectedDigest);

@@ -1,0 +1,14 @@
+{
+  "admin.title": "Объявление",
+  "settings.enabled": "Показывать объявление",
+  "settings.heading": "Заголовок",
+  "settings.message": "Текст",
+  "settings.tone": "Важность",
+  "tone.information": "Информация",
+  "tone.important": "Важно",
+  "settings.contact": "Добавочный номер (0 скрывает номер)",
+  "public.title": "Объявление для посетителей",
+  "public.empty": "Сейчас объявлений нет.",
+  "public.contact": "Добавочный номер",
+  "errors.message": "Введите текст перед публикацией объявления."
+}

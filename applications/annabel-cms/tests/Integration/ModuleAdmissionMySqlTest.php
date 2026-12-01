@@ -195,6 +195,64 @@ final class ModuleAdmissionMySqlTest extends TestCase
         $this->server->exec('RENAME TABLE registry_saved TO module_installations');
     }
 
+    public function testSchemaTwoTableOwnershipDependenciesAndReinstall(): void
+    {
+        foreach (['minimal', 'noticeboard', 'noticeboard-reader'] as $handle) {
+            $target = $this->root . '/extensions/candidates/' . $handle;
+            mkdir($target);
+            $this->copyTree(dirname(__DIR__) . '/fixtures/modules-v2/' . $handle, $target);
+            $this->admit($handle);
+        }
+        self::assertSame([], $this->worker('setup')['files']);
+        $this->cli(['bin/setup', 'install', '--accept-license', 'moduleadmin', 'moduleadmin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $this->worker('install', 'example/minimal');
+        $this->worker('enable', 'example/minimal');
+        self::assertSame([], $this->worker('runtime')['files']);
+        $this->worker('install', 'example/notice-reader', expected: 'module_install_unavailable');
+
+        $this->server->exec('CREATE TABLE m_northstar_noticeboard_options (unowned INT) ENGINE=InnoDB');
+        $this->worker('install', 'northstar/noticeboard', expected: 'module_table_ownership_conflict');
+        self::assertSame(0, (int) $this->server->query('SELECT COUNT(*) FROM module_table_owners')->fetchColumn());
+        self::assertSame(0, (int) $this->server->query("SELECT COUNT(*) FROM module_installations WHERE name = 'northstar/noticeboard'")->fetchColumn());
+        $this->server->exec('DROP TABLE m_northstar_noticeboard_options');
+
+        $this->worker('install', 'northstar/noticeboard');
+        $this->worker('install', 'example/notice-reader');
+        $this->worker('enable', 'example/notice-reader', expected: 'module_activation_unavailable');
+        $this->worker('enable', 'northstar/noticeboard');
+        $this->worker('enable', 'example/notice-reader');
+        $this->server->exec("UPDATE m_northstar_noticeboard_options SET enabled = 1, revision = 2, message = 'Preserve this committed notice' WHERE id = 1");
+        $runtime = $this->worker('notice-service');
+        self::assertSame('Preserve this committed notice', $runtime['notice']);
+        self::assertContains('example/notice-reader', $runtime['loaded']);
+        $this->worker('disable', 'northstar/noticeboard', expected: 'module_deactivation_unavailable');
+
+        $update = $this->root . '/extensions/candidates/noticeboard-update';
+        mkdir($update);
+        $fixtures = dirname(__DIR__) . '/fixtures/modules-v2';
+        $this->copyTree($fixtures . '/noticeboard', $update);
+        copy($fixtures . '/noticeboard-update/locales/ru.json', $update . '/locales/ru.json');
+        $manifest = json_decode(file_get_contents($update . '/module.json'), true, flags: JSON_THROW_ON_ERROR);
+        $manifest['version'] = '1.0.1';
+        file_put_contents($update . '/module.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+        $digest = $this->admit('noticeboard-update');
+        $this->worker('update', 'northstar/noticeboard', expected: 'module_update_unavailable');
+        $this->worker('disable', 'example/notice-reader');
+        $this->worker('update', 'northstar/noticeboard');
+        $record = $this->server->query("SELECT installed_version, artifact_digest, is_enabled FROM module_installations WHERE name = 'northstar/noticeboard'")->fetch(PDO::FETCH_ASSOC);
+        self::assertSame('1.0.1', $record['installed_version']);
+        self::assertSame($digest, $record['artifact_digest']);
+        self::assertSame(0, (int) $record['is_enabled']);
+        $this->worker('uninstall', 'northstar/noticeboard', expected: 'module_uninstall_unavailable');
+        $this->worker('uninstall', 'example/notice-reader');
+        $this->worker('uninstall', 'northstar/noticeboard');
+        self::assertSame('northstar/noticeboard', $this->server->query("SELECT module FROM module_table_owners WHERE name = 'm_northstar_noticeboard_options'")->fetchColumn());
+        $this->worker('install', 'northstar/noticeboard');
+        $this->worker('enable', 'northstar/noticeboard');
+        self::assertSame(2, (int) $this->server->query('SELECT revision FROM m_northstar_noticeboard_options WHERE id = 1')->fetchColumn());
+        self::assertSame('Preserve this committed notice', $this->worker('notice-service')['notice']);
+    }
+
     public function testPartialDdlAndConcurrentControlFailClosed(): void
     {
         $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");

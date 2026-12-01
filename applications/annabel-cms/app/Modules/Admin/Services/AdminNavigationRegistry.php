@@ -5,11 +5,15 @@ namespace Codemonster\Cms\Modules\Admin\Services;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\ModuleTranslations;
+use Codemonster\Cms\Support\InterfaceLocale;
 
 class AdminNavigationRegistry
 {
     /** @var array<string, array{id: string, label: string, parent?: string, href?: string, icon?: string, permission?: string, order?: int}>|null */
     private ?array $items = null;
+    /** @var array<string, array{\Codemonster\Cms\Modules\Core\ModuleDefinition, string}> */
+    private array $localized = [];
 
     public function __construct(
         private ModuleManager $modules,
@@ -78,6 +82,10 @@ class AdminNavigationRegistry
                 }
 
                 $items[$id] = $item;
+                $settings = $module->metadata['settings'] ?? null;
+                if (is_array($settings) && $settings['navigation'] === $id) {
+                    $this->localized[$id] = [$module, $settings['navigation_key']];
+                }
 
                 if ($href !== null) {
                     $hrefs[$href] = true;
@@ -218,6 +226,10 @@ class AdminNavigationRegistry
                 'value' => $item['id'],
                 'label' => $item['label'],
             ];
+            if (isset($this->localized[$item['id']])) {
+                [$module, $key] = $this->localized[$item['id']];
+                $entry['label'] = ModuleTranslations::get($module, InterfaceLocale::admin($user?->adminLocale), $key);
+            }
 
             if (isset($item['icon'])) {
                 $entry['leadingIcon'] = $item['icon'];

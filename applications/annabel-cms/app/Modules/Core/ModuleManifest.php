@@ -3,12 +3,16 @@
 namespace Codemonster\Cms\Modules\Core;
 
 use Codemonster\Cms\Modules\Auth\Services\PermissionRegistry;
-
 use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\StrictJson;
+use Composer\InstalledVersions;
 use RuntimeException;
+use stdClass;
 
 final class ModuleManifest
 {
+    public const MODULE_API = 1;
+
     private const VERSION = '(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})';
     private const SEGMENT = '[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*';
 
@@ -38,9 +42,88 @@ final class ModuleManifest
         return true;
     }
 
-    public static function read(string $root, bool $system = false, ?string $digest = null): ModuleDefinition
+    public static function read(
+        string $root,
+        bool $system = false,
+        ?string $digest = null,
+        bool $verifyDigest = false,
+    ): ModuleDefinition {
+        $manifest = self::object($root);
+        $schema = $manifest->schema_version ?? null;
+        if ($schema !== 1 && ($schema !== 2 || $system)) {
+            throw new RuntimeException('invalid_module_metadata');
+        }
+        if ($verifyDigest && ($digest === null || !hash_equals($digest, ArtifactIntegrity::moduleDigest($root, $schema)))) {
+            throw new RuntimeException('artifact_digest_mismatch');
+        }
+        if ($schema === 2) {
+            if (!$verifyDigest) {
+                ArtifactIntegrity::inventory($root, 512, 12, 16 * 1024 * 1024, moduleProfile: true, hashFiles: false);
+            }
+
+            return ModuleManifestV2::read($root, $manifest, $digest);
+        }
+
+        return self::readLegacy($root, self::legacyArray($manifest), $system, $digest);
+    }
+
+    public static function digest(string $root): string
     {
-        $data = self::json(ArtifactIntegrity::path($root, 'module.json'));
+        $schema = self::object($root)->schema_version ?? null;
+        if ($schema !== 1 && $schema !== 2) {
+            throw new RuntimeException('invalid_module_metadata');
+        }
+
+        return ArtifactIntegrity::moduleDigest($root, $schema);
+    }
+
+    public static function compatibilityIssue(
+        ModuleDefinition $module,
+        string $cms,
+        ?string $framework = null,
+        ?string $php = null,
+        int $moduleApi = self::MODULE_API,
+    ): ?string {
+        if ($module->schemaVersion === 1) {
+            return self::supports($cms, $module->compatibility) ? null : 'incompatible_cms';
+        }
+        if ($module->moduleApi !== $moduleApi) {
+            return 'incompatible_module_api';
+        }
+        if (!self::validVersion($cms) || !self::supports($cms, $module->compatibility)) {
+            return 'incompatible_cms';
+        }
+        $framework ??= InstalledVersions::isInstalled('codemonster-ru/annabel')
+            ? InstalledVersions::getPrettyVersion('codemonster-ru/annabel') : null;
+        $framework = ltrim($framework ?? '', 'v');
+        if (!self::validVersion($framework) || !self::supports($framework, $module->frameworkCompatibility ?? '')) {
+            return 'incompatible_framework';
+        }
+        $php ??= PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION;
+
+        return self::validVersion($php) && self::supports($php, $module->phpCompatibility ?? '') ? null : 'incompatible_php';
+    }
+
+    private static function object(string $root): stdClass
+    {
+        return StrictJson::read(ArtifactIntegrity::path($root, 'module.json'), 131072, 19);
+    }
+
+    /**
+     * @param array<mixed>|stdClass $value
+     * @return array<mixed>
+     */
+    private static function legacyArray(array|stdClass $value): array
+    {
+        return array_map(
+            static fn (mixed $item): mixed => is_array($item) || $item instanceof stdClass ? self::legacyArray($item) : $item,
+            (array) $value,
+        );
+    }
+
+    /** @param array<mixed> $data */
+    private static function readLegacy(string $root, array $data, bool $system, ?string $digest): ModuleDefinition
+    {
         $required = ['schema_version', 'type', 'id', 'version', 'requires'];
         $allowed = [...$required, 'compatibility', 'provider', 'routes', 'views', 'migrations', 'seeds', 'assets',
             'author', 'permissions', 'admin', 'namespace', 'source', 'server_routes'];
@@ -150,7 +233,7 @@ final class ModuleManifest
     /** @return array<string, mixed> */
     public static function json(string $path): array
     {
-        return \Codemonster\Cms\Support\StrictJson::read($path, 131072, 19, associative: true);
+        return StrictJson::read($path, 131072, 19, associative: true);
     }
 
     public static function className(string $name): bool

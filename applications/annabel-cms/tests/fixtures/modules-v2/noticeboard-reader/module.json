@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "type": "cms-module",
+  "id": "example/notice-reader",
+  "version": "1.0.0",
+  "module_api": 1,
+  "compatibility": {
+    "cms": ">=1.1.0 <2.0.0",
+    "framework": ">=1.17.1 <1.18.0",
+    "php": ">=8.2.0 <8.6.0"
+  },
+  "requires": {
+    "northstar/noticeboard": ">=1.0.0 <2.0.0"
+  },
+  "namespace": "AnnabelExtension\\Example\\NoticeReader",
+  "source": "src",
+  "views": "views",
+  "server_routes": [
+    {
+      "surface": "public",
+      "method": "GET",
+      "path": "",
+      "name": "example--notice-reader.index",
+      "class": "AnnabelExtension\\Example\\NoticeReader\\ReaderController",
+      "action": "index"
+    }
+  ]
+}

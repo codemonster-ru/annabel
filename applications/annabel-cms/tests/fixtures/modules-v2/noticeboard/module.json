@@ -1,0 +1,102 @@
+{
+  "schema_version": 2,
+  "type": "cms-module",
+  "id": "northstar/noticeboard",
+  "version": "1.0.0",
+  "module_api": 1,
+  "compatibility": {
+    "cms": ">=1.1.0 <2.0.0",
+    "framework": ">=1.17.1 <1.18.0",
+    "php": ">=8.2.0 <8.6.0"
+  },
+  "requires": {
+    "Admin": ">=1.0.0 <2.0.0"
+  },
+  "namespace": "AnnabelExtension\\Northstar\\Noticeboard",
+  "source": "src",
+  "provider": "AnnabelExtension\\Northstar\\Noticeboard\\Provider",
+  "views": "views",
+  "migrations": "database/migrations",
+  "seeds": "database/seeds",
+  "tables": [
+    "m_northstar_noticeboard_options"
+  ],
+  "localization": {
+    "defaultLocale": "en",
+    "catalogues": {
+      "en": "locales/en.json",
+      "ru": "locales/ru.json"
+    }
+  },
+  "assets": {
+    "schema_version": 1,
+    "manifest": "assets/manifest.json"
+  },
+  "permissions": [
+    {
+      "code": "northstar--noticeboard.read",
+      "name": "Read notice settings",
+      "category": "Noticeboard",
+      "delegation": "delegable"
+    },
+    {
+      "code": "northstar--noticeboard.write",
+      "name": "Edit notice settings",
+      "category": "Noticeboard",
+      "delegation": "delegable"
+    }
+  ],
+  "server_routes": [
+    {
+      "surface": "public",
+      "method": "GET",
+      "path": "",
+      "name": "northstar--noticeboard.public",
+      "class": "AnnabelExtension\\Northstar\\Noticeboard\\NoticeController",
+      "action": "index"
+    },
+    {
+      "surface": "admin",
+      "method": "GET",
+      "path": "/admin",
+      "name": "northstar--noticeboard.settings",
+      "permission": "northstar--noticeboard.read"
+    },
+    {
+      "surface": "api",
+      "method": "GET",
+      "path": "/api/settings",
+      "name": "northstar--noticeboard.read",
+      "class": "AnnabelExtension\\Northstar\\Noticeboard\\NoticeController",
+      "action": "read",
+      "permission": "northstar--noticeboard.read"
+    },
+    {
+      "surface": "api",
+      "method": "POST",
+      "path": "/api/settings",
+      "name": "northstar--noticeboard.write",
+      "class": "AnnabelExtension\\Northstar\\Noticeboard\\NoticeController",
+      "action": "write",
+      "permission": "northstar--noticeboard.write"
+    }
+  ],
+  "admin": {
+    "navigation": [
+      {
+        "id": "northstar--noticeboard.settings",
+        "parent": "settings",
+        "label_key": "admin.title",
+        "href": "/extensions/northstar/noticeboard/admin",
+        "permission": "northstar--noticeboard.read"
+      }
+    ],
+    "settings": {
+      "page": "northstar--noticeboard.settings",
+      "read": "northstar--noticeboard.read",
+      "write": "northstar--noticeboard.write",
+      "title_key": "admin.title",
+      "schema": "config/settings.json"
+    }
+  }
+}

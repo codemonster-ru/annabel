@@ -19,9 +19,9 @@ try {
         $cmsProfile = ModuleProfile::Setup;
     } else {
         $cmsInstalledState = (new InstallationState($root . '/storage/app/setup/installed.json'))->data();
-        $cmsProfile = $command === 'runtime' ? ModuleProfile::Runtime : ModuleProfile::Management;
+        $cmsProfile = in_array($command, ['runtime', 'notice-service'], true) ? ModuleProfile::Runtime : ModuleProfile::Management;
     }
-    $cmsOperationLock = new ModuleOperationLock($root, exclusive: !in_array($command, ['runtime', 'setup', 'inventory'], true));
+    $cmsOperationLock = new ModuleOperationLock($root, exclusive: !in_array($command, ['runtime', 'notice-service', 'setup', 'inventory'], true));
     $start = hrtime(true);
     $app = require $root . '/bootstrap/app.php';
     $elapsed = (hrtime(true) - $start) / 1e6;
@@ -45,6 +45,10 @@ try {
             ? $app->getView()->render('example--demo::demo', ['value' => 'S3 reference']) : null,
         'bootstrap_ms' => $elapsed,
         'plan_ms' => $moduleManager->planningNanoseconds() / 1e6,
+        'verification_ms' => is_callable([$moduleManager, 'artifactVerificationNanoseconds'])
+            ? $moduleManager->artifactVerificationNanoseconds() / 1e6 : null,
+        'notice' => $command === 'notice-service'
+            ? $app->make(\AnnabelExtension\Northstar\Noticeboard\NoticeReader::class)->visibleMessage() : null,
     ], JSON_THROW_ON_ERROR), PHP_EOL;
 } catch (Throwable $error) {
     fwrite(STDERR, $error->getMessage() . "\n");

@@ -2,6 +2,8 @@
 
 use Codemonster\Cms\Modules\Admin\Services\RememberCookieResponseFactory;
 use Codemonster\Cms\Modules\Auth\Services\RememberMeService;
+use Codemonster\Cms\Modules\Core\ModuleIncomingRequest;
+use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Support\Components\ComponentTransport;
@@ -26,7 +28,8 @@ if ($transportRejection !== null) {
 
     return;
 }
-$request = Request::capture()->withCookieParams($_COOKIE);
+$moduleRequestOwner = ModuleIncomingRequest::owner($_SERVER);
+$request = $moduleRequestOwner === null ? Request::capture()->withCookieParams($_COOKIE) : ModuleIncomingRequest::head();
 $path = rtrim($request->uri(), '/');
 $setupRequest = $path === '/setup' || str_starts_with($path, '/setup/');
 $accountLinkRequest = in_array($path, [
@@ -115,6 +118,20 @@ try {
     } finally {
         while (ob_get_level() > $level) {
             ob_end_clean();
+        }
+    }
+    if ($moduleRequestOwner !== null) {
+        $module = $app->make(ModuleManager::class)->definitions()[$moduleRequestOwner] ?? null;
+        if ($module?->schemaVersion === 1) {
+            $request = Request::capture()->withCookieParams($_COOKIE);
+        } elseif ($module?->schemaVersion === 2) {
+            $captured = ModuleIncomingRequest::capture($request);
+            if ($captured instanceof Response) {
+                $captured->sendFor($request);
+
+                return;
+            }
+            $request = $captured;
         }
     }
     $app->getContainer()->instance(Request::class, $request);

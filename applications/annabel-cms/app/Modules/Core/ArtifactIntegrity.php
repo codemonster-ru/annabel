@@ -36,9 +36,27 @@ final class ArtifactIntegrity
         return hash('sha256', json_encode(self::inventory($root), JSON_THROW_ON_ERROR));
     }
 
-    /** @return array<string, string> */
-    public static function inventory(string $root, int $maxEntries = 4096, int $maxDepth = PHP_INT_MAX, int $maxBytes = PHP_INT_MAX): array
+    public static function moduleDigest(string $root, int $schemaVersion): string
     {
+        if ($schemaVersion !== 2) {
+            return self::digest($root);
+        }
+
+        return hash('sha256', json_encode(
+            self::inventory($root, 512, 12, 16 * 1024 * 1024, moduleProfile: true),
+            JSON_THROW_ON_ERROR,
+        ));
+    }
+
+    /** @return array<string, string> */
+    public static function inventory(
+        string $root,
+        int $maxEntries = 4096,
+        int $maxDepth = PHP_INT_MAX,
+        int $maxBytes = PHP_INT_MAX,
+        bool $moduleProfile = false,
+        bool $hashFiles = true,
+    ): array {
         clearstatcache(true);
         $root = rtrim($root, '/');
         if (!is_dir($root) || is_link($root) || realpath($root) !== $root) {
@@ -57,6 +75,12 @@ final class ArtifactIntegrity
             ) {
                 throw new RuntimeException('invalid_artifact_tree');
             }
+            if ($moduleProfile && (
+                preg_match('#\A(?:[A-Za-z0-9][A-Za-z0-9_.-]*|\.gitkeep)(?:/(?:[A-Za-z0-9][A-Za-z0-9_.-]*|\.gitkeep))*\z#D', $name) !== 1
+                || preg_match('#(?:\A|/)(?:vendor|node_modules|\.git|\.env(?:\.[^/]*)?|composer\.(?:json|lock))(?:/|\z)#iD', $name)
+            )) {
+                throw new RuntimeException('invalid_module_artifact_entry');
+            }
             $names[$key] = true;
             $path = self::path($root, $name, $entry->isDir());
             if ($entry->isFile()) {
@@ -65,12 +89,23 @@ final class ArtifactIntegrity
                 }
                 $maxBytes -= $entry->getSize();
             }
-            $entries[$name] = $entry->isDir() ? 'dir' : (hash_file('sha256', $path)
-                ?: throw new RuntimeException('unreadable_artifact_entry'));
+            $entries[$name] = $entry->isDir() ? 'dir' : ($moduleProfile || !$hashFiles ? '' : self::fileDigest($path));
+        }
+        if ($moduleProfile && $hashFiles) {
+            foreach ($entries as $name => $value) {
+                if ($value !== 'dir') {
+                    $entries[$name] = self::fileDigest($root . '/' . $name);
+                }
+            }
         }
         ksort($entries, SORT_STRING);
 
         return $entries;
+    }
+
+    private static function fileDigest(string $path): string
+    {
+        return hash_file('sha256', $path) ?: throw new RuntimeException('unreadable_artifact_entry');
     }
 
     private static function linked(string $file): bool

@@ -1,0 +1,49 @@
+{
+  "settings_schema_version": 1,
+  "fields": [
+    {
+      "key": "enabled",
+      "type": "boolean",
+      "label_key": "settings.enabled",
+      "default": false
+    },
+    {
+      "key": "heading",
+      "type": "text",
+      "label_key": "settings.heading",
+      "max_bytes": 120,
+      "default": ""
+    },
+    {
+      "key": "message",
+      "type": "multiline",
+      "label_key": "settings.message",
+      "max_bytes": 320,
+      "default": ""
+    },
+    {
+      "key": "tone",
+      "type": "enum",
+      "label_key": "settings.tone",
+      "options": [
+        {
+          "value": "information",
+          "label_key": "tone.information"
+        },
+        {
+          "value": "important",
+          "label_key": "tone.important"
+        }
+      ],
+      "default": "information"
+    },
+    {
+      "key": "contact_extension",
+      "type": "integer",
+      "label_key": "settings.contact",
+      "min": 0,
+      "max": 9999,
+      "default": 0
+    }
+  ]
+}

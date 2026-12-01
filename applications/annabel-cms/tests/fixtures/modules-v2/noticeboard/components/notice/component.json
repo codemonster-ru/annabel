@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "id": "northstar/notice",
+  "name": "Notice",
+  "version": "1.0.0",
+  "compatibility": {
+    "componentApi": 1,
+    "uiRazor": "2.0.0"
+  },
+  "instanceSchemaVersion": 1,
+  "dataSchema": {
+    "fields": [
+      {
+        "key": "message",
+        "type": "multiline",
+        "labelKey": "field.message",
+        "required": true,
+        "minBytes": 1,
+        "maxBytes": 320
+      }
+    ]
+  },
+  "settingsSchema": {
+    "fields": []
+  },
+  "renderer": {
+    "entry": "component.main",
+    "views": {
+      "component.main": "views/main.razor.php"
+    }
+  },
+  "assets": {
+    "required": [
+      "module/northstar/noticeboard:styles"
+    ]
+  },
+  "localization": {
+    "defaultLocale": "en",
+    "catalogues": {
+      "en": "locales/en.json",
+      "ru": "locales/ru.json"
+    }
+  }
+}

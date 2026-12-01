@@ -117,30 +117,7 @@ This API does not provide a sandbox for trusted PHP.
 Bounded and ordinary rendering use the same generated PHP. They can use
 the same compiled cache, including with OPcache timestamp checks disabled.
 
-## Diagnostics and compiled caches
-
-Razor reports the authored view and source location for compiler failures and
-for PHP errors with an unambiguous generated line. A reported `near` location
-identifies an enclosing template boundary. Some generated code combines
-several source locations. An exception created outside the render may also
-lack a template frame. In those cases Razor reports the boundary or file
-that it can establish. The original exception remains available through
-`getPrevious()`. Keep diagnostic paths and traces in private logs.
-
-Compiled cache format 4 derives the filename from the compiler generation,
-source bytes, canonical source path, and component cache signature. Upgrades
-and source edits create new paths, so OPcache can keep timestamp validation
-disabled. Leave the old private cache intact while earlier workers still use
-it, then retire it with the old release.
-
-## Support and contributing
-
-Read the [contribution guide](https://github.com/codemonster-ru/annabel/blob/main/CONTRIBUTING.md) before proposing a change. Report vulnerabilities through the [security policy](https://github.com/codemonster-ru/annabel/blob/main/SECURITY.md).
-
-Licensed under the [MIT License](./LICENSE).
-
-
-### Explicit source snapshots
+## Explicit source snapshots
 
 Use `RenderScope::run()` around one synchronous page or preview operation
 when it renders the same templates through several calls or engines:
@@ -184,3 +161,27 @@ output limits do not bound that memory. This API is for synchronous
 execution outside PHP Fibers. Starting a scope in a Fiber raises a
 `LogicException`, and ordinary rendering in a Fiber does not use the
 main execution's source scope.
+
+## Diagnostics and compiled caches
+
+Razor reports the authored view and source location for compiler failures and
+for PHP errors with an unambiguous generated line. A reported `near` location
+identifies an enclosing template boundary. Some generated code combines
+several source locations. An exception created outside the render may also
+lack a template frame. In those cases Razor reports the boundary or file
+that it can establish. The original exception remains available through
+`getPrevious()`. Keep diagnostic paths and traces in private logs.
+
+Compiled cache format 4 derives the filename from the compiler generation,
+canonical source path, component cache signature, and source bytes. Scoped
+renders use a separate key format with the snapshot digest in place of
+the source bytes. Both formats verify the compiled marker before reuse.
+Upgrades and source edits create new paths, so OPcache can keep timestamp
+validation disabled. Leave the old private cache intact while earlier workers
+still use it, then retire it with the old release.
+
+## Support and contributing
+
+Read the [contribution guide](https://github.com/codemonster-ru/annabel/blob/main/CONTRIBUTING.md) before proposing a change. Report vulnerabilities through the [security policy](https://github.com/codemonster-ru/annabel/blob/main/SECURITY.md).
+
+Licensed under the [MIT License](./LICENSE).

@@ -1,0 +1,9 @@
+{
+    "component.name": "Features",
+    "field.heading": "Section heading",
+    "field.items": "Features",
+    "field.title": "Title",
+    "field.description": "Description",
+    "field.actionlabel": "Action label",
+    "field.actionurl": "Action URL"
+}

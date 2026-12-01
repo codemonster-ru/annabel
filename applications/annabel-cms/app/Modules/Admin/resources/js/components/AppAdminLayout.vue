@@ -198,7 +198,7 @@ function handleKeydown(event) {
   --app-admin-header-height: 4rem;
   --app-admin-layer-header: 20;
 
-  min-inline-size: 20rem;
+  min-inline-size: 320px;
   container-name: app-admin-layout;
   container-type: inline-size;
   background: var(--cm-color-background-surface-subtle);

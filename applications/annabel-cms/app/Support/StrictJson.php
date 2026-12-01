@@ -33,17 +33,29 @@ final class StrictJson
         }
 
         // JSON decoding alone silently accepts duplicate object keys.
-        if (preg_match_all('/"(?:[^"\\\\]|\\\\.)*"|[{}\[\]:,]/s', $json, $tokens) === false) {
-            throw new RuntimeException('invalid_metadata_json');
-        }
         $stack = [];
-        foreach ($tokens[0] as $index => $token) {
+        $length = strlen($json);
+        for ($offset = 0; $offset < $length; $offset++) {
+            $offset += strcspn($json, '"{}[]', $offset);
+            $token = $json[$offset] ?? null;
             if ($token === '{' || $token === '[') {
                 $stack[] = [];
             } elseif ($token === '}' || $token === ']') {
                 array_pop($stack);
-            } elseif (($tokens[0][$index + 1] ?? null) === ':' && $token[0] === '"') {
-                $key = json_decode($token, true, flags: JSON_THROW_ON_ERROR);
+            } elseif ($token === '"') {
+                $start = $offset++;
+                // The native decoder has already verified that each string terminates.
+                $offset += strcspn($json, '"\\', $offset);
+                while ($json[$offset] === '\\') {
+                    $offset += 2;
+                    $offset += strcspn($json, '"\\', $offset);
+                }
+                $next = $offset + 1;
+                $next += strspn($json, " \t\r\n", $next);
+                if (($json[$next] ?? null) !== ':') {
+                    continue;
+                }
+                $key = json_decode(substr($json, $start, $offset - $start + 1), true, flags: JSON_THROW_ON_ERROR);
                 $level = array_key_last($stack);
                 if (isset($stack[$level][$key])) {
                     throw new RuntimeException('duplicate_metadata_key');

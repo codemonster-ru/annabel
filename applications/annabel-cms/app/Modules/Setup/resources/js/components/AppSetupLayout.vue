@@ -65,7 +65,7 @@ const attrs = useAttrs();
   align-items: center;
   inline-size: 100%;
   min-block-size: 100vh;
-  min-inline-size: 20rem;
+  min-inline-size: 320px;
   background: var(--cm-color-background-surface-subtle);
   color: var(--cm-color-text-primary);
 }

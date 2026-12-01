@@ -1,0 +1,8 @@
+{
+    "component.name": "Призыв к действию",
+    "field.heading": "Заголовок",
+    "field.body": "Текст",
+    "field.label": "Подпись ссылки",
+    "field.url": "Адрес ссылки",
+    "field.emphasis": "Акцент"
+}

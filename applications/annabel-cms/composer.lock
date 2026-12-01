@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "ac25e67c39b85a443581f32aa03c32db",
+    "content-hash": "03a8442c69332bd6ba311be4bf92cbd4",
     "packages": [
         {
             "name": "codemonster-ru/annabel",
@@ -1104,16 +1104,16 @@
         },
         {
             "name": "codemonster-ru/razor",
-            "version": "v2.1.1",
+            "version": "v2.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/codemonster-ru/razor.git",
-                "reference": "a7ef4a8cb7cbdf9963b18a3ce2f2796b03129304"
+                "reference": "06f00f294e275f6a25f00d7d190b40442937cbcf"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/codemonster-ru/razor/zipball/a7ef4a8cb7cbdf9963b18a3ce2f2796b03129304",
-                "reference": "a7ef4a8cb7cbdf9963b18a3ce2f2796b03129304",
+                "url": "https://api.github.com/repos/codemonster-ru/razor/zipball/06f00f294e275f6a25f00d7d190b40442937cbcf",
+                "reference": "06f00f294e275f6a25f00d7d190b40442937cbcf",
                 "shasum": ""
             },
             "require": {
@@ -1127,7 +1127,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "2.1.x-dev"
+                    "dev-main": "2.3.x-dev"
                 }
             },
             "autoload": {
@@ -1163,7 +1163,7 @@
                 "issues": "https://github.com/codemonster-ru/razor/issues",
                 "source": "https://github.com/codemonster-ru/razor"
             },
-            "time": "2026-11-30T08:00:06+00:00"
+            "time": "2026-12-01T02:15:27+00:00"
         },
         {
             "name": "codemonster-ru/router",

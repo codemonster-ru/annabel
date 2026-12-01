@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Support\Themes;
 
 use Codemonster\Cms\Support\Assets\AssetCatalogue;
+use Codemonster\Cms\Support\Assets\AssetCollector;
 use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\Assets\AssetScope;
+use Codemonster\Cms\Support\Components\ComponentOutput;
 use Codemonster\Cms\Support\RuntimeDirectory;
 use Codemonster\Http\Response;
 use Codemonster\Razor\Components\ComponentRegistry;
@@ -27,8 +29,15 @@ final readonly class ThemeRenderer
      * @param array<string,mixed> $theme
      * @param array<string,mixed> $data
      */
-    public function render(AssetCatalogue $catalogue, array $theme, string $entry, array $data, bool $preview = false): string
-    {
+    public function render(
+        AssetCatalogue $catalogue,
+        array $theme,
+        string $entry,
+        array $data,
+        bool $preview = false,
+        ?AssetCollector $collector = null,
+        ?int $maxBytes = null,
+    ): string {
         $base = base_path();
         $root = (new ThemeRegistry($base))->root($theme);
         $locator = new ThemeLocator($root, $theme['views']);
@@ -41,12 +50,15 @@ final readonly class ThemeRenderer
         } catch (RuntimeException $error) {
             throw new ThemeFailure('theme_private_cache_unavailable', previous: $error);
         }
-        $collector = $this->assets->collector(AssetScope::Public, $theme, $catalogue);
+        $collector ??= $this->assets->collector(AssetScope::Public, $theme, $catalogue);
         $collector->require('core/pages:icon');
         $data['assets'] = new ThemeAssets('theme/' . $theme['id'], $collector);
 
         try {
-            return (new RazorEngine($locator, 'razor.php', $cache, $this->components))->render($entry, $data);
+            $engine = new RazorEngine($locator, 'razor.php', $cache, $this->components);
+
+            return $maxBytes === null ? $engine->render($entry, $data)
+                : $engine->renderBounded($entry, ComponentOutput::limits($maxBytes), $data);
         } catch (Throwable $error) {
             $reference = bin2hex(random_bytes(8));
             $status = self::status($error);

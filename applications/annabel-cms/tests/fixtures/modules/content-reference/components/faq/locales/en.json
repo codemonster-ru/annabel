@@ -1,0 +1,7 @@
+{
+    "component.name": "FAQ",
+    "field.items": "Questions and answers",
+    "field.allowmultiple": "Allow several open answers",
+    "field.question": "Question",
+    "field.answer": "Answer"
+}

@@ -48,6 +48,17 @@ final class ThemeContractsTest extends TestCase
         StrictJson::decode('{"schemaVersion": 1, "schemaVersi\u006fn": 1}', 16);
     }
 
+    public function testLongJsonStringsStillAllowExactDuplicateKeyDetection(): void
+    {
+        $plain = str_repeat('x', 98304);
+        $escaped = str_repeat('"\\{}[]:', 12000);
+        $json = json_encode(['plain' => $plain, 'escaped' => $escaped], JSON_THROW_ON_ERROR);
+        self::assertSame($escaped, StrictJson::decode($json, 16)->escaped);
+
+        $this->expectExceptionMessage('duplicate_metadata_key');
+        StrictJson::decode(substr($json, 0, -1) . ', "\u0070lain": null}', 16);
+    }
+
     public function testUnknownThemeSettingsAreRejected(): void
     {
         $theme = ThemeArtifact::prepare(dirname(__DIR__, 3) . '/fixtures/themes/fieldnotes');

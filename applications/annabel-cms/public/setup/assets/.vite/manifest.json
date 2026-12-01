@@ -4,12 +4,12 @@
     "src": "resources/images/setup-brand.svg"
   },
   "resources/js/main.js": {
-    "file": "setup-Bht8NnB1.js",
+    "file": "setup-BevSsNDc.js",
     "name": "main",
     "src": "resources/js/main.js",
     "isEntry": true,
     "css": [
-      "main-DzBcn2T7.css"
+      "main-CaZeNiJv.css"
     ]
   }
 }

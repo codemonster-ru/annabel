@@ -1,6 +1,8 @@
 <script setup>
-import { shallowRef } from 'vue';
-import { t } from '../../../../../resources/js/i18n.js';
+import { nextTick, shallowRef } from 'vue';
+import { boot } from '../../../../../resources/js/boot.js';
+import ComponentEditor from '../components/ComponentEditor.vue';
+import { t } from '../../../../../resources/js/componentI18n.js';
 import { useUnsavedChanges } from '../../../../Admin/resources/js/support/useUnsavedChanges.js';
 import { focusFormError } from '../../../../Admin/resources/js/support/errors.js';
 import { requestAdmin, applyAdminPagination, useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
@@ -67,7 +69,15 @@ const page = ref(emptyPage());
 const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/admin/pages';
 const formMode = computed(() => currentPath === '/admin/pages/create' || /^\/admin\/pages\/\d+\/edit$/.test(currentPath));
 const editId = computed(() => currentPath.match(/^\/admin\/pages\/(\d+)\/edit$/)?.[1] || null);
-const csrfToken = ref('');
+const csrfToken = ref(boot.csrfToken || '');
+const definitions = ref([]);
+const componentOptionsError = ref('');
+const originalContent = ref('');
+const originallyStructured = ref(false);
+const originallyLive = ref(false);
+const previewAvailable = ref(false);
+const previewOpen = ref(false);
+const converting = computed(() => Boolean(editId.value && page.value.content_document && !originallyStructured.value));
 const conflict = ref(false);
 const visibleColumns = ref(columns.map((column) => column.key));
 const preferencesSaving = ref(false);
@@ -134,7 +144,7 @@ async function loadPages() {
     applyAdminPagination(payload, tablePage, pageSize);
     pages.value = Array.isArray(payload.data) ? payload.data : [];
     totalRows.value = Number.isFinite(payload.total) ? payload.total : 0;
-    csrfToken.value = payload.csrf_token || '';
+    csrfToken.value = payload.csrf_token || boot.csrfToken || '';
     if (Array.isArray(payload.visible_columns) && payload.visible_columns.includes('actions')) {
       visibleColumns.value = payload.visible_columns;
     }
@@ -184,13 +194,80 @@ async function loadPage() {
     if (!response.ok) throw new Error(payload.message || t('error.unable_to_load_page'));
 
     page.value = pageFromPayload(payload.page);
+    originalContent.value = page.value.content;
+    originallyStructured.value = page.value.content_mode === 'components-v1';
+    const now = Date.now();
+    originallyLive.value = page.value.is_active
+      && (!page.value.stored_active_from || Date.parse(page.value.stored_active_from) <= now)
+      && (!page.value.stored_active_until || Date.parse(page.value.stored_active_until) >= now);
+    previewOpen.value = false;
     ownerOptions.value = Array.isArray(payload.owner_options) ? payload.owner_options : [];
-    csrfToken.value = payload.csrf_token || '';
+    csrfToken.value = payload.csrf_token || boot.csrfToken || '';
     draft.markSaved();
   } catch (exception) {
     error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_page');
   } finally {
     loading.value = false;
+  }
+}
+
+async function loadComponentOptions() {
+  try {
+    const response = await requestAdmin('/admin/pages/components');
+    if (!response.ok) throw new Error(response.payload.message);
+    definitions.value = response.payload.definitions;
+    previewAvailable.value = response.payload.preview === true;
+  } catch {
+    componentOptionsError.value = t('component.unavailable');
+  }
+}
+
+function startStructured() {
+  if (editing.value) {
+    if (page.value.content !== originalContent.value || new TextEncoder().encode(originalContent.value).length > 98304
+        || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(originalContent.value)) {
+      componentOptionsError.value = t('component.conversion_exact');
+      return;
+    }
+    page.value.content_document = { version: 1, blocks: [{
+      id: window.crypto.randomUUID(),
+      type: 'annabel/plain-text',
+      schemaVersion: 1,
+      data: { text: originalContent.value },
+      settings: {},
+    }] };
+  } else {
+    page.value.content_document = { version: 1, blocks: [] };
+  }
+  componentOptionsError.value = '';
+}
+
+async function previewContent() {
+  if (!previewAvailable.value || !page.value.content_document || !page.value.title || saving.value) return;
+  previewOpen.value = true;
+  await nextTick();
+  const form = document.createElement('form');
+  form.method = 'POST';
+  form.enctype = 'multipart/form-data';
+  form.action = editing.value ? '/admin/pages/content-preview/' + page.value.id : '/admin/pages/content-preview';
+  form.target = 'annabel-content-preview';
+  form.hidden = true;
+  const fields = {
+    _token: csrfToken.value, title: page.value.title, content_document: JSON.stringify(page.value.content_document),
+    ...(editing.value ? { revision: String(page.value.revision) } : {}),
+  };
+  for (const [name, value] of Object.entries(fields)) {
+    const field = document.createElement('input');
+    field.type = 'hidden';
+    field.name = name;
+    field.value = value;
+    form.append(field);
+  }
+  document.body.append(form);
+  try {
+    form.submit();
+  } finally {
+    form.remove();
   }
 }
 
@@ -212,7 +289,7 @@ function backToPages() {
 }
 
 async function savePage() {
-  if (loading.value || saving.value || (editing.value && !page.value.id)) return;
+  if (loading.value || saving.value || page.value.component_error || (editing.value && !page.value.id)) return;
 
   saving.value = true;
   error.value = '';
@@ -227,27 +304,39 @@ async function savePage() {
   body.append('title', page.value.title);
   body.append('meta_title', page.value.meta_title);
   body.append('meta_description', page.value.meta_description);
-  body.append('content', page.value.content);
+  if (page.value.content_document) {
+    body.append('content_document', JSON.stringify(page.value.content_document));
+    if (converting.value) body.append('convert_legacy', '1');
+  } else {
+    body.append('content', page.value.content);
+  }
   body.append('is_active', page.value.is_active ? '1' : '0');
   body.append('sort_order', String(page.value.sort_order ?? 1));
   body.append('active_from', localDateTimeValueToIso(page.value.active_from, page.value.stored_active_from) ?? page.value.active_from);
   body.append('active_until', localDateTimeValueToIso(page.value.active_until, page.value.stored_active_until) ?? page.value.active_until);
   if (canAssignOwner.value) body.append('owner_id', String(page.value.owner_id ?? ''));
 
-  const endpoint = editing.value ? `/admin/pages/data/${page.value.id}` : '/admin/pages/data';
+  const structured = Boolean(page.value.content_document);
+  const collection = structured ? '/admin/pages/structured' : '/admin/pages/data';
+  const endpoint = editing.value ? collection + '/' + page.value.id : collection;
 
   try {
     const response = await requestAdmin(endpoint, {
-      method: 'POST', body,
+      method: 'POST',
+      ...(structured
+        ? { body: JSON.stringify(Object.fromEntries(body)), headers: { 'Content-Type': 'application/json' } }
+        : { body }),
     });
     const payload = response.payload;
 
     if (!response.ok) {
       conflict.value = response.code === 'revision_conflict';
       if (response.status === 422) {
-        errors.value = payload.errors || {};
+        errors.value = Object.fromEntries(Object.entries(payload.errors || {}).map(([field, messages]) => [
+          field, field.startsWith('content_document') ? [t('component.value_error')] : messages,
+        ]));
         activeTab.value = Object.keys(errors.value).some((field) => field.startsWith('meta_')) ? 'seo' : 'general';
-        void focusFormError(document.getElementById('pages-page-form'));
+        void nextTick(() => focusFormError(document.getElementById('pages-page-form')));
       }
       throw new Error(payload.message || t('error.unable_to_save_page'));
     }
@@ -259,6 +348,8 @@ async function savePage() {
     else pages.value[index] = saved;
 
     page.value = saved;
+    originallyStructured.value = saved.content_mode === 'components-v1';
+    originallyLive.value ||= saved.is_active;
     draft.markSaved();
     success.value = payload.message || t('ui.page_saved_successfully');
 
@@ -310,7 +401,15 @@ function reloadPage() {
 }
 
 watch([tablePage, pageSize], loadPages);
-onMounted(() => (formMode.value ? (editId.value ? loadPage() : loadPages()) : loadPages()));
+onMounted(() => {
+  if (!formMode.value) {
+    void loadPages();
+    return;
+  }
+  void loadComponentOptions();
+  if (editId.value) void loadPage();
+  else loading.value = false;
+});
 const dialogTrigger = shallowRef(null);
 </script>
 
@@ -329,7 +428,7 @@ const dialogTrigger = shallowRef(null);
       @confirm="deletePage(deleteCandidate)"
     />
     <Teleport v-if="formMode" to="#admin-page-actions">
-      <CmButton type="submit" form="pages-page-form" :loading="saving" :disabled="loading || deleting || (editing && !page.id)">
+      <CmButton type="submit" form="pages-page-form" :loading="saving" :disabled="loading || deleting || Boolean(page.component_error) || (editing && !page.id)">
         {{ saving ? t('ui.saving') : t('ui.save_page') }}
       </CmButton>
       <CmButton variant="secondary" :disabled="saving || deleting" @click="backToPages">
@@ -425,6 +524,8 @@ const dialogTrigger = shallowRef(null);
 
     <form id="pages-page-form" v-else class="pages-screen__form" novalidate @submit.prevent="savePage">
       <CmCard>
+          <p v-if="originallyLive" role="status">{{ t('component.live_warning') }}</p>
+          <p v-if="page.component_error" role="alert">{{ t('component.unavailable') }} {{ page.component_error.reference }}</p>
           <CmTabs id="page-form-tabs" v-model="activeTab" :items="formTabs" :scroll-controls="false">
             <template #panel="{ activeValue }">
               <AppFormLayout v-if="activeValue === 'general'" mode="responsive" label-width="minmax(14rem, 25%)">
@@ -495,7 +596,7 @@ const dialogTrigger = shallowRef(null);
                   </template>
                 </CmField>
 
-                <CmField :label="t('ui.content')" :error="firstError('content')" required>
+                <CmField v-if="!page.content_document && !page.component_error" :label="t('ui.content')" :error="firstError('content')" required>
                   <template #default="{ controlId, describedBy, invalid }">
                     <CmTextarea
                       :id="controlId"
@@ -540,6 +641,22 @@ const dialogTrigger = shallowRef(null);
             </template>
           </CmTabs>
       </CmCard>
+      <CmCard v-if="activeTab === 'general' && !page.component_error && !loading">
+        <p v-if="componentOptionsError" role="status">{{ componentOptionsError }}</p>
+        <template v-if="page.content_document">
+          <h2>{{ t('component.structured') }}</h2>
+          <p v-if="converting">{{ t('component.conversion_save') }}</p>
+          <ComponentEditor v-else v-model="page.content_document" :definitions="definitions" :errors="errors" :disabled="saving" />
+          <CmButton v-if="previewAvailable" type="button" variant="secondary" :disabled="saving || !page.title" @click="previewContent">
+            {{ t('component.preview') }}
+          </CmButton>
+          <iframe v-if="previewOpen" name="annabel-content-preview" sandbox referrerpolicy="no-referrer"
+            class="pages-screen__preview" :title="t('component.preview')" />
+        </template>
+        <CmButton v-else-if="definitions.length" type="button" variant="secondary" :disabled="saving" @click="startStructured">
+          {{ t(editing ? 'component.convert' : 'component.structured') }}
+        </CmButton>
+      </CmCard>
     </form>
   </div>
 </template>
@@ -547,7 +664,36 @@ const dialogTrigger = shallowRef(null);
 <style scoped>
 .pages-screen {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--cm-space-6);
+  min-width: 0;
+}
+
+.pages-screen__form {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pages-screen__form :deep(button),
+.pages-screen__form :deep(.cm-button__label) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.pages-screen__form :deep(select),
+.pages-screen__form :deep(input),
+.pages-screen__form :deep(textarea) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.pages-screen__preview {
+  display: block;
+  width: 100%;
+  min-height: 24rem;
+  margin-block-start: 1rem;
 }
 
 .pages-screen__owner-select {

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "fields": [
+    {
+      "key": "palette",
+      "type": "enum",
+      "label": "Palette",
+      "labelKey": "settings.palette",
+      "default": "paper",
+      "values": ["paper", "muted"]
+    },
+    {
+      "key": "showAnnouncement",
+      "type": "boolean",
+      "label": "Show announcement",
+      "labelKey": "settings.show-announcement",
+      "default": false
+    },
+    {
+      "key": "announcement",
+      "type": "string",
+      "label": "Announcement",
+      "labelKey": "settings.announcement",
+      "default": "",
+      "maxLength": 120
+    }
+  ]
+}

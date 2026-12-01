@@ -30,3 +30,7 @@ var/
 
 # Local optional extension storage
 /extensions/
+
+# Operator-prepared component deployment metadata
+/component-enrollment.json
+/component-registry.json

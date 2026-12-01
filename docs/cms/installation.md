@@ -359,6 +359,13 @@ Purge any managed shared delivery cache and record the incident. Previously
 issued URLs become unavailable from the origin. Publish and activate a
 verified replacement under maintenance.
 
+## Prepare structured Page components
+
+Use the [Component operations guide](component-operations.md) to prepare
+the release registry against the ready Public asset generation. Run the
+readiness check after installing or upgrading and before reopening traffic.
+Keep the paired Stage 6 release and the Stage 7 live-write recovery evidence.
+
 ## Bind the public theme generation
 
 Follow the [theme operator guide](theme-operations.md) for exact admission,

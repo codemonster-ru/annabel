@@ -1,0 +1,58 @@
+{
+    "schemaVersion": 1,
+    "id": "annabel/code-block",
+    "name": "Code Block",
+    "version": "1.0.0",
+    "compatibility": {
+        "componentApi": 1,
+        "uiRazor": "2.0.0"
+    },
+    "instanceSchemaVersion": 1,
+    "dataSchema": {
+        "fields": [
+            {
+                "key": "code",
+                "type": "multiline",
+                "labelKey": "field.code",
+                "required": true,
+                "maxBytes": 49152
+            },
+            {
+                "key": "language",
+                "type": "enum",
+                "labelKey": "field.language",
+                "values": [
+                    "text",
+                    "php",
+                    "json",
+                    "html",
+                    "css",
+                    "javascript",
+                    "shell"
+                ],
+                "default": "text"
+            }
+        ]
+    },
+    "settingsSchema": {
+        "fields": []
+    },
+    "renderer": {
+        "entry": "component.main",
+        "views": {
+            "component.main": "views/main.razor.php"
+        }
+    },
+    "assets": {
+        "required": [
+            "core/pages:components"
+        ]
+    },
+    "localization": {
+        "defaultLocale": "en",
+        "catalogues": {
+            "en": "locales/en.json",
+            "ru": "locales/ru.json"
+        }
+    }
+}

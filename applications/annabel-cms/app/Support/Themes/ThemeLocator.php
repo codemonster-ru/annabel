@@ -16,6 +16,7 @@ final class ThemeLocator implements LocatorInterface
     {
     }
 
+    /** @param string|list<string> $extensions */
     public function resolve(string $name, string|array $extensions): string
     {
         if (count($this->boundaries) >= 64) {
@@ -27,7 +28,7 @@ final class ThemeLocator implements LocatorInterface
             throw new ThemeFailure('theme_template_undeclared');
         }
 
-        return ThemeArtifact::verify($this->root, $template['path'], $template['sha256']);
+        return ThemeArtifact::verify($this->root, $template['path'], $template['sha256'], template: true);
     }
 
     /** @return list<array{name:string,file:?string}> */

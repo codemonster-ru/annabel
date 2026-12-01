@@ -121,15 +121,20 @@ qualification remains separate. See the [Stage 6 evidence record](theme-acceptan
 
 ## 7. Component System
 
-- **Dependencies.** Stages 4–6 plus the Razor component registry. Use the
-  existing UI Razor implementation for shared components.
-- **Decisions.** Choose block identity and data versioning, editor and public
-  renderer responsibilities, client lifecycle, update of stored block data,
-  and recovery for absent block types.
-- **Done when.** A reference block covers authored data, validation, preview,
-  server rendering, Vanilla initialization and teardown, accessible controls,
-  the intended no-JS behavior, and preserved content after a schema upgrade or
-  component removal. Developer examples match the implemented contract.
+[ANN-005](component-standard.md) is Accepted. Stage 7, D4 and D5 are CLOSED
+for the qualified local profile with published Razor 2.3.0 in the production
+lock. The [acceptance record](component-acceptance.md) retains the original
+performance failures and the owner exception for the accepted runtime.
+Commercial deployment and the expanded manual accessibility profile
+remain open.
+
+- **Dependencies.** Stages 4–6 and the published Razor and CodeMonster UI
+  Razor contracts.
+- **Scope.** Structured Pages, eight built-in types, the independent S3 FAQ,
+  Admin editing, static preview, and reversible schema migration.
+- **Done when.** Published packages and the exact production archive pass
+  the reference scenarios, native/Vanilla interaction, qualified preview,
+  rollback after live writes, and the approved performance budgets.
 
 ## 8. Module System
 

@@ -3,6 +3,7 @@
 namespace Codemonster\Cms\Modules\Core\Services;
 
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Support\Components\ComponentOwnerGuard;
 
 class ModuleActivationManager
 {
@@ -34,6 +35,7 @@ class ModuleActivationManager
             throw new \RuntimeException('module_deactivation_unavailable');
         }
 
+        ComponentOwnerGuard::beforeRemoval($this->modules, $name);
         $this->installations->disable($name);
     }
 

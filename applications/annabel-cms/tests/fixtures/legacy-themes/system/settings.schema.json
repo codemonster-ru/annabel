@@ -1,0 +1,13 @@
+{
+    "schemaVersion": 1,
+    "fields": [
+        {
+            "key": "colorModeDefault",
+            "type": "enum",
+            "label": "Color mode",
+            "labelKey": "settings.color-mode",
+            "values": ["light", "dark", "system"],
+            "default": "system"
+        }
+    ]
+}

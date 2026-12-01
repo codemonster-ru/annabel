@@ -2,12 +2,17 @@
 
 namespace Codemonster\Cms\Modules\Pages\Controllers;
 
+use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Pages\Models\Page;
 use Codemonster\Cms\Modules\Pages\Services\PageResolver;
 use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
 use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\Assets\AssetScope;
+use Codemonster\Cms\Support\Components\ComponentDocument;
+use Codemonster\Cms\Support\Components\ComponentFailure;
+use Codemonster\Cms\Support\Components\ComponentRegistry;
+use Codemonster\Cms\Support\Components\ComponentRenderer;
 use Codemonster\Cms\Support\Themes\ThemeDeployment;
 use Codemonster\Cms\Support\Themes\ThemeFailure;
 use Codemonster\Cms\Support\Themes\ThemeMetadata;
@@ -18,6 +23,7 @@ use Codemonster\Cms\Support\Themes\ThemeTexts;
 use Codemonster\Database\Exceptions\QueryException;
 use Codemonster\Http\Response;
 use Codemonster\Razor\Exceptions\RazorException;
+use Codemonster\Razor\RenderScope;
 use Codemonster\View\View;
 
 class PageController
@@ -52,8 +58,15 @@ class PageController
     public function render(?Page $page, string $surface, ?array $preview = null): Response
     {
         if ($preview === null && !$this->assets->configured()) {
-            return $this->renderLocalDevelopment($page);
+            return $page?->content_document === null ? $this->renderLocalDevelopment($page)
+                : ComponentRenderer::failure(new ComponentFailure('structured_local_generation_required', status: 503), self::PUBLIC_HEADERS, $page->id);
         }
+        return RenderScope::run(fn (): Response => $this->renderInstalled($page, $surface, $preview));
+    }
+
+    /** @param array<string,mixed>|null $preview */
+    private function renderInstalled(?Page $page, string $surface, ?array $preview): Response
+    {
         $headers = $preview === null ? self::PUBLIC_HEADERS : [
             'Cache-Control' => 'private, no-store', 'X-Robots-Tag' => 'noindex, nofollow', 'Referrer-Policy' => 'no-referrer',
             'Content-Security-Policy' => self::PUBLIC_HEADERS['Content-Security-Policy'] . "; frame-ancestors 'none'",
@@ -80,10 +93,27 @@ class PageController
                 'home' => isset($theme['views']['page.home']) ? 'page.home' : 'page.content',
                 default => 'page.content',
             };
+            $collector = null;
+            $content = (object) ['kind' => 'plain-text', 'text' => $page?->content];
+            if ($page?->content_document !== null) {
+                $registry = ComponentRegistry::active(app(ModuleManager::class), $deployment['catalogue']->generation);
+                $document = ComponentDocument::persisted($page->content_document, $page->content, $registry);
+                if (in_array('content.components-v1', $theme['requires'], true)) {
+                    $collector = $this->assets->collector(AssetScope::Public, $theme, $deployment['catalogue']);
+                    $fragment = app(ComponentRenderer::class)->render(
+                        $document,
+                        $registry,
+                        $locale,
+                        $collector,
+                        $preview === null ? 'public' : 'theme-preview',
+                    );
+                    $content = (object) ['kind' => 'components-v1', 'html' => $fragment];
+                }
+            }
             $data = [
                 'site' => (object) ['name' => (string) $site->site_name, 'locale' => $locale, 'homeUrl' => $home],
                 'page' => $page === null ? null : (object) ['title' => $page->title, 'slug' => $page->slug, 'url' => $url,
-                    'content' => (object) ['kind' => 'plain-text', 'text' => $page->content]],
+                    'content' => $content],
                 'meta' => (object) ['title' => $title . ' | ' . $site->site_name, 'canonicalUrl' => $url,
                     'description' => trim((string) $page?->meta_description) === '' ? null : $page->meta_description],
                 'context' => (object) ['surface' => $surface, 'themeId' => $theme['id'], 'isPreview' => $preview !== null],
@@ -92,11 +122,19 @@ class PageController
                 'uiMode' => in_array($settings['colorModeDefault'] ?? null, ['light', 'dark', 'system'], true) ? $settings['colorModeDefault'] : 'system',
             ];
 
-            return new Response(
-                $this->renderer->render($deployment['catalogue'], $theme, $entry, $data, $preview !== null),
-                $page === null ? 404 : 200,
-                $headers,
+            $html = $this->renderer->render(
+                $deployment['catalogue'],
+                $theme,
+                $entry,
+                $data,
+                $preview !== null,
+                $collector,
+                $page?->content_document === null ? null : ComponentDocument::HTML_BYTES,
             );
+
+            return new Response($html, $page === null ? 404 : 200, $headers);
+        } catch (ComponentFailure $error) {
+            return ComponentRenderer::failure($error, $headers, $page?->id);
         } catch (ThemeFailure|ThemeResponseFailure|AssetFailure|QueryException $error) {
             return ThemeRenderer::failure($error, $headers);
         }

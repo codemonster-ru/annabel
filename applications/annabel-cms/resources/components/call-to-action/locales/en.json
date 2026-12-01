@@ -1,0 +1,8 @@
+{
+    "component.name": "Call to Action",
+    "field.heading": "Heading",
+    "field.body": "Body",
+    "field.label": "Link label",
+    "field.url": "Link URL",
+    "field.emphasis": "Emphasis"
+}

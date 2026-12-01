@@ -69,6 +69,14 @@ Pages supplies a public view model after route and publication checks.
 [ANN-004](cms/theme-standard.md) defines the strict Razor lookup and
 activation of exact themes over a prepared ANN-003 generation.
 
+## Structured Page content
+
+Pages stores ordered typed components and their plain-text projection in
+one revision. The [ANN-005 candidate](cms/component-standard.md) defines
+the data-only registry and strict Razor author contract. CMS gathers ANN-003
+requirements before layout freeze and supplies the final fragment to a
+capability-aware theme.
+
 ## Horizontal Scaling
 
 The supported CMS web profile uses private file sessions on one node.

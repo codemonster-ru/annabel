@@ -3,10 +3,17 @@
 namespace Codemonster\Cms\Modules\AdminPages\Controllers;
 
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
+use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Models\User;
+use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
+use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Pages\Models\Page;
+use Codemonster\Cms\Support\Components\ComponentDocument;
+use Codemonster\Cms\Support\Components\ComponentFailure;
+use Codemonster\Cms\Support\Components\ComponentRegistry;
+use Codemonster\Cms\Support\InterfaceLocale;
 use Codemonster\Cms\Support\WriteRevision;
 use Codemonster\DateTime\DateTime;
 use Codemonster\DateTime\InvalidDateTimeException;
@@ -157,7 +164,7 @@ class PageManagementController
         }
 
         return Response::json([
-            'page' => $this->payload($page),
+            'page' => $this->editorPage($page),
             'owner_options' => $this->authorization->allows($user, 'pages.assign_owner', $page)
                 ? $this->ownerOptions()
                 : [],
@@ -214,9 +221,63 @@ class PageManagementController
         return Response::json(['message' => 'Page deleted successfully.']);
     }
 
-    private function save(Request $request, Page $page): Response
+    public function componentOptions(): Response
     {
         $user = $this->users->current();
+        if ($user === null) {
+            return Response::json(['message' => 'Unauthenticated'], 401);
+        }
+        try {
+            $options = ComponentRegistry::active(app(ModuleManager::class))->editor(InterfaceLocale::admin($user->adminLocale));
+        } catch (ComponentFailure $error) {
+            return $this->componentError($error);
+        }
+
+        return Response::json(
+            ['definitions' => $options, 'preview' => config('cms.content_preview_qualified') === true],
+            headers: ['Cache-Control' => 'private, no-store'],
+        );
+    }
+
+    public function storeStructured(Request $request): Response
+    {
+        return $this->writeStructured($request, null);
+    }
+
+    public function updateStructured(Request $request, string $id): Response
+    {
+        return $this->writeStructured($request, $id);
+    }
+
+    private function writeStructured(Request $request, ?string $id): Response
+    {
+        $raw = $request->input('content_document');
+        if (!is_string($raw)) {
+            return $this->componentError(new ComponentFailure('document_required'));
+        }
+
+        return app(AccessTransaction::class)->run(function () use ($request, $id, $raw): Response {
+            $user = $this->users->current(forceRefresh: true);
+            if ($user === null || $this->authorization->denies($user, 'admin.access')) {
+                return Response::json(['message' => 'Forbidden'], 403);
+            }
+            $page = $id === null ? new Page() : Page::find($id);
+            if (!$page instanceof Page) {
+                return Response::json(['message' => 'Page not found.'], 404);
+            }
+            $allowed = $id === null ? $this->authorization->allows($user, 'pages.create')
+                : $this->authorization->allows($user, 'pages.update', $page);
+            if (!$allowed) {
+                return Response::json(['message' => 'Forbidden'], 403);
+            }
+
+            return $this->save($request, $page, $raw, $user);
+        });
+    }
+
+    private function save(Request $request, Page $page, ?string $structured = null, ?AuthenticatedUser $user = null): Response
+    {
+        $user ??= $this->users->current();
         if ($user === null) {
             return Response::json(['message' => 'Unauthenticated'], 401);
         }
@@ -230,13 +291,41 @@ class PageManagementController
             return WriteRevision::conflict();
         }
 
+        if ($structured === null && ($page->content_document !== null || $request->input('content_document') !== null)) {
+            return Response::json(['message' => 'Reload the structured page editor.', 'code' => 'content_mode_conflict'], 409);
+        }
+        $document = null;
+        $projection = null;
+        if ($structured !== null) {
+            try {
+                $registry = ComponentRegistry::active(app(ModuleManager::class));
+                $document = ComponentDocument::validate($structured, $registry);
+                $projection = ComponentDocument::projection($document, $registry);
+                if ($page->content_document !== null) {
+                    $previous = ComponentDocument::persisted($page->content_document, $page->content, $registry);
+                    $types = array_column($previous->blocks, 'type', 'id');
+                    foreach ($document->blocks as $block) {
+                        if (isset($types[$block->id]) && $types[$block->id] !== $block->type) {
+                            throw new ComponentFailure('instance_type_changed', 'content_document.blocks.' . $block->id);
+                        }
+                    }
+                } elseif (!$isNew && ($request->input('convert_legacy') !== '1' || count($document->blocks) !== 1
+                    || $document->blocks[0]->type !== 'annabel/plain-text' || $projection !== $page->content)
+                ) {
+                    throw new ComponentFailure('legacy_conversion_requires_original_text');
+                }
+            } catch (ComponentFailure $error) {
+                return $this->componentError($error);
+            }
+        }
+
         $validated = $this->validator->validateOrFail([
             'slug' => Page::normalizeSlug((string) $request->input('slug')),
             'title' => trim((string) $request->input('title')),
             'sort_order' => $request->input('sort_order'),
             'meta_title' => trim((string) $request->input('meta_title')),
             'meta_description' => trim((string) $request->input('meta_description')),
-            'content' => trim((string) $request->input('content')),
+            'content' => $structured === null ? trim((string) $request->input('content')) : '',
             'active_from' => trim((string) $request->input('active_from')),
             'active_until' => trim((string) $request->input('active_until')),
         ], [
@@ -245,7 +334,7 @@ class PageManagementController
             'sort_order' => 'nullable|integer|min:1|max:1000000',
             'meta_title' => 'nullable|string|max:255',
             'meta_description' => 'nullable|string|max:255',
-            'content' => 'required|string',
+            'content' => $structured === null ? 'required|string' : 'string',
             'active_from' => 'nullable|string',
             'active_until' => 'nullable|string',
         ]);
@@ -317,7 +406,7 @@ class PageManagementController
             'sort_order' => (int) ($validated['sort_order'] ?? 1),
             'meta_title' => $validated['meta_title'] !== '' ? $validated['meta_title'] : null,
             'meta_description' => $validated['meta_description'] !== '' ? $validated['meta_description'] : null,
-            'content' => $validated['content'],
+            'content' => $projection ?? $validated['content'],
             'is_active' => (int) $isActive,
             'active_from' => $activeFrom,
             'active_until' => $activeUntil,
@@ -325,6 +414,9 @@ class PageManagementController
             'updated_by' => $user->id,
         ];
 
+        if ($document !== null) {
+            $attributes['content_document'] = ComponentDocument::encode($document);
+        }
         if ($isNew) {
             $attributes['created_by'] = $user->id;
         }
@@ -353,8 +445,47 @@ class PageManagementController
 
         return Response::json([
             'message' => 'Page saved successfully.',
-            'page' => $this->payload($page),
+            'page' => $this->payload($page) + ($document === null ? [] : ['content_document' => $document]),
         ]);
+    }
+
+    /** @return array<string,mixed> */
+    private function editorPage(Page $page): array
+    {
+        $payload = $this->payload($page);
+        if ($page->content_document === null) {
+            return $payload;
+        }
+        try {
+            $registry = ComponentRegistry::active(app(ModuleManager::class));
+
+            return $payload + ['content_document' => ComponentDocument::persisted($page->content_document, $page->content, $registry)];
+        } catch (ComponentFailure $error) {
+            $reference = $this->componentReference($error);
+            unset($payload['content']);
+
+            return $payload + ['component_error' => ['code' => 'content_unavailable', 'reference' => $reference]];
+        }
+    }
+
+    private function componentError(ComponentFailure $error): Response
+    {
+        if ($error->status === 422) {
+            return Response::json(['message' => 'The document is invalid.', 'code' => $error->getMessage(),
+                'errors' => [$error->field => ['Check this component value.']]], 422);
+        }
+        $reference = $this->componentReference($error);
+
+        return Response::json(['message' => 'Structured content is unavailable.', 'code' => 'content_unavailable',
+            'reference' => $reference], $error->status, ['Cache-Control' => 'private, no-store', 'X-Annabel-Reference' => $reference]);
+    }
+
+    private function componentReference(ComponentFailure $error): string
+    {
+        $reference = bin2hex(random_bytes(8));
+        error_log('Annabel Page authoring ' . $reference . ' ' . $error->getMessage());
+
+        return $reference;
     }
 
     /** @return array<string, mixed> */
@@ -372,6 +503,7 @@ class PageManagementController
             'meta_title' => (string) ($page->meta_title ?? ''),
             'meta_description' => (string) ($page->meta_description ?? ''),
             'content' => (string) $page->content,
+            'content_mode' => $page->content_document === null ? 'plain-text' : 'components-v1',
             'is_active' => (bool) $page->is_active,
             'created_at' => $page->created_at?->format(DATE_ATOM),
             'activated_at' => $page->activated_at?->format(DATE_ATOM),

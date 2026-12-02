@@ -19,6 +19,11 @@ class MigrationRepository
         $this->ensureTableExists();
     }
 
+    public function getConnection(): ConnectionInterface
+    {
+        return $this->connection;
+    }
+
     public function ensureTableExists(): void
     {
         $driver = $this->getDriverName();

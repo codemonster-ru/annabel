@@ -2,6 +2,14 @@
 
 All significant changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Optional executable-step guards for migrations, rollbacks, and seeders,
+  with typed checkpoints before loading files, around execution, and before
+  writing migration history.
+
 ## [2.2.0] - 2026-11-27
 
 ### Changed

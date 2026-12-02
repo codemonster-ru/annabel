@@ -4769,6 +4769,30 @@
                 }
             }
         },
+        "Codemonster\\Database\\ExecutableStepAction": {
+            "package": "codemonster-ru/database",
+            "file": "src/ExecutableStepAction.php",
+            "kind": "enum",
+            "abstract": false,
+            "final": false,
+            "extends": [],
+            "implements": [],
+            "constants": [],
+            "properties": [],
+            "methods": []
+        },
+        "Codemonster\\Database\\ExecutableStepPhase": {
+            "package": "codemonster-ru/database",
+            "file": "src/ExecutableStepPhase.php",
+            "kind": "enum",
+            "abstract": false,
+            "final": false,
+            "extends": [],
+            "implements": [],
+            "constants": [],
+            "properties": [],
+            "methods": []
+        },
         "Codemonster\\Database\\Migrations\\Migration": {
             "package": "codemonster-ru/database",
             "file": "src/Migrations/Migration.php",
@@ -4858,6 +4882,14 @@
                     "abstract": false,
                     "parameters": "",
                     "return": "void"
+                },
+                "getConnection": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "parameters": "",
+                    "return": "ConnectionInterface"
                 }
             }
         },
@@ -4881,7 +4913,7 @@
                     "static": false,
                     "final": false,
                     "abstract": false,
-                    "parameters": "MigrationRepository$param,ConnectionInterface$param,MigrationPathResolver$param,",
+                    "parameters": "MigrationRepository$param,ConnectionInterface$param,MigrationPathResolver$param,?callable$param=null,",
                     "return": ""
                 },
                 "getConnection": {
@@ -7502,7 +7534,7 @@
                     "static": false,
                     "final": false,
                     "abstract": false,
-                    "parameters": "ConnectionInterface$param,SeedPathResolver$param",
+                    "parameters": "ConnectionInterface$param,SeedPathResolver$param,?callable$param=null,",
                     "return": ""
                 },
                 "getSeedFiles": {

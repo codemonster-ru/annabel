@@ -2,7 +2,10 @@
 
 namespace Codemonster\Database\Migrations;
 
+use Closure;
 use Codemonster\Database\Contracts\ConnectionInterface;
+use Codemonster\Database\ExecutableStepAction as StepAction;
+use Codemonster\Database\ExecutableStepPhase as StepPhase;
 
 class Migrator
 {
@@ -12,14 +15,20 @@ class Migrator
 
     protected MigrationPathResolver $paths;
 
+    /** @var (Closure(StepAction, StepPhase, ConnectionInterface, string, string): void)|null */
+    private ?Closure $guard = null;
+
+    /** @param (callable(StepAction, StepPhase, ConnectionInterface, string, string): void)|null $guard */
     public function __construct(
         MigrationRepository $repository,
         ConnectionInterface $connection,
         MigrationPathResolver $paths,
+        ?callable $guard = null,
     ) {
         $this->repository = $repository;
         $this->connection = $connection;
         $this->paths = $paths;
+        $this->guard = $guard === null ? null : Closure::fromCallable($guard);
     }
 
     /**
@@ -45,18 +54,32 @@ class Migrator
 
         $batch = $this->repository->getLastBatchNumber() + 1;
         $executed = [];
+        $action = StepAction::Migrate;
 
         foreach ($pending as $name) {
             $path = $files[$name];
+            $identity = (string) $name;
+            $this->guard?->__invoke($action, StepPhase::BeforeLoad, $this->connection, $identity, $path);
             $instance = $this->resolveMigration($path);
 
-            $this->connection->transaction(function () use ($instance, $name, $batch, &$executed) {
-                $instance->up();
+            $this->connection->transaction(
+                function (?ConnectionInterface $connection = null) use ($action, $instance, $identity, $name, $path, $batch, &$executed) {
+                    $connection ??= $this->connection;
+                    $this->guard?->__invoke($action, StepPhase::BeforeExecute, $connection, $identity, $path);
+                    $instance->up();
+                    $this->guard?->__invoke($action, StepPhase::AfterExecute, $connection, $identity, $path);
+                    $this->guard?->__invoke(
+                        $action,
+                        StepPhase::BeforeHistoryWrite,
+                        $this->repository->getConnection(),
+                        $identity,
+                        $path,
+                    );
+                    $this->repository->log($name, $batch);
 
-                $this->repository->log($name, $batch);
-
-                $executed[] = $name;
-            });
+                    $executed[] = $name;
+                },
+            );
         }
 
         return $executed;
@@ -83,6 +106,7 @@ class Migrator
 
         $files = $this->getMigrationFiles();
         $rolled = [];
+        $action = StepAction::Rollback;
 
         foreach ($migrations as $migration) {
             if (!isset($files[$migration])) {
@@ -90,10 +114,19 @@ class Migrator
             }
 
             $file = $files[$migration];
+            $this->guard?->__invoke($action, StepPhase::BeforeLoad, $this->connection, $migration, $file);
             $instance = $this->resolveMigration($file);
 
+            $this->guard?->__invoke($action, StepPhase::BeforeExecute, $this->connection, $migration, $file);
             $instance->down();
-
+            $this->guard?->__invoke($action, StepPhase::AfterExecute, $this->connection, $migration, $file);
+            $this->guard?->__invoke(
+                $action,
+                StepPhase::BeforeHistoryWrite,
+                $this->repository->getConnection(),
+                $migration,
+                $file,
+            );
             $this->repository->delete($migration);
 
             $rolled[] = $migration;

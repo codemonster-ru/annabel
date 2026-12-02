@@ -61,6 +61,7 @@ class PageController
             return $page?->content_document === null ? $this->renderLocalDevelopment($page)
                 : ComponentRenderer::failure(new ComponentFailure('structured_local_generation_required', status: 503), self::PUBLIC_HEADERS, $page->id);
         }
+
         return RenderScope::run(fn (): Response => $this->renderInstalled($page, $surface, $preview));
     }
 

@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Themes;
 
-use Codemonster\Razor\RenderScope;
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Support\Assets\AssetPublisher;
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\StrictJson;
+use Codemonster\Razor\RenderScope;
 use stdClass;
 
 final class ThemeArtifact

@@ -54,7 +54,6 @@ class ConnectionTest extends TestCase
         $connection = $ref->newInstanceWithoutConstructor();
 
         $prop = $ref->getProperty('pdo');
-        $prop->setAccessible(true);
         $prop->setValue($connection, $pdo);
 
         $connection->select('SELECT * FROM users');
@@ -191,7 +190,6 @@ class ConnectionTest extends TestCase
 
         $ref = new \ReflectionClass($schema);
         $prop = $ref->getProperty('grammar');
-        $prop->setAccessible(true);
 
         $this->assertInstanceOf(SQLiteGrammar::class, $prop->getValue($schema));
     }
@@ -204,7 +202,6 @@ class ConnectionTest extends TestCase
         $connection = $ref->newInstanceWithoutConstructor();
 
         $prop = $ref->getProperty('pdo');
-        $prop->setAccessible(true);
         $prop->setValue($connection, $pdo);
 
         return $connection;

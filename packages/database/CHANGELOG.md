@@ -2,13 +2,26 @@
 
 All significant changes to this project will be documented in this file.
 
-## [Unreleased]
+## [2.3.0] - 2026-12-02
 
 ### Added
 
 - Optional executable-step guards for migrations, rollbacks, and seeders,
   with typed checkpoints before loading files, around execution, and before
   writing migration history.
+
+### Compatibility
+
+- The optional final `guard` argument preserves existing constructor calls,
+  migration ordering, history, and seeder behavior. Projects using Annabel
+  Framework 1.17.1 can [wire the guard into the native commands](https://github.com/codemonster-ru/database/blob/v2.3.0/README.md#wiring-native-annabel-framework-commands).
+- A custom `MigrationRepository` that defines `getConnection()` should use
+  the compatible `ConnectionInterface` return type and expose the connection
+  that writes history.
+- Guard checks apply at runner boundaries. Application code remains responsible
+  for file integrity. History initialization and status queries occur separately.
+  If a guard stops execution after an implicit MySQL DDL commit, reconcile
+  the schema and migration history before retrying.
 
 ### Fixed
 

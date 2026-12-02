@@ -76,6 +76,39 @@ outcome, inspect the actual schema and history before starting a new run.
 Migration repository initialization and status queries remain outside the
 per-file checkpoints.
 
+### Wiring native Annabel Framework commands
+
+In Annabel Framework 1.17.1, wire the guard during application bootstrap.
+Use the connection and migration repository from the container and the path
+resolvers from the database console kernel. Register the native command
+classes with the configured runners so the kernel dispatches to them.
+
+```php
+use Codemonster\Database\Console\Commands\MigrateCommand;
+use Codemonster\Database\Console\Commands\RollbackCommand;
+use Codemonster\Database\Console\Commands\SeedCommand;
+use Codemonster\Database\Console\DatabaseConsoleKernel;
+use Codemonster\Database\Contracts\ConnectionInterface;
+use Codemonster\Database\Migrations\MigrationRepository;
+use Codemonster\Database\Migrations\Migrator;
+use Codemonster\Database\Seeders\SeederRunner;
+
+$kernel = $app->make(DatabaseConsoleKernel::class);
+$connection = $app->make(ConnectionInterface::class);
+$repository = $app->make(MigrationRepository::class);
+$migrator = new Migrator($repository, $connection, $kernel->getPathResolver(), $guard);
+$seeder = new SeederRunner($connection, $kernel->getSeedPathResolver(), $guard);
+
+$registry = $kernel->getRegistry();
+$registry->register(new MigrateCommand($migrator));
+$registry->register(new RollbackCommand($migrator));
+$registry->register(new SeedCommand($seeder));
+```
+
+`$app` is the bootstrapped application and `$guard` is the callback defined
+above. When the application uses a custom history table, wire `StatusCommand`
+with the same migrator so `migrate:status` reads that history as well.
+
 ## Documentation
 
 Standalone package documentation:

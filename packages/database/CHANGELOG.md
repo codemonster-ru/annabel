@@ -10,6 +10,10 @@ All significant changes to this project will be documented in this file.
   with typed checkpoints before loading files, around execution, and before
   writing migration history.
 
+### Fixed
+
+- Remove obsolete test reflection calls that triggered deprecations on PHP 8.5.
+
 ## [2.2.0] - 2026-11-27
 
 ### Changed

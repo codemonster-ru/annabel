@@ -108,7 +108,6 @@ class GrammarResolverTest extends TestCase
 
         $ref = new \ReflectionClass($schema);
         $prop = $ref->getProperty('grammar');
-        $prop->setAccessible(true);
 
         $this->assertInstanceOf(SQLiteGrammar::class, $prop->getValue($schema));
     }

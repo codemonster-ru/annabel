@@ -5,6 +5,7 @@ namespace Codemonster\Cms\Modules\Core;
 use Codemonster\Annabel\Application;
 use Codemonster\Annabel\Contracts\ServiceProviderInterface;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
+use Codemonster\Cms\Support\Lifecycle\DeploymentTransition;
 
 class ModuleManager
 {
@@ -27,6 +28,8 @@ class ModuleManager
     private array $issues = [];
     private ?ModuleLoadPlan $plan = null;
     private ?\Closure $autoload = null;
+    /** @var (\Closure():void)|null */
+    private ?\Closure $managementInventory = null;
     private int $planningNanoseconds = 0;
     private int $artifactVerificationNanoseconds = 0;
 
@@ -65,49 +68,25 @@ class ModuleManager
             $registry->assertReleaseSchema();
             $catalog = new AdmissionCatalog($base);
             $entries = $catalog->entries();
-            $wanted = [];
-            if ($profile === ModuleProfile::Runtime && config('cms.module_schema_maintenance') === true) {
-                throw new ModuleBootFailure('module_maintenance');
-            }
-            if ($profile === ModuleProfile::Runtime) {
+            if ($profile === ModuleProfile::Management) {
+                $this->managementInventory = function () use ($catalog, $entries, $records): void {
+                    $this->verifyAdmitted($catalog, $entries);
+                    $this->discoverManagementInventory($catalog);
+                    $this->issues += $this->eligible($records)->issues;
+                };
+            } else {
+                if (config('cms.module_schema_maintenance') === true) {
+                    throw new ModuleBootFailure('module_maintenance');
+                }
+                $wanted = [];
                 foreach ($records as $id => $record) {
                     if ($record['is_enabled'] && !isset($this->system[$id]) && $record['artifact_digest'] !== null) {
                         $wanted[$record['artifact_digest']] = true;
                     }
                 }
-                $entries = array_intersect_key($entries, $wanted);
-            }
-            if ($entries !== []) {
-                $verificationStarted = hrtime(true);
-                $this->verified = $catalog->verify($entries, $this->issues);
-                $this->artifactVerificationNanoseconds = hrtime(true) - $verificationStarted;
-            }
-            $this->checkOwnership(new ModuleRoutes(router()));
-            if ($profile === ModuleProfile::Management) {
-                $candidates = $catalog->discover($this->issues);
-                foreach ($candidates as $candidate) {
-                    $issue = ModuleManifest::compatibilityIssue($candidate, (string) config('cms.version'));
-                    if ($issue !== null) {
-                        $this->issues[$candidate->name] = $issue;
-                    }
-                    if ($this->isReleaseModule($candidate->name)) {
-                        $this->issues['candidate:' . $candidate->name] = 'release_module_id_reserved';
-                        continue;
-                    }
-                    $this->availableModules[$candidate->name] ??= $candidate;
-                }
-                foreach ($this->verified as $module) {
-                    $current = $this->availableModules[$module->name] ?? null;
-                    if ($current === null || (!$current->system && ($current->digest === null
-                        || version_compare($module->version, $current->version, '>')))) {
-                        $this->availableModules[$module->name] = $module;
-                    }
-                }
-            }
-
-            $eligible = $this->eligible($records);
-            $this->issues += $eligible->issues;
-            if ($profile === ModuleProfile::Runtime) {
+                $this->verifyAdmitted($catalog, array_intersect_key($entries, $wanted));
+                $eligible = $this->eligible($records);
+                $this->issues += $eligible->issues;
                 $selected += $eligible->modules;
                 unset($selected['Setup']);
             }
@@ -150,11 +129,14 @@ class ModuleManager
     /** @return array<string, string> */
     public function issues(): array
     {
+        $this->loadManagementInventory();
+
         return $this->issues + ($this->plan->issues ?? []);
     }
 
     public function verified(string $name, ?string $digest = null): ?ModuleDefinition
     {
+        $this->loadManagementInventory();
         if ($digest !== null) {
             $module = $this->verified[$digest] ?? null;
 
@@ -163,6 +145,16 @@ class ModuleManager
         $module = $this->availableModules[$name] ?? null;
 
         return $module?->digest !== null ? $module : null;
+    }
+
+    /** @return list<ModuleDefinition> */
+    public function admittedVersions(string $name): array
+    {
+        $this->loadManagementInventory();
+        $versions = array_values(array_filter($this->verified, static fn (ModuleDefinition $module): bool => $module->name === $name));
+        usort($versions, static fn (ModuleDefinition $left, ModuleDefinition $right): int => version_compare($right->version, $left->version));
+
+        return $versions;
     }
 
     public function hasExclusiveLock(): bool
@@ -178,6 +170,16 @@ class ModuleManager
     /** @param array<string, array<string, mixed>> $records */
     public function hasInstalledDependent(string $name, array $records, bool $enabledOnly = false): bool
     {
+        return $this->installedDependents($name, $records, $enabledOnly) !== [];
+    }
+
+    /**
+     * @param array<string,array<string,mixed>> $records
+     * @return list<string>
+     */
+    public function installedDependents(string $name, array $records, bool $enabledOnly = false): array
+    {
+        $blocked = [];
         foreach ($records as $id => $record) {
             $digest = $record['artifact_digest'] ?? null;
             if ($id === $name || $this->isReleaseModule($id) || ($enabledOnly && !$record['is_enabled'])) {
@@ -186,20 +188,48 @@ class ModuleManager
             $module = is_string($digest) ? $this->verified($id, $digest) : null;
             if ($module === null || $module->version !== ($record['installed_version'] ?? null)
                 || in_array($name, $module->dependencies, true)) {
-                return true;
+                $blocked[] = $id;
             }
         }
+        sort($blocked, SORT_STRING);
 
-        return false;
+        return $blocked;
     }
 
-    /** @param array<string, array<string, mixed>> $records */
-    public function eligible(array $records, ?string $enable = null): ModuleLoadPlan
+    public function writersClosedFor(): ?string
     {
+        return $this->operationLock?->writersClosedFor();
+    }
+
+    /** @return array{plan:string,checkpoint:string,backup:string}|null */
+    public function recoveryReceipt(string $operationId): ?array
+    {
+        return $this->operationLock?->recovery($operationId);
+    }
+
+    public function stagedTransition(string $digest): ?DeploymentTransition
+    {
+        return $this->operationLock?->stagedTransition($digest);
+    }
+
+    public function boundTransition(string $id, string $plan): ?DeploymentTransition
+    {
+        return $this->operationLock?->boundTransition($id, $plan);
+    }
+
+    /**
+     * The staged owner is a projection for a protected deployment transition.
+     * Its physical schema is checked after installation.
+     *
+     * @param array<string, array<string, mixed>> $records
+     */
+    public function eligible(array $records, ?string $enable = null, ?ModuleDefinition $stagedOwner = null): ModuleLoadPlan
+    {
+        $this->loadManagementInventory();
         $selected = array_diff_key($this->system, ['Setup' => true]);
         $issues = [];
         foreach ($records as $id => $record) {
-            if (isset($this->system[$id]) || (!$record['is_enabled'] && $id !== $enable)) {
+            if (isset($this->system[$id]) || $id === $stagedOwner?->name || (!$record['is_enabled'] && $id !== $enable)) {
                 continue;
             }
             $digest = $record['artifact_digest'] ?? null;
@@ -212,6 +242,9 @@ class ModuleManager
         }
 
         $issues += $this->app->make(ModuleInstallationRegistry::class)->schemaIssues($selected);
+        if ($stagedOwner !== null) {
+            $selected[$stagedOwner->name] = $stagedOwner;
+        }
 
         return ModuleLoadPlan::resolve($selected, $issues);
     }
@@ -243,6 +276,59 @@ class ModuleManager
         $issues = $this->app->make(ModuleInstallationRegistry::class)->schemaIssues(array_diff_key($needed, [$target->name => true]));
 
         return ModuleLoadPlan::resolve($needed, $issues);
+    }
+
+    private function loadManagementInventory(): void
+    {
+        $load = $this->managementInventory;
+        if ($load === null) {
+            return;
+        }
+        // The loader computes initial eligibility using the inventory it just verified.
+        $this->managementInventory = null;
+        try {
+            $load();
+        } catch (\Throwable $error) {
+            $failure = $error instanceof ModuleBootFailure
+                ? $error : new ModuleBootFailure('module_inventory_unavailable', previous: $error);
+            $this->managementInventory = static function () use ($failure): void {
+                throw $failure;
+            };
+            throw $failure;
+        }
+    }
+
+    /** @param array<string, array{id:string, version:string, digest:string}> $entries */
+    private function verifyAdmitted(AdmissionCatalog $catalog, array $entries): void
+    {
+        if ($entries !== []) {
+            $verificationStarted = hrtime(true);
+            $this->verified = $catalog->verify($entries, $this->issues);
+            $this->artifactVerificationNanoseconds = hrtime(true) - $verificationStarted;
+        }
+        $this->checkOwnership(new ModuleRoutes(router()));
+    }
+
+    private function discoverManagementInventory(AdmissionCatalog $catalog): void
+    {
+        foreach ($catalog->discover($this->issues) as $candidate) {
+            $issue = ModuleManifest::compatibilityIssue($candidate, (string) config('cms.version'));
+            if ($issue !== null) {
+                $this->issues[$candidate->name] = $issue;
+            }
+            if ($this->isReleaseModule($candidate->name)) {
+                $this->issues['candidate:' . $candidate->name] = 'release_module_id_reserved';
+                continue;
+            }
+            $this->availableModules[$candidate->name] ??= $candidate;
+        }
+        foreach ($this->verified as $module) {
+            $current = $this->availableModules[$module->name] ?? null;
+            if ($current === null || (!$current->system && ($current->digest === null
+                || version_compare($module->version, $current->version, '>')))) {
+                $this->availableModules[$module->name] = $module;
+            }
+        }
     }
 
     private function checkOwnership(ModuleRoutes $http): void
@@ -365,6 +451,8 @@ class ModuleManager
      */
     public function availableDefinitions(): array
     {
+        $this->loadManagementInventory();
+
         return $this->availableModules;
     }
 

@@ -11,6 +11,7 @@ use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 use Codemonster\Cms\Modules\Core\Services\ModuleSchemaTransition;
 use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Env\Env;
 
 if (PHP_SAPI !== 'cli') {
     exit(1);
@@ -28,7 +29,14 @@ if (!in_array($operation, ['digest', 'admit', 'status', 'adopt-legacy'], true)) 
 
 try {
     $catalog = new AdmissionCatalog($root);
-    $cmsOperationLock = new ModuleOperationLock($root, exclusive: in_array($operation, ['admit', 'adopt-legacy'], true));
+    if (is_file($root . '/.env')) {
+        Env::load($root . '/.env');
+    }
+    $mutates = in_array($operation, ['admit', 'adopt-legacy'], true);
+    $cmsOperationLock = new ModuleOperationLock($root, exclusive: $mutates);
+    if ($mutates) {
+        $cmsOperationLock->requireWritersOpen();
+    }
     if ($operation === 'digest' || $operation === 'admit') {
         if ($argc !== ($operation === 'digest' ? 3 : 4) || !preg_match('/\A[A-Za-z0-9_-]{1,120}\z/D', $argv[2])) {
             throw new ModuleBootFailure('invalid_arguments');

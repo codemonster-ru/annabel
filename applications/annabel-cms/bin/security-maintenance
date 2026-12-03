@@ -7,6 +7,7 @@ use Codemonster\Cms\Modules\Admin\Services\PasswordResetQueue;
 use Codemonster\Cms\Modules\Auth\Services\PasswordResetTokenService;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Env\Env;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Psr\Clock\ClockInterface;
 
@@ -19,7 +20,11 @@ try {
     ini_set('default_socket_timeout', '10');
     $root = dirname(__DIR__);
     require_once $root . '/vendor/autoload.php';
+    if (is_file($root . '/.env')) {
+        Env::load($root . '/.env');
+    }
     $cmsOperationLock = new ModuleOperationLock($root, exclusive: false);
+    $cmsOperationLock->requireWritersOpen();
     $cmsInstalledState = (new InstallationState($root . '/storage/app/setup/installed.json'))->data();
     if (($cmsInstalledState['phase'] ?? null) !== 'installed') {
         exit(1);

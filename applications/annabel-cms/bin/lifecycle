@@ -1,0 +1,204 @@
+#!/usr/bin/env php
+<?php
+
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Cms\Support\Lifecycle\CurrentRollForward;
+use Codemonster\Cms\Support\Lifecycle\DeploymentTransition;
+use Codemonster\Cms\Support\Lifecycle\MatchingRestore;
+use Codemonster\Cms\Support\Lifecycle\OperatorLifecycle;
+use Codemonster\Cms\Support\StrictJson;
+use Codemonster\Env\Env;
+
+if (PHP_SAPI !== 'cli') {
+    exit(1);
+}
+
+ini_set('display_errors', '0');
+ini_set('zend.exception_ignore_args', '1');
+$root = dirname(__DIR__);
+require_once $root . '/vendor/autoload.php';
+
+function privateLifecycleFile(string $file): string
+{
+    $stat = @lstat($file);
+    if ($stat === false || realpath($file) !== $file || ($stat['mode'] & 0170000) !== 0100000
+        || ($stat['mode'] & 0077) !== 0 || $stat['nlink'] !== 1
+    ) {
+        throw new ModuleBootFailure('extension_operator_file_invalid');
+    }
+
+    return $file;
+}
+
+function privateLifecycleBytes(string $file, int $limit): string
+{
+    $bytes = @file_get_contents(privateLifecycleFile($file), length: $limit + 1);
+    if ($bytes === false || strlen($bytes) > $limit) {
+        throw new ModuleBootFailure('extension_operator_file_invalid');
+    }
+
+    return $bytes;
+}
+
+try {
+    $uid = function_exists('posix_geteuid') ? posix_geteuid() : -1;
+    if ($uid !== 0 && $uid !== fileowner($root)) {
+        throw new ModuleBootFailure('extension_operator_required');
+    }
+    if (is_file($root . '/.env')) {
+        Env::load($root . '/.env');
+    }
+    if (env('CMS_EXTENSION_LIFECYCLE_DIR') === null) {
+        throw new ModuleBootFailure('extension_writer_fence_unavailable');
+    }
+    $action = $argv[1] ?? '';
+    $output = [];
+    if ($action === 'fence-close' && $argc === 3) {
+        $lock = new ModuleOperationLock($root, exclusive: true);
+        $lock->closeWriters($argv[2]);
+    } elseif ($action === 'bind-recovery' && $argc === 6) {
+        $lock = new ModuleOperationLock($root, exclusive: true);
+        $digests = [];
+        foreach (array_slice($argv, 4) as $file) {
+            if (realpath($file) !== $file || !is_file($file) || is_link($file)
+                || (fileperms($file) & 0077) !== 0 || !is_readable($file)
+            ) {
+                throw new ModuleBootFailure('extension_recovery_file_invalid');
+            }
+            $digest = hash_file('sha256', $file);
+            if ($digest === false) {
+                throw new ModuleBootFailure('extension_recovery_file_unavailable');
+            }
+            $digests[] = $digest;
+        }
+        $manifest = json_decode(file_get_contents($argv[4], length: 4097), true, 6, JSON_THROW_ON_ERROR);
+        if (!is_array($manifest)
+            || ($manifest['operation'] ?? null) !== $argv[2]
+            || ($manifest['fingerprint'] ?? null) !== $argv[3]
+            || ($manifest['backup_sha256'] ?? null) !== $digests[1]
+            || ($manifest['writers_stopped'] ?? null) !== true
+            || ($manifest['restore_checked'] ?? null) !== true
+        ) {
+            throw new ModuleBootFailure('extension_recovery_manifest_mismatch');
+        }
+        $lock->bindRecovery($argv[2], $argv[3], $digests[0], $digests[1]);
+    } elseif ($action === 'bind-transition' && $argc === 5) {
+        $lock = new ModuleOperationLock($root, exclusive: true);
+        $lock->bindTransition($argv[2], $argv[3], $argv[4]);
+    } elseif ($action === 'quarantine' && $argc === 3) {
+        $lock = new ModuleOperationLock($root, exclusive: true);
+        $lock->quarantine($argv[2]);
+    } elseif (($action === 'stage-transition' && in_array($argc, [3, 4], true))
+        || ($action === 'stage-faq-transition' && in_array($argc, [4, 5], true))
+        || ($action === 'transform-transition-faq' && $argc === 5)
+        || ($action === 'verify-transition-assets' && in_array($argc, [4, 5], true))
+        || (in_array($action, ['reconcile-transition-theme', 'verify-transition-disabled-owner', 'finish', 'abort'], true) && $argc === 4)
+        || ($action === 'finish-transition' && in_array($argc, [5, 6], true))
+        || ($action === 'capture-restore-source' && $argc === 3)
+        || ($action === 'seal-restore-incident' && $argc === 4)
+        || ($action === 'reopen-restored' && in_array($argc, [4, 5], true))
+        || ($action === 'capture-roll-forward' && $argc === 6)
+        || ($action === 'reopen-roll-forward' && in_array($argc, [5, 6], true))
+    ) {
+        $lock = $cmsOperationLock = new ModuleOperationLock($root, exclusive: true);
+        $cmsInstalledState = (new InstallationState($root . '/storage/app/setup/installed.json'))->data();
+        $cmsProfile = ModuleProfile::Management;
+        require $root . '/bootstrap/app.php';
+        $operator = app(OperatorLifecycle::class);
+        if ($action === 'stage-transition') {
+            $output['manifest'] = $operator->stage($lock, privateLifecycleBytes($argv[2], DeploymentTransition::MAX_BYTES), $argv[3] ?? null);
+        } elseif ($action === 'stage-faq-transition') {
+            $output['manifest'] = $operator->stage(
+                $lock,
+                privateLifecycleBytes($argv[2], DeploymentTransition::MAX_BYTES),
+                $argv[4] ?? null,
+                $argv[3],
+            );
+        } elseif ($action === 'capture-restore-source') {
+            app(MatchingRestore::class)->capture($lock, $argv[2]);
+        } elseif ($action === 'reopen-restored') {
+            app(MatchingRestore::class)->reopen(
+                $lock,
+                $argv[2],
+                StrictJson::decode(privateLifecycleBytes($argv[3], 4096), 8, associative: true),
+                $argv[4] ?? null,
+            );
+        } elseif ($action === 'finish' || $action === 'abort') {
+            $readiness = StrictJson::decode(privateLifecycleBytes($argv[3], 4096), 8, associative: true);
+            $operator->resolve($lock, $argv[2], $readiness, abort: $action === 'abort');
+        } else {
+            if (!DeploymentTransition::validOperationId($argv[2]) || preg_match('/\A[1-9][0-9]{0,8}\z/D', $argv[3]) !== 1) {
+                throw new ModuleBootFailure('extension_transition_checkpoint_conflict');
+            }
+            $revision = (int) $argv[3];
+            $currentBackup = null;
+            if ($action === 'capture-roll-forward') {
+                $currentBackup = hash_file('sha256', privateLifecycleFile($argv[5]));
+                if ($currentBackup === false) {
+                    throw new ModuleBootFailure('extension_recovery_file_unavailable');
+                }
+            }
+            match ($action) {
+                'verify-transition-assets' => $operator->verifyAssets($argv[2], $revision, $argv[4] ?? null),
+                'reconcile-transition-theme' => $operator->reconcileTheme($argv[2], $revision),
+                'transform-transition-faq' => $operator->transformFaq($lock, $argv[2], $revision, $argv[4]),
+                'verify-transition-disabled-owner' => $operator->verifyDisabledOwner($argv[2], $revision),
+                'seal-restore-incident' => app(MatchingRestore::class)->seal($lock, $argv[2], $revision),
+                'capture-roll-forward' => app(CurrentRollForward::class)->capture(
+                    $lock,
+                    $argv[2],
+                    $revision,
+                    StrictJson::decode(privateLifecycleBytes($argv[4], 4096), 8, associative: true),
+                    $currentBackup,
+                ),
+                'reopen-roll-forward' => app(CurrentRollForward::class)->reopen(
+                    $lock,
+                    $argv[2],
+                    $revision,
+                    StrictJson::decode(privateLifecycleBytes($argv[4], 4096), 8, associative: true),
+                    $argv[5] ?? null,
+                ),
+                'finish-transition' => $operator->finishTransition(
+                    $lock,
+                    $argv[2],
+                    $revision,
+                    StrictJson::decode(privateLifecycleBytes($argv[4], 4096), 8, associative: true),
+                    $argv[5] ?? null,
+                ),
+            };
+        }
+    } elseif ($action === 'fence-status' && $argc === 2) {
+        $lock = new ModuleOperationLock($root, exclusive: false);
+    } else {
+        fwrite(STDERR, "Usage:\n"
+            . "  php bin/lifecycle fence-status\n"
+            . "  php bin/lifecycle fence-close OPERATION_ID\n"
+            . "  php bin/lifecycle bind-recovery OPERATION_ID PLAN_FINGERPRINT PRIVATE_CHECKPOINT_MANIFEST PRIVATE_BACKUP\n"
+            . "  php bin/lifecycle stage-transition PRIVATE_MANIFEST [CA]\n"
+            . "  php bin/lifecycle stage-faq-transition PRIVATE_MANIFEST SOURCE_RELEASE [CA]\n"
+            . "  php bin/lifecycle bind-transition OPERATION_ID PLAN_FINGERPRINT MANIFEST_DIGEST\n"
+            . "  php bin/lifecycle transform-transition-faq OPERATION_ID REVISION SOURCE_RELEASE\n"
+            . "  php bin/lifecycle verify-transition-assets OPERATION_ID REVISION [CA]\n"
+            . "  php bin/lifecycle reconcile-transition-theme OPERATION_ID REVISION\n"
+            . "  php bin/lifecycle verify-transition-disabled-owner OPERATION_ID REVISION\n"
+            . "  php bin/lifecycle finish-transition OPERATION_ID REVISION PRIVATE_READINESS_RECEIPT [CA]\n"
+            . "  php bin/lifecycle capture-restore-source OPERATION_ID\n"
+            . "  php bin/lifecycle seal-restore-incident OPERATION_ID REVISION\n"
+            . "  php bin/lifecycle reopen-restored OPERATION_ID PRIVATE_READINESS_RECEIPT [CA]\n"
+            . "  php bin/lifecycle capture-roll-forward OPERATION_ID REVISION PRIVATE_CURRENT_CHECKPOINT PRIVATE_CURRENT_BACKUP\n"
+            . "  php bin/lifecycle reopen-roll-forward OPERATION_ID REVISION PRIVATE_READINESS_RECEIPT [CA]\n"
+            . "  php bin/lifecycle finish OPERATION_ID PRIVATE_READINESS_RECEIPT\n"
+            . "  php bin/lifecycle abort OPERATION_ID PRIVATE_READINESS_RECEIPT\n"
+            . "  php bin/lifecycle quarantine OPERATION_ID\n");
+        exit(2);
+    }
+
+    echo json_encode($output + ['closed_for' => $lock->writersClosedFor()], JSON_THROW_ON_ERROR), PHP_EOL;
+} catch (Throwable $error) {
+    $code = $error instanceof ModuleBootFailure ? $error->getMessage() : 'extension_writer_fence_failed';
+    fwrite(STDERR, json_encode(['code' => $code], JSON_THROW_ON_ERROR) . PHP_EOL);
+    exit(1);
+}

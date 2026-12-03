@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'driver' => (string) env('SESSION_DRIVER', 'file'),
+    'driver' => defined('ANNABEL_LIFECYCLE_EPHEMERAL_SESSION') ? 'array' : (string) env('SESSION_DRIVER', 'file'),
     'path' => (string) env('SESSION_PATH', dirname(__DIR__) . '/storage/sessions'),
     'cookie' => [
         'secure' => (bool) env('SESSION_COOKIE_SECURE', true, true),

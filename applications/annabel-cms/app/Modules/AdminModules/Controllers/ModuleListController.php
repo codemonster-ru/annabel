@@ -12,13 +12,17 @@ use Codemonster\Cms\Modules\Core\ModuleManifest;
 use Codemonster\Cms\Modules\Core\Services\ModuleActivationManager;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstaller;
+use Codemonster\Cms\Modules\Core\Services\ModuleTableClaims;
 use Codemonster\Cms\Modules\Core\Services\ModuleUpdater;
+use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\Lifecycle\ExtensionLifecycleCoordinator;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 
 class ModuleListController
 {
     private const DEFAULT_PER_PAGE = 10;
+    private const NO_STORE = ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer'];
 
     /** @var list<int> */
     private const PER_PAGE_OPTIONS = [10, 25, 50];
@@ -49,12 +53,16 @@ class ModuleListController
         }
         $inventory = $this->modules->availableDefinitions();
         $issues = $this->modules->issues();
-        $manageable = $this->users->current()?->superadministrator === true;
+        $actor = $this->users->current();
+        $manageable = $actor?->superadministrator === true;
+        $lifecycle = ExtensionLifecycleCoordinator::configured();
+        $active = $lifecycle && $actor !== null ? app(ExtensionLifecycleCoordinator::class)->activeSummary($actor) : null;
+        $retained = $lifecycle && $manageable ? array_count_values(app(ModuleTableClaims::class)->owners()) : [];
         $pending = array_filter($records, static fn (array $record): bool => ($record['pending_operation'] ?? null) !== null);
-        $mutable = $manageable && $pending === [];
-        $schemaWindow = $mutable && config('cms.module_schema_maintenance') === true;
+        $mutable = $manageable && $pending === [] && $active === null;
+        $schemaWindow = $mutable && ($lifecycle || config('cms.module_schema_maintenance') === true);
 
-        foreach (array_keys($inventory + $records + $issues) as $name) {
+        foreach (array_keys($inventory + $records + $issues + $retained) as $name) {
             if ($this->modules->isReleaseModule($name)) {
                 continue;
             }
@@ -68,6 +76,14 @@ class ModuleListController
             $canInstall = $admitted && $this->installer->canInstall($module, $records);
             if ($issue === null && $admitted && $record === null && !$canInstall) {
                 $issue = 'unavailable_dependency';
+            }
+            $targets = [];
+            if ($lifecycle && $schemaWindow) {
+                foreach ($this->modules->admittedVersions($name) as $candidate) {
+                    if ($this->installer->canInstall($candidate, $records) || $this->updater->canUpdate($candidate, $records, stagedOwnerEnabled: true)) {
+                        $targets[] = ['version' => $candidate->version, 'digest' => $candidate->digest];
+                    }
+                }
             }
             $modules[] = [
                 'name' => $name,
@@ -88,9 +104,11 @@ class ModuleListController
                 'is_enabled' => $record['is_enabled'] ?? false,
                 'can_enable' => $mutable && $this->activation->canEnable($name, $records),
                 'can_disable' => $mutable && $this->activation->canDisable($name, $records),
-                'can_install' => $schemaWindow && $canInstall,
+                'can_install' => $schemaWindow && ($lifecycle ? $record === null && $targets !== [] : $canInstall),
                 'can_uninstall' => $mutable && $this->installer->canUninstall($name, $records),
-                'can_update' => $schemaWindow && $admitted && $this->updater->canUpdate($module, $records),
+                'can_update' => $schemaWindow && ($lifecycle ? $record !== null && $targets !== [] : $admitted && $this->updater->canUpdate($module, $records)),
+                'targets' => $targets,
+                'retained_data' => $record === null && isset($retained[$name]),
             ];
         }
 
@@ -114,35 +132,97 @@ class ModuleListController
             'current_page' => $page,
             'per_page' => $perPage,
             'csrf_token' => csrf_token(),
-        ]);
+            'lifecycle' => $lifecycle,
+            'operation' => $active,
+        ], 200, self::NO_STORE);
+    }
+
+    public function operationPreview(Request $request, string $name): Response
+    {
+        $action = $request->query('action');
+        $digest = $request->query('artifact_digest');
+        $transition = $request->query('transition');
+        if (!is_string($action) || ($digest !== null && !is_string($digest))
+            || ($transition !== null && !AssetRules::validDigest($transition))
+        ) {
+            throw new HttpException(422, 'Invalid extension operation.', self::NO_STORE);
+        }
+
+        return Response::json(
+            app(ExtensionLifecycleCoordinator::class)->previewModule($this->actor(), $name, $action, $digest, $transition),
+            200,
+            self::NO_STORE,
+        );
+    }
+
+    public function operationStatus(string $operation): Response
+    {
+        return Response::json(app(ExtensionLifecycleCoordinator::class)->status($this->actor(), $operation), 200, self::NO_STORE);
     }
 
     public function enable(Request $request, string $name): Response
     {
-        return $this->changeState($name, true, $request->input('restore_permissions') === '1');
+        $restore = $request->input('restore_permissions') === '1';
+
+        return ExtensionLifecycleCoordinator::configured() ? $this->applyShort($request, $name, 'enable', $restore)
+            : $this->changeState($name, true, $restore);
     }
 
-    public function disable(string $name): Response
+    public function enableTransition(Request $request, string $name): Response
     {
-        return $this->changeState($name, false);
+        $this->assertManagementRequest($name);
+        $operation = $request->input('operation_id');
+        $revision = $request->input('revision');
+        if (!is_string($operation) || !preg_match('/\A[a-f0-9]{32}\z/D', $operation)
+            || !is_string($revision) || !preg_match('/\A[1-9][0-9]{0,8}\z/D', $revision)
+        ) {
+            throw new HttpException(422, 'Invalid extension operation.', self::NO_STORE);
+        }
+
+        return Response::json(
+            app(ExtensionLifecycleCoordinator::class)->enableTransition(
+                $this->actor(),
+                $name,
+                $operation,
+                (int) $revision,
+                $request->input('restore_permissions') === '1',
+            ),
+            200,
+            self::NO_STORE,
+        );
+    }
+
+    public function disable(Request $request, string $name): Response
+    {
+        return ExtensionLifecycleCoordinator::configured() ? $this->applyShort($request, $name, 'disable')
+            : $this->changeState($name, false);
     }
 
     public function install(Request $request, string $name): Response
     {
+        if (ExtensionLifecycleCoordinator::configured()) {
+            return $this->applySchema($request, $name, 'install');
+        }
+
         return $this->changeInstallation($name, true, $request);
     }
 
-    public function uninstall(string $name): Response
+    public function uninstall(Request $request, string $name): Response
     {
-        return $this->changeInstallation($name, false);
+        return ExtensionLifecycleCoordinator::configured() ? $this->applyShort($request, $name, 'uninstall')
+            : $this->changeInstallation($name, false);
     }
 
     public function update(Request $request, string $name): Response
     {
+        if (ExtensionLifecycleCoordinator::configured()) {
+            return $this->applySchema($request, $name, 'update');
+        }
         $this->assertManagementRequest($name, schema: true);
-        $this->assertArtifactTarget($request, $name);
+        $digest = $this->artifactTarget($request, $name);
         try {
-            $this->updater->update($name, fn () => $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'update'));
+            $this->updater->update($name, fn ($target, $connection, $prepare) => $this->access
+                ->authorizeModuleSchemaChange($this->actor(), $target, 'update', $connection, $prepare), $digest);
         } catch (\RuntimeException $exception) {
             if ($exception instanceof HttpException) {
                 throw $exception;
@@ -152,6 +232,41 @@ class ModuleListController
         }
 
         return Response::json(['message' => 'Module updated successfully.']);
+    }
+
+    private function applyShort(Request $request, string $name, string $action, bool $restore = false): Response
+    {
+        $this->assertManagementRequest($name);
+        $token = $request->input('confirmation');
+        if (!is_string($token)) {
+            throw new HttpException(409, 'Confirm the operation preview before continuing.', self::NO_STORE + [
+                'X-Annabel-Error-Code' => 'extension_plan_required',
+            ]);
+        }
+
+        return Response::json(
+            app(ExtensionLifecycleCoordinator::class)->applyModule($this->actor(), $name, $action, $restore, $token),
+            200,
+            self::NO_STORE,
+        );
+    }
+
+    private function applySchema(Request $request, string $name, string $action): Response
+    {
+        $this->assertManagementRequest($name);
+        $confirmation = $request->input('confirmation');
+        $digest = $request->input('artifact_digest');
+        if (!is_string($confirmation) || !is_string($digest)) {
+            throw new HttpException(409, 'Confirm the operation preview before continuing.', self::NO_STORE + [
+                'X-Annabel-Error-Code' => 'extension_plan_required',
+            ]);
+        }
+
+        return Response::json(
+            app(ExtensionLifecycleCoordinator::class)->applySchema($this->actor(), $name, $action, $digest, $confirmation),
+            202,
+            self::NO_STORE,
+        );
     }
 
     private function changeState(string $name, bool $enabled, bool $restoreGrants = false): Response
@@ -181,12 +296,11 @@ class ModuleListController
     private function changeInstallation(string $name, bool $installed, ?Request $request = null): Response
     {
         $this->assertManagementRequest($name, schema: $installed);
-        if ($request !== null) {
-            $this->assertArtifactTarget($request, $name);
-        }
+        $digest = $request === null ? null : $this->artifactTarget($request, $name);
         try {
             if ($installed) {
-                $this->installer->install($name, fn () => $this->access->authorizeModuleSchemaChange($this->actor(), $name, 'install'));
+                $this->installer->install($name, fn ($target, $connection, $prepare) => $this->access
+                    ->authorizeModuleSchemaChange($this->actor(), $target, 'install', $connection, $prepare), $digest);
             } else {
                 $this->access->changeModuleState(
                     $this->actor(),
@@ -231,14 +345,18 @@ class ModuleListController
         }
     }
 
-    private function assertArtifactTarget(Request $request, string $name): void
+    private function artifactTarget(Request $request, string $name): ?string
     {
-        $candidate = $this->modules->verified($name);
-        if ($candidate?->schemaVersion === 2 && $request->input('artifact_digest') !== $candidate->digest) {
+        $digest = $request->input('artifact_digest');
+        $candidate = $digest === null ? $this->modules->verified($name)
+            : (is_string($digest) ? $this->modules->verified($name, $digest) : null);
+        if ($candidate === null || ($digest === null && $candidate->schemaVersion === 2)) {
             throw new HttpException(409, 'Reload the module inventory before applying this version.', [
                 'X-Annabel-Error-Code' => 'module_artifact_changed',
             ]);
         }
+
+        return $candidate->digest;
     }
 
     private function actor(): AuthenticatedUser

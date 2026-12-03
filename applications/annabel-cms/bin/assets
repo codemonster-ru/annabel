@@ -5,11 +5,15 @@ declare(strict_types=1);
 
 use Codemonster\Cms\Modules\Core\AdmissionCatalog;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
-use Codemonster\Cms\Support\Themes\ThemeRegistry;
+use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetPublisher;
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\Assets\AssetStore;
+use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Cms\Support\Lifecycle\OperationJournal;
+use Codemonster\Cms\Support\Themes\ThemeRegistry;
+use Codemonster\Env\Env;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -35,8 +39,14 @@ try {
     $generation = $argv[3] ?? '';
     $argument = $argv[4] ?? null;
     $release = dirname(__DIR__);
+    if (is_file($release . '/.env')) {
+        Env::load($release . '/.env');
+    }
     if (in_array($operation, ['publish', 'check', 'activate', 'restore', 'retire', 'withdraw'], true)) {
         $cmsOperationLock = new ModuleOperationLock($release, exclusive: true);
+        if ($operation !== 'withdraw') {
+            $cmsOperationLock->requireWritersOpen();
+        }
     }
     switch ($operation) {
         case 'publish':
@@ -71,14 +81,36 @@ try {
             echo $generation, PHP_EOL;
             break;
         case 'retire':
+            $deployed = null;
+            if (env('CMS_EXTENSION_LIFECYCLE_DIR') !== null) {
+                $deployed = env('CMS_ASSET_GENERATION');
+                if (env('CMS_ASSET_STORE') !== $root || !AssetRules::validDigest($deployed)) {
+                    throw new AssetFailure('asset_retire_deployment_pin_unavailable');
+                }
+                $cmsInstalledState = (new InstallationState($release . '/storage/app/setup/installed.json'))->data();
+                if (($cmsInstalledState['phase'] ?? null) !== 'installed' || ($cmsInstalledState['legacy'] ?? false)) {
+                    throw new AssetFailure('asset_retire_deployment_pin_unavailable');
+                }
+                $cmsProfile = ModuleProfile::Management;
+                require $release . '/bootstrap/app.php';
+                if (app(OperationJournal::class)->active($cmsInstalledState['id']) !== null) {
+                    throw new AssetFailure('asset_retire_recovery_active');
+                }
+            }
             $maximum = max(
                 assetProfileValue('CMS_ASSET_RETENTION_SECONDS', 30 * 86400),
                 assetProfileValue('CMS_ASSET_ROLLBACK_SECONDS', 30 * 86400),
                 assetProfileValue('CMS_ASSET_LIVE_TAB_SECONDS', 7 * 86400),
                 assetProfileValue('CMS_ASSET_HTML_TTL_SECONDS', 0) + assetProfileValue('CMS_ASSET_HTML_STALE_SECONDS', 0),
             );
-            $result = $store->retire($generation, $argument, ($argv[5] ?? null) === '--apply', $maximum,
-                max(1, assetProfileValue('CMS_ASSET_MIN_GENERATIONS', 2)));
+            $result = $store->retire(
+                $generation,
+                $argument,
+                ($argv[5] ?? null) === '--apply',
+                $maximum,
+                max(1, assetProfileValue('CMS_ASSET_MIN_GENERATIONS', 2)),
+                $deployed,
+            );
             echo AssetRules::encode($result), PHP_EOL;
             exit(($argv[5] ?? null) === '--apply' && !$result['retired'] ? 3 : 0);
         case 'withdraw':

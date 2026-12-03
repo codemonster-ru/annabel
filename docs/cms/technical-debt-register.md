@@ -8,7 +8,7 @@ sequencing applies when the corresponding feature enters scope. Security work is
 
 | ID | Severity | Debt and impact | Dependencies and closure evidence |
 | --- | --- | --- | --- |
-| **D1** | High | S3 adds pre-DDL optional migration ownership and a pending transition fence. Local MySQL acceptance covered partial DDL, concurrent lifecycle operations and retention of migration history through upgrades. | Setup and Framework still have separate migration runners. Agree a general migration identity, ownership and lifecycle policy in stage 9. [S3 schema and recovery](module-admission.md#schema-and-recovery) |
+| **D1** | High | The supported CMS schema writers share an installation fence, an advisory lock, and checks on the actual MySQL session. Optional claims and transition state are committed before DDL. | The published Database guard covers runner boundaries for trusted files. Recovery B handles ambiguous outcomes outside those boundaries. [S3 schema and recovery](module-admission.md#schema-and-recovery) |
 | **D2** | Medium | Pages owns the base `pages` schema and its revision. AdminPages owns the page ownership audit columns and the migration for `admin_table_preferences`, used by Pages, Users, and Roles. Settings owns `site_settings` and its revision, consumed by AdminSettings and the public Pages controller. Setup consumes the Admin asset manager and Auth administrator creator. Preferences, pagination, and date handling still repeat across server controllers. [Page audit columns](../../applications/annabel-cms/app/Modules/AdminPages/database/migrations/2026_08_05_000004_add_page_ownership_audit.php) · [Preferences migration](../../applications/annabel-cms/app/Modules/AdminPages/database/migrations/2026_07_26_000001_create_admin_table_preferences_table.php) · [Setup installer](../../applications/annabel-cms/app/Modules/Setup/Services/CmsInstaller.php) | Agree schema and ownership before moving migrations or extracting shared services. Coordinate legacy history with D1 and shared date handling with D3. Close when declared modules boot in the supported combinations and old rows and preferences survive upgrade. |
 | **D3** | Medium | Process time and injected PSR Clock coexist in page visibility, scheduled role activity, and module timestamps. Stage 3 account email uses PSR Clock for issuance and expiry and stores verification in UTC. Admin date inputs have UTC round-trip and DST tests. [Page visibility](../../applications/annabel-cms/app/Modules/Pages/Models/Page.php#L61-L75) · [User activity](../../applications/annabel-cms/app/Modules/Auth/Models/User.php#L213-L250) · [Account email](../../applications/annabel-cms/app/Modules/Auth/Services/AccountEmail.php) | Agree the time source and existing UTC storage semantics before consolidating date handling in D2. Close with deterministic tests at activation, expiry, and persistence boundaries. |
 | **D4** | Medium | The Stage 5 catalogue replaces request-time bundle validation with one protected metadata read and generation-keyed validation, while preserving the Setup isolation boundary. | **Closed for the qualified local profile on 2026-11-30.** Stage 5 passed its approved phase budgets. Stage 6 passed its final local phase budgets and retained the metadata, static resource and Setup boundaries. [Stage 5 decision](asset-management-acceptance.md#budget-decision) · [Stage 6 decision](theme-acceptance.md#final-owner-decision-and-evaluation) |
@@ -41,6 +41,41 @@ D4 and D5 remain closed for the qualified local profile. The
 [Stage 8 acceptance record](module-acceptance.md#a16-owner-exception)
 preserves the measured HTTP budget failures and the owner's one-time
 exception for the exact local runtime.
+
+## Stage 9 lifecycle qualification
+
+D1 remains open outside the supported CMS writer paths. Native
+`migrate`, `migrate:rollback`, and `seed` use the published Database
+2.3.0 guard. Setup and optional transitions enforce the same step
+boundaries alongside their durable pending state. The guard checks the
+actual MySQL session and protected file at each applicable checkpoint.
+`migrate:status` uses the native status command and the same migration
+repository. It takes the writer fence and schema lock before the
+repository can initialize history. The generic `db:wipe` and
+`db:truncate` commands are outside the supported CMS writer paths.
+
+Arbitrary PHP and MySQL implicit DDL commits remain operator recovery
+concerns. Execution between checkpoints can leave partial effects. The
+operator must preserve the evidence and use Recovery B for a partial
+mutation. The writer gate, lifecycle journal and operator checkpoints
+are tracked in the [Stage 9 acceptance record](extension-lifecycle-acceptance.md).
+
+D2 remains open. The supported bundled schema baseline and historical
+ownership of Pages, Admin preferences, Settings and Setup/Auth stay in
+place. The lifecycle work leaves their historical migrations and data
+where they are. [Existing D2 evidence](#register) records the cases
+that require a separate ownership and audit decision.
+
+D1 and D2 remain **OPEN** after acceptance of ANN-007 and Stage 9 local closure. The accepted
+paths and their remaining scope are recorded in [L07 and L08](extension-lifecycle-regression-matrix.md).
+
+D4 and D5 remain **CLOSED for the qualified local profile**. D4 retains the
+scoped catalogue, static resource, SQL, memory, and transfer checks. D5
+retains source-line diagnostics for the three exact theme fixtures.
+The [Stage 9 owner decision](extension-lifecycle-performance-decision.md)
+accepts the exact A8 runtime with 11 recorded absolute performance FAILs
+under L23. The exception applies to those measurements in their stated
+profile. The D4 resource and D5 diagnostic requirements remain mandatory.
 
 ## Stage 3 Vite asset baseline
 

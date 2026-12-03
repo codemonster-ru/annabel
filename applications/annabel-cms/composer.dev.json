@@ -7,6 +7,7 @@
         {
             "type": "path",
             "url": "../../packages/*",
+            "exclude": ["codemonster-ru/database"],
             "canonical": true,
             "options": {
                 "symlink": true
@@ -16,7 +17,7 @@
     "require": {
         "php": ">=8.2",
         "codemonster-ru/annabel": "dev-main as 1.17.99",
-        "codemonster-ru/database": "dev-main as 2.2.99",
+        "codemonster-ru/database": "^2.3.0",
         "codemonster-ru/datetime": "dev-main as 1.0.99",
         "codemonster-ru/env": "dev-main as 2.4.99",
         "codemonster-ru/http": "dev-main as 2.1.99",

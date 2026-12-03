@@ -8,6 +8,10 @@ The complete list of future standards is in the [standards registry](standards-r
 
 ## 1. Architecture Baseline
 
+**CLOSED.** The owner approved the [architecture baseline](architecture-baseline.md)
+on 2026-11-29. The [historical architecture audit](architecture-audit-2026-11-28.md)
+retains the evidence for that decision.
+
 - **Dependencies.** The ecosystem audit and the owner-approved direction.
 - **Decisions.** Record approved boundaries and extension trust. Leave the
   product, operational, and commercial questions open in the baseline.
@@ -39,8 +43,8 @@ The complete list of future standards is in the [standards registry](standards-r
   and CLI installation, Setup recovery, upgrades from S3 and v1.1.0, and backup
   restore. [Local acceptance record](security-hardening.md#local-acceptance-record)
 - **Production qualification remains open.** Apply the S2–S6 gates to the
-  actual deployment environment. Full external module lifecycle and migration
-  coordination continue in stages 8 and 9. [Security register](security-register.md)
+  actual deployment environment. Stages 8 and 9 record local acceptance
+  for the applicable external module lifecycle and migration coordination. [Security register](security-register.md)
 
 ## 3. Administration Modernization
 
@@ -138,6 +142,10 @@ remain open.
 
 ## 8. Module System
 
+**CLOSED for the qualified local profile.** ANN-001 and ANN-006 are
+Accepted. The [acceptance record](module-acceptance.md) retains the scoped
+A16 owner exception, local conformance, and open external qualification.
+
 - **Dependencies.** Stage 2 and the asset and Admin boundaries from stages 3
   and 5. A module that contributes content uses stages 6–7 as applicable.
 - **Decisions.** Agree module ID, manifest format, version constraints, route
@@ -150,6 +158,14 @@ remain open.
   boot after upgrade with existing data.
 
 ## 9. Extension Lifecycle
+
+**CLOSED for the qualified local profile on 2026-12-03.**
+[ANN-007](extension-lifecycle-standard.md) is Accepted. The
+[acceptance record](extension-lifecycle-acceptance.md) records local
+L01–L26 results and the [exact scope of the L23 owner exception](extension-lifecycle-performance-decision.md).
+D1/D2 remain open. D4/D5 remain closed in the accepted profile. Separate
+manual accessibility, commercial deployment, calendar retention, and
+additional recovery qualification remain open.
 
 - **Dependencies.** Stage 8, the S3 admission policy, and D1/D2 decisions on
   recovery, schema ownership, and migration identity.

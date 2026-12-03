@@ -76,6 +76,7 @@ final readonly class ModulePublicRenderer implements ModulePublicPage
                 {
                 }
 
+                /** @param string|array<string> $extensions */
                 public function resolve(string $name, string|array $extensions): string
                 {
                     if ($name !== $this->entry || (array) $extensions !== ['razor.php']) {

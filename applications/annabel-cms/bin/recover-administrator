@@ -4,6 +4,7 @@
 use Codemonster\Cms\Modules\Auth\Services\AccountCredentials;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Env\Env;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Installation\InstallationState;
 
@@ -23,7 +24,11 @@ try {
     $root = dirname(__DIR__);
     require_once $root . '/vendor/autoload.php';
     $cmsProfile = ModuleProfile::Recovery;
+    if (is_file($root . '/.env')) {
+        Env::load($root . '/.env');
+    }
     $cmsOperationLock = new ModuleOperationLock($root, exclusive: true);
+    $cmsOperationLock->requireWritersOpen();
     require $root . '/bootstrap/app.php';
     $state = app(InstallationState::class)->data();
     if (($state['phase'] ?? null) !== 'installed'

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "03a8442c69332bd6ba311be4bf92cbd4",
+    "content-hash": "0f2994f7eedc152f525e306dfdded510",
     "packages": [
         {
             "name": "codemonster-ru/annabel",
@@ -351,16 +351,16 @@
         },
         {
             "name": "codemonster-ru/database",
-            "version": "v2.2.0",
+            "version": "v2.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/codemonster-ru/database.git",
-                "reference": "ea41e5f4748ec5271fcbd3b4c6b4cec549c846df"
+                "reference": "a654fe67a49e3989bc3c2f70cc22892978fe7c05"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/codemonster-ru/database/zipball/ea41e5f4748ec5271fcbd3b4c6b4cec549c846df",
-                "reference": "ea41e5f4748ec5271fcbd3b4c6b4cec549c846df",
+                "url": "https://api.github.com/repos/codemonster-ru/database/zipball/a654fe67a49e3989bc3c2f70cc22892978fe7c05",
+                "reference": "a654fe67a49e3989bc3c2f70cc22892978fe7c05",
                 "shasum": ""
             },
             "require": {
@@ -379,7 +379,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "2.2.x-dev"
+                    "dev-main": "2.3.x-dev"
                 }
             },
             "autoload": {
@@ -422,7 +422,7 @@
                 "issues": "https://github.com/codemonster-ru/database/issues",
                 "source": "https://github.com/codemonster-ru/database"
             },
-            "time": "2026-11-27T16:26:05+00:00"
+            "time": "2026-12-02T14:54:15+00:00"
         },
         {
             "name": "codemonster-ru/datetime",

@@ -6,10 +6,13 @@ use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleAutoload;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Support\Installation\InstallationJournal;
+use Codemonster\Cms\Support\Lifecycle\ExecutableSchemaGuard;
+use Codemonster\Cms\Support\Lifecycle\SchemaLock;
 use Codemonster\Database\Contracts\ConnectionInterface;
-use Codemonster\Database\Migrations\MigrationPathResolver;
+use Codemonster\Database\ExecutableStepAction as Action;
+use Codemonster\Database\ExecutableStepPhase as Phase;
 use Codemonster\Database\Migrations\MigrationRepository;
-use Codemonster\Database\Migrations\Migrator;
 use Codemonster\Database\Seeders\SeederRunner;
 use Codemonster\Database\Seeders\SeedPathResolver;
 use RuntimeException;
@@ -23,117 +26,156 @@ final class ModuleSchemaTransition
     ) {
     }
 
-    public function run(ModuleDefinition $target, string $operation, \Closure $authorize): void
+    /**
+     * @param \Closure(ModuleDefinition,ConnectionInterface,\Closure():void):void $authorize
+     * @param \Closure(string,string|null):void|null $checkpoint
+     */
+    public function run(ModuleDefinition $target, string $operation, \Closure $authorize, ?\Closure $checkpoint = null): void
     {
-        if (config('cms.module_schema_maintenance') !== true || !$this->modules->hasExclusiveLock()) {
+        $fencedFor = $this->modules->writersClosedFor();
+        if (!$this->modules->hasExclusiveLock()
+            || (config('cms.module_schema_maintenance') !== true && ($checkpoint === null || $fencedFor === null))
+        ) {
             throw new RuntimeException('module_maintenance_required');
         }
         $plan = $this->modules->schemaPlan($target, $this->installations->snapshot());
-        if (!isset($plan->modules[$target->name]) || $target->digest === null
-            || !hash_equals($target->digest, ArtifactIntegrity::moduleDigest($target->path, $target->schemaVersion))
-        ) {
+        if (!isset($plan->modules[$target->name]) || $target->digest === null) {
             throw new RuntimeException('module_schema_plan_unavailable');
         }
+        $inventory = ArtifactIntegrity::moduleInventory($target->path, $target->schemaVersion);
+        if (!hash_equals($target->digest, hash('sha256', json_encode($inventory, JSON_THROW_ON_ERROR)))) {
+            throw new RuntimeException('module_schema_plan_unavailable');
+        }
+        $installation = config('database.installation_id');
 
-        $database = $this->connection->selectOne('SELECT DATABASE() AS name')['name'] ?? null;
-        if (!is_string($database) || $database === '') {
-            throw new RuntimeException('module_schema_database_required');
-        }
-        $lock = 'annabel.setup.' . substr(hash('sha256', strtolower($database)), 0, 50);
-        if ((int) ($this->connection->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lock])['acquired'] ?? 0) !== 1) {
-            throw new RuntimeException('module_schema_busy');
-        }
-        try {
-            $claims = $this->migrationClaims($target);
+        SchemaLock::run($this->connection, function (\Closure $assertHeld) use ($target, $operation, $authorize, $plan, $checkpoint, $inventory, $fencedFor, $installation): void {
+            $assertAuthority = function (ConnectionInterface $actual) use ($assertHeld, $fencedFor, $installation): void {
+                $assertHeld($actual);
+                $record = $installation === null ? null : InstallationJournal::read($actual);
+                if (!$this->modules->hasExclusiveLock() || $this->modules->writersClosedFor() !== $fencedFor
+                    || config('database.installation_id') !== $installation
+                    || ($installation !== null && (($record['installation_id'] ?? null) !== $installation || ($record['phase'] ?? null) !== 'complete'))
+                ) {
+                    throw new RuntimeException('module_schema_authority_changed');
+                }
+            };
+            $assertAuthority($this->connection);
+            $migrations = $this->migrationPlan($target);
+            foreach ($migrations->files as $step) {
+                $relative = substr($step['path'], strlen($target->path) + 1);
+                if (($inventory[$relative] ?? null) !== $step['digest']) {
+                    throw new RuntimeException('module_migration_bytes_changed');
+                }
+            }
             $tables = new ModuleTableClaims($this->connection);
             $tableClaims = $tables->preflight($target);
-            $authorize();
-            $this->connection->transaction(function () use ($target, $operation, $claims, $tables, $tableClaims): void {
+            $prepared = false;
+            $authorize($target, $this->connection, function () use ($assertAuthority, $target, $operation, $migrations, $tables, $tableClaims, &$prepared): void {
+                $assertAuthority($this->connection);
+                if ($prepared || !$this->connection->getPdo()->inTransaction()) {
+                    throw new RuntimeException('module_schema_preparation_transaction_required');
+                }
                 $this->installations->beginTransition($target->name, $target->digest, $operation);
                 $tables->record($target, $tableClaims);
-                foreach ($claims as $name => $digest) {
-                    $this->connection->table('module_migration_owners')->insert([
-                        'migration' => $name, 'module' => $target->name, 'digest' => $digest,
-                    ]);
-                }
+                $this->recordClaims($target, $migrations->claims);
+                $prepared = true;
             });
+            if (!$prepared || $this->connection->getPdo()->inTransaction()) {
+                throw new RuntimeException('module_schema_preparation_not_committed');
+            }
+
             $loader = ModuleAutoload::register($plan->modules);
             try {
-                $this->migrate($target);
+                if ($migrations->files !== []) {
+                    $assertAuthority($this->connection);
+                    $guard = new ExecutableSchemaGuard(Action::Migrate, $target->path, $migrations->files, $assertAuthority);
+                    $migrator = new CheckedModuleMigrator(
+                        $this->repository(),
+                        $this->connection,
+                        $migrations,
+                        static function (Action $action, Phase $phase, ConnectionInterface $actual, string $name, string $file) use ($guard, $migrations, $checkpoint, $assertAuthority): void {
+                            $guard($action, $phase, $actual, $name, $file);
+                            if ($phase === Phase::BeforeLoad && $checkpoint !== null) {
+                                $checkpoint('migration_intent', hash('sha256', $name . ':' . $migrations->files[$name]['digest']));
+                                $assertAuthority($actual);
+                            }
+                        },
+                    );
+                    $migrator->migrate();
+                    $assertAuthority($this->connection);
+                    $this->migrationPlan($target);
+                }
                 $tables->assertPhysical($target);
                 if ($operation === 'install') {
-                    $this->seed($target);
+                    $assertAuthority($this->connection);
+                    if ($target->seeds !== null) {
+                        $checkpoint?->__invoke('seed_intent', $target->digest);
+                    }
+                    $this->seed($target, $inventory, $assertAuthority);
                 }
             } finally {
                 spl_autoload_unregister($loader);
             }
+            $assertAuthority($this->connection);
             $this->installations->finishTransition($target->name, $target->version, $target->digest);
-        } finally {
-            $this->connection->selectOne('SELECT RELEASE_LOCK(?) AS released', [$lock]);
-        }
+            $checkpoint?->__invoke('schema_installed_disabled', $target->digest);
+        });
     }
 
-    /** @return array<string, string> Previously unclaimed basenames. */
-    private function migrationClaims(ModuleDefinition $module): array
+    /** @return array{migrations:array<string,string>, tables:list<string>, seeds:bool} */
+    public function preview(ModuleDefinition $target): array
     {
-        $path = $module->resolve($module->migrations);
-        $system = [];
-        foreach ($this->modules->migrationPaths() as $directory) {
-            foreach (glob($directory . '/*.php') ?: [] as $file) {
-                $system[strtolower(basename($file, '.php'))] = true;
-            }
-        }
-        $owners = array_column($this->connection->table('module_migration_owners')->get(), null, 'migration');
-        $ran = array_count_values(array_column($this->repository()->getRan(), 'migration'));
-        $taken = array_change_key_case($ran, CASE_LOWER);
-        $owners = array_change_key_case($owners, CASE_LOWER);
-        $claims = $seen = [];
-        foreach ($path !== null ? (glob($path . '/*.php') ?: []) : [] as $file) {
-            $name = basename($file, '.php');
-            $key = strtolower($name);
-            $hash = hash_file('sha256', $file);
-            $owner = $owners[$key] ?? null;
-            $validNewName = $module->schemaVersion !== 2 || $owner !== null || preg_match(
-                '/\A[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{6}_' . ModuleDefinition::tableStem($module->name) . '_[a-z][a-z0-9_]*\z/D',
-                $name,
-            ) === 1;
-            if (!$validNewName || $hash === false || strlen($name) > 255 || isset($system[$key]) || isset($seen[$key])
-                || ($owner === null && isset($taken[$key]))
-                || ($owner !== null && ($owner['module'] !== $module->name || $owner['digest'] !== $hash || ($ran[$name] ?? 0) !== 1))
-            ) {
-                throw new RuntimeException('module_migration_identity_conflict');
-            }
-            $seen[$key] = true;
-            if ($owner === null) {
-                $claims[$key] = $hash;
-            }
-        }
-        foreach ($owners as $name => $owner) {
-            if ($owner['module'] === $module->name && !isset($seen[$name])) {
-                throw new RuntimeException('module_migration_history_missing');
-            }
-        }
+        $plan = $this->migrationPlan($target);
+        (new ModuleTableClaims($this->connection))->preflight($target);
 
-        return $claims;
+        return ['migrations' => array_map(static fn (array $file): string => $file['digest'], $plan->files),
+            'tables' => $target->tables, 'seeds' => $target->seeds !== null];
     }
 
-    private function migrate(ModuleDefinition $module): void
+    private function migrationPlan(ModuleDefinition $module, bool $adoptLegacy = false): ModuleMigrationPlan
     {
-        $path = $module->resolve($module->migrations);
-        if ($path !== null) {
-            $paths = new MigrationPathResolver();
-            $paths->addPath($path);
-            (new Migrator($this->repository(), $this->connection, $paths))->migrate();
+        BundledSchemaPlan::files($this->modules->migrationPaths(), 'migrations');
+
+        return ModuleMigrationPlan::read(
+            $module,
+            $this->modules->migrationPaths(),
+            $this->repository()->getRan(),
+            $this->connection->table('module_migration_owners')->get(),
+            $adoptLegacy,
+        );
+    }
+
+    /** @param array<string,string> $claims */
+    private function recordClaims(ModuleDefinition $module, array $claims): void
+    {
+        foreach ($claims as $name => $digest) {
+            if (!$this->connection->table('module_migration_owners')->insert([
+                'migration' => $name, 'module' => $module->name, 'digest' => $digest,
+            ])) {
+                throw new RuntimeException('module_migration_claim_failed');
+            }
         }
     }
 
-    private function seed(ModuleDefinition $module): void
+    /**
+     * @param array<string,string> $inventory
+     * @param \Closure(ConnectionInterface):void $assertAuthority
+     */
+    private function seed(ModuleDefinition $module, array $inventory, \Closure $assertAuthority): void
     {
         $path = $module->resolve($module->seeds);
         if ($path !== null) {
             $paths = new SeedPathResolver();
             $paths->addPath($path);
-            (new SeederRunner($this->connection, $paths))->seed();
+            $directory = substr($path, strlen($module->path) + 1);
+            $steps = [];
+            foreach ($inventory as $relative => $digest) {
+                if ($digest !== 'dir' && dirname($relative) === $directory && str_ends_with($relative, '.php')) {
+                    $steps[basename($relative, '.php')] = ['path' => $module->path . '/' . $relative, 'digest' => $digest];
+                }
+            }
+            $guard = new ExecutableSchemaGuard(Action::Seed, $module->path, $steps, $assertAuthority);
+            (new SeederRunner($this->connection, $paths, $guard))->seed();
         }
     }
 
@@ -154,37 +196,13 @@ final class ModuleSchemaTransition
             throw new RuntimeException('legacy_adoption_preflight_failed');
         }
 
-        $ran = array_count_values(array_column($this->repository()->getRan(), 'migration'));
-        $owners = array_change_key_case(
-            array_column($this->connection->table('module_migration_owners')->get(), null, 'migration'),
-            CASE_LOWER,
-        );
-        $system = [];
-        foreach ($this->modules->migrationPaths() as $directory) {
-            foreach (glob($directory . '/*.php') ?: [] as $file) {
-                $system[strtolower(basename($file, '.php'))] = true;
-            }
-        }
-        $path = $module->resolve($module->migrations);
-        $claims = [];
-        foreach ($path !== null ? (glob($path . '/*.php') ?: []) : [] as $file) {
-            $name = basename($file, '.php');
-            $key = strtolower($name);
-            $hash = hash_file('sha256', $file);
-            if ($hash === false || strlen($name) > 255 || ($ran[$name] ?? 0) !== 1
-                || isset($owners[$key]) || isset($claims[$key]) || isset($system[$key])
-            ) {
-                throw new RuntimeException('legacy_migration_history_uncertain');
-            }
-            $claims[$key] = $hash;
-        }
-        $this->connection->transaction(function () use ($module, $record, $claims): void {
-            foreach ($claims as $name => $digest) {
-                $this->connection->table('module_migration_owners')->insert([
-                    'migration' => $name, 'module' => $module->name, 'digest' => $digest,
-                ]);
-            }
-            $this->installations->adoptLegacy($module->name, $module->version, $module->digest, $record['is_enabled']);
+        SchemaLock::run($this->connection, function (\Closure $assertHeld) use ($module, $record): void {
+            $claims = $this->migrationPlan($module, adoptLegacy: true)->claims;
+            $assertHeld();
+            $this->connection->transaction(function () use ($module, $record, $claims): void {
+                $this->recordClaims($module, $claims);
+                $this->installations->adoptLegacy($module->name, $module->version, $module->digest, $record['is_enabled']);
+            });
         });
     }
 }

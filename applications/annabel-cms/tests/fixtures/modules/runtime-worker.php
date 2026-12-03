@@ -25,15 +25,16 @@ try {
     $start = hrtime(true);
     $app = require $root . '/bootstrap/app.php';
     $elapsed = (hrtime(true) - $start) / 1e6;
+    $moduleManager = $app->make(ModuleManager::class);
+    $bootVerification = $moduleManager->artifactVerificationNanoseconds();
     match ($command) {
-        'install' => $app->make(ModuleInstaller::class)->install(($arguments[3] ?? ''), static fn () => null),
-        'update' => $app->make(ModuleUpdater::class)->update(($arguments[3] ?? ''), static fn () => null),
+        'install' => $app->make(ModuleInstaller::class)->install(($arguments[3] ?? ''), static fn ($target, $connection, $prepare) => $connection->transaction($prepare)),
+        'update' => $app->make(ModuleUpdater::class)->update(($arguments[3] ?? ''), static fn ($target, $connection, $prepare) => $connection->transaction($prepare)),
         'enable' => $app->make(ModuleActivationManager::class)->enable(($arguments[3] ?? '')),
         'disable' => $app->make(ModuleActivationManager::class)->disable(($arguments[3] ?? '')),
         'uninstall' => $app->make(ModuleInstaller::class)->uninstall(($arguments[3] ?? '')),
         default => null,
     };
-    $moduleManager = $app->make(ModuleManager::class);
     $files = array_values(array_filter(get_included_files(), static fn (string $path): bool => str_starts_with($path, $root . '/extensions/')));
     echo json_encode([
         'loaded' => array_keys($moduleManager->definitions()),
@@ -44,6 +45,7 @@ try {
         'rendered' => $command === 'runtime' && in_array('example/demo', array_keys($moduleManager->definitions()), true)
             ? $app->getView()->render('example--demo::demo', ['value' => 'S3 reference']) : null,
         'bootstrap_ms' => $elapsed,
+        'boot_verification_ns' => $bootVerification,
         'plan_ms' => $moduleManager->planningNanoseconds() / 1e6,
         'verification_ms' => is_callable([$moduleManager, 'artifactVerificationNanoseconds'])
             ? $moduleManager->artifactVerificationNanoseconds() / 1e6 : null,

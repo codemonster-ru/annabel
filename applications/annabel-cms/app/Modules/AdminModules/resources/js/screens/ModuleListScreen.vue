@@ -3,8 +3,11 @@ import { shallowRef } from 'vue';
 import { t } from '../../../../../resources/js/i18n.js';
 import { requestAdmin, applyAdminPagination, useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
 import { computed, onMounted, ref, watch } from 'vue';
-import { CmAlert } from '@codemonster-ru/ui-vue';
+import { CmAlert, CmButton } from '@codemonster-ru/ui-vue';
 import AppConfirmDialog from '../../../../Admin/resources/js/components/AppConfirmDialog.vue';
+import ExtensionOperationPlan from '../../../../Admin/resources/js/components/ExtensionOperationPlan.vue';
+import ExtensionOperationStatus from '../../../../Admin/resources/js/components/ExtensionOperationStatus.vue';
+import { useExtensionOperation } from '../../../../Admin/resources/js/support/useExtensionOperation.js';
 import AppDataTable from '../../../../../resources/js/components/AppDataTable.vue';
 import AppDropdown from '../../../../Admin/resources/js/components/AppDropdown.vue';
 import AppIconButton from '../../../../Admin/resources/js/components/AppIconButton.vue';
@@ -68,6 +71,16 @@ const enableCandidate = ref(null);
 const csrfToken = ref('');
 const error = ref('');
 const success = ref('');
+const lifecycle = ref(false);
+const lifecycleDialog = ref(null);
+const lifecyclePlan = ref(null);
+const exactDigest = ref('');
+const manifestDigest = ref('');
+const previewing = ref(false);
+const lifecycleError = ref('');
+const activationDialog = ref(false);
+const lifecycleStatus = useExtensionOperation();
+const { operation, unknown, id: operationId } = lifecycleStatus;
 
 const beginListRead = useLatestAdminRead();
 const listFailed = ref(false);
@@ -95,6 +108,8 @@ async function loadModules() {
     rows.value = Array.isArray(payload.data) ? payload.data : [];
     totalRows.value = Number.isFinite(payload.total) ? payload.total : 0;
     csrfToken.value = payload.csrf_token || '';
+    lifecycle.value = payload.lifecycle === true;
+    if (lifecycle.value && canManage.value) lifecycleStatus.resume(payload.operation);
   } catch (exception) {
     if (!read.current()) return;
     listFailed.value = true;
@@ -146,6 +161,98 @@ async function runAction(module, action) {
   }
 }
 
+function moduleEndpoint(name) {
+  return '/admin/settings/modules/data/' + name.split('/').map(encodeURIComponent).join('/');
+}
+
+function chooseAction(module, action, trigger) {
+  if (!lifecycle.value) {
+    if (action === 'enable') {
+      dialogTrigger.value = trigger;
+      enableCandidate.value = module;
+    } else if (action === 'uninstall') {
+      dialogTrigger.value = trigger;
+      uninstallCandidate.value = module;
+    } else {
+      runAction(module, action);
+    }
+    return;
+  }
+  dialogTrigger.value = trigger;
+  lifecycleDialog.value = { module, action };
+  lifecyclePlan.value = null;
+  exactDigest.value = '';
+  manifestDigest.value = '';
+  lifecycleError.value = '';
+}
+
+function invalidatePlan() {
+  lifecyclePlan.value = null;
+  lifecycleError.value = '';
+}
+
+async function previewAction() {
+  const selected = lifecycleDialog.value;
+  if (!selected || previewing.value) return;
+  invalidatePlan();
+  previewing.value = true;
+  const params = new URLSearchParams({ action: selected.action });
+  if (exactDigest.value) params.set('artifact_digest', exactDigest.value);
+  if (manifestDigest.value) params.set('transition', manifestDigest.value);
+  try {
+    const response = await requestAdmin(moduleEndpoint(selected.module.name) + '/plan?' + params, {
+      cache: 'no-store', signal: AbortSignal.timeout(6000),
+    });
+    if (response.ok) lifecyclePlan.value = response.payload;
+    else lifecycleError.value = response.payload.message;
+  } catch (failure) {
+    lifecycleError.value = failure.message;
+  } finally {
+    previewing.value = false;
+  }
+}
+
+async function confirmAction() {
+  const selected = lifecycleDialog.value;
+  const confirmation = lifecyclePlan.value?.confirmation;
+  if (!selected || !confirmation || changingModule.value) return;
+  changingModule.value = selected.module.name;
+  const body = new FormData();
+  body.set('_token', csrfToken.value);
+  body.set('confirmation', confirmation.token);
+  if (exactDigest.value) body.set('artifact_digest', exactDigest.value);
+  if (selected.action === 'enable') body.set('restore_permissions', '1');
+  const response = await lifecycleStatus.submit(moduleEndpoint(selected.module.name) + '/' + selected.action, body, confirmation.operationId);
+  changingModule.value = '';
+  if (response.ok || unknown.value) {
+    lifecycleDialog.value = null;
+    await loadModules();
+  } else {
+    lifecyclePlan.value = null;
+    lifecycleError.value = response.message;
+  }
+}
+
+async function activateTarget() {
+  const value = operation.value;
+  if (!value?.can_enable_target || changingModule.value) return;
+  const body = new FormData();
+  body.set('_token', csrfToken.value);
+  body.set('operation_id', value.id);
+  body.set('revision', String(value.revision));
+  body.set('restore_permissions', '1');
+  changingModule.value = value.extension;
+  const result = await lifecycleStatus.submit(moduleEndpoint(value.extension) + '/transition-enable', body, value.id);
+  changingModule.value = '';
+  activationDialog.value = false;
+  if (!result.ok && !unknown.value) error.value = result.message;
+  lifecycleStatus.refresh(value.id);
+}
+
+const schemaAction = computed(() => ['install', 'update'].includes(lifecycleDialog.value?.action));
+const canPreview = computed(() => (!schemaAction.value || exactDigest.value)
+  && (!manifestDigest.value || /^[a-f0-9]{64}$/.test(manifestDigest.value)));
+
 onMounted(loadModules);
 watch([page, pageSize], loadModules);
 const dialogTrigger = shallowRef(null);
@@ -153,6 +260,36 @@ const dialogTrigger = shallowRef(null);
 
 <template>
   <div class="modules-screen">
+    <ExtensionOperationStatus v-if="lifecycle && canManage" :operation="operation" :unknown="unknown" allow-enable
+      :operation-id="operationId" @refresh="lifecycleStatus.refresh()" @enable="dialogTrigger = $event.currentTarget; activationDialog = true" />
+    <AppConfirmDialog :open="activationDialog" :title="t('operation.enable_target')" wrap-content
+      :description="t('ui.existing_role_permissions_for_this_installed_module_will')"
+      :return-focus="() => dialogTrigger" :loading="Boolean(changingModule)" :close-on-confirm="false"
+      @update:open="activationDialog = $event" @confirm="activateTarget" />
+    <AppConfirmDialog :open="Boolean(lifecycleDialog)" :title="t('operation.prepare')" :return-focus="() => dialogTrigger" wrap-content
+      :description="lifecycleDialog?.module.name || ''" :loading="Boolean(changingModule) || previewing"
+      :disabled="!lifecyclePlan?.confirmation" :close-on-confirm="false"
+      @update:open="!$event && (lifecycleDialog = null)" @confirm="confirmAction">
+      <div v-if="lifecycleDialog" class="modules-screen__operation">
+        <label v-if="schemaAction">
+          {{ t('operation.target_version') }}
+          <select v-model="exactDigest" :disabled="previewing || Boolean(changingModule)" @change="invalidatePlan">
+            <option value="">{{ t('operation.choose_version') }}</option>
+            <option v-for="target in lifecycleDialog.module.targets" :key="target.digest" :value="target.digest">
+              {{ target.version }} · {{ target.digest.slice(0, 12) }}
+            </option>
+          </select>
+        </label>
+        <label v-if="schemaAction">
+          {{ t('operation.manifest_digest') }}
+          <input v-model.trim="manifestDigest" type="text" maxlength="64" autocomplete="off" spellcheck="false"
+            :disabled="previewing || Boolean(changingModule)" @input="invalidatePlan">
+        </label>
+        <CmButton type="button" variant="secondary" :disabled="!canPreview || previewing" @click="previewAction">{{ t('operation.prepare') }}</CmButton>
+        <CmAlert v-if="lifecycleError" tone="danger" role="alert">{{ lifecycleError }}</CmAlert>
+        <ExtensionOperationPlan v-if="lifecyclePlan" :plan="lifecyclePlan.plan" />
+      </div>
+    </AppConfirmDialog>
     <AppConfirmDialog
       :open="Boolean(enableCandidate)" :return-focus="() => dialogTrigger"
       :title="t('ui.enable_module')"
@@ -211,32 +348,32 @@ const dialogTrigger = shallowRef(null);
               v-if="row.can_disable"
               :label="t('ui.deactivate')"
               :icon="ban"
-              @select="runAction(row, 'disable')"
+              @select="chooseAction(row, 'disable', $event)"
             />
             <AppMenuItem
               v-if="row.can_enable"
               :label="t('ui.activate')"
               :icon="checkCircle"
-              @select="dialogTrigger = $event; enableCandidate = row"
+              @select="chooseAction(row, 'enable', $event)"
             />
             <AppMenuItem
               v-if="row.can_install"
               :label="t('ui.install')"
               :icon="download"
-              @select="runAction(row, 'install')"
+              @select="chooseAction(row, 'install', $event)"
             />
             <AppMenuItem
               v-if="row.can_update"
               :label="t('ui.update')"
               :icon="refresh"
-              @select="runAction(row, 'update')"
+              @select="chooseAction(row, 'update', $event)"
             />
             <AppMenuItem
               v-if="row.can_uninstall"
               :label="t('ui.uninstall')"
               :icon="trash"
               tone="danger"
-              @select="dialogTrigger = $event; uninstallCandidate = row"
+              @select="chooseAction(row, 'uninstall', $event)"
             />
 
         </AppDropdown>
@@ -263,10 +400,11 @@ const dialogTrigger = shallowRef(null);
         <div>{{ admissionLabels[row.admission] || t('ui.unknown') }}</div>
         <small v-if="row.diagnostic">{{ diagnostics[row.diagnostic] || t('ui.the_artifact_could_not_be_verified') }}</small>
       </template>
-      <template #cell-is_installed="{ value }">
+      <template #cell-is_installed="{ value, row }">
         <span :class="['modules-screen__status', { 'modules-screen__status--installed': value }]">
           {{ value ? t('ui.installed') : t('ui.not_installed') }}
         </span>
+        <small v-if="row.retained_data" class="modules-screen__version">{{ t('operation.retained_data') }}</small>
       </template>
       <template #cell-is_enabled="{ value, row }">
         <span v-if="row.is_installed" :class="['modules-screen__status', { 'modules-screen__status--installed': value }]">
@@ -293,6 +431,24 @@ const dialogTrigger = shallowRef(null);
 
 .modules-screen__table {
   grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+}
+
+.modules-screen__operation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--cm-space-3);
+  overflow-wrap: anywhere;
+}
+
+.modules-screen__operation input,
+.modules-screen__operation select {
+  display: block;
+  box-sizing: border-box;
+  font: inherit;
+  color: inherit;
+  background: var(--cm-color-background-canvas);
+  inline-size: 100%;
   min-inline-size: 0;
 }
 

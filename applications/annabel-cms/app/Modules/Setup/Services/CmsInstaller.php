@@ -2,20 +2,26 @@
 
 namespace Codemonster\Cms\Modules\Setup\Services;
 
+use Closure;
 use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Admin\Services\AdminAssetManager;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
 use Codemonster\Cms\Modules\Auth\Services\AdminAccountCreator;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\Services\BundledSchemaPlan;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Installation\SetupFailure;
+use Codemonster\Cms\Support\Lifecycle\ExecutableSchemaGuard;
+use Codemonster\Cms\Support\Lifecycle\SchemaLock;
 use Codemonster\Cms\Support\Themes\ThemeArtifact;
 use Codemonster\Cms\Support\Themes\ThemeMetadata;
 use Codemonster\Cms\Support\Themes\ThemeRegistry;
 use Codemonster\Cms\Support\Themes\ThemeState;
 use Codemonster\Database\Contracts\ConnectionInterface;
 use Codemonster\Database\DatabaseManager;
+use Codemonster\Database\ExecutableStepAction as Action;
+use Codemonster\Database\ExecutableStepPhase as Phase;
 use Codemonster\Database\Migrations\Migration;
 use Codemonster\Database\Migrations\MigrationRepository;
 use Codemonster\Database\Seeders\SeederRunner;
@@ -149,7 +155,8 @@ final class CmsInstaller
             try {
                 $config = $this->effectiveConfiguration($local);
 
-                return $this->withDatabase($local['target'], $config, function (ConnectionInterface $db, string $server) use ($local, $administrator): array {
+                return $this->withDatabase($local['target'], $config, function (ConnectionInterface $db, string $server, ?Closure $assertHeld) use ($local, $administrator): array {
+                    $assertHeld ??= throw new SetupFailure('recovery_required');
                     if ($server !== $local['server'] || $this->plan() !== $local['plan']) {
                         throw new SetupFailure('recovery_required');
                     }
@@ -168,8 +175,8 @@ final class CmsInstaller
                     }
 
                     return match ($record['phase']) {
-                        'migrations' => $this->migrate($db, $local, $record['pending_migration']),
-                        'seeds' => $this->seed($db, $local),
+                        'migrations' => $this->migrate($db, $local, $record['pending_migration'], $assertHeld),
+                        'seeds' => $this->seed($db, $local, $assertHeld),
                         'administrator' => $this->createAdmin($db, $local, $administrator),
                         'verify', 'complete' => $this->finalize($db, $local, $record),
                         default => throw new SetupFailure('recovery_required'),
@@ -236,10 +243,13 @@ final class CmsInstaller
     /**
      * @param array<string, mixed> $local
      * @return array<string, mixed> */
-    private function migrate(ConnectionInterface $db, array $local, ?string $pending): array
+    private function migrate(ConnectionInterface $db, array $local, ?string $pending, Closure $assertHeld): array
     {
         $table = $this->migrationTable();
-        $files = $this->files($this->modules->migrationPaths());
+        $steps = $this->steps($this->modules->migrationPaths(), 'migrations');
+        $files = array_map(static fn (array $file): string => $file['path'], $steps);
+        BundledSchemaPlan::verifyHistory($db, $files);
+        $this->assertSchemaAuthority($db, $local, $assertHeld);
         $repository = new MigrationRepository($db, $table);
         $ran = array_column($repository->getRan(), 'migration');
         if (count($ran) !== count(array_unique($ran)) || $ran !== array_slice(array_keys($files), 0, count($ran))
@@ -248,23 +258,38 @@ final class CmsInstaller
             throw new SetupFailure('migration_uncertain');
         }
         if ($pending !== null) {
+            $this->assertSchemaAuthority($db, $local, $assertHeld);
             $this->journal($db, ['pending_migration' => null]);
         }
         $next = array_key_first(array_diff_key($files, array_fill_keys($ran, true)));
         if ($next === null) {
+            $this->assertSchemaAuthority($db, $local, $assertHeld);
             $this->journal($db, ['phase' => 'seeds']);
 
             return $this->checkpoint($local, 'seeds');
         }
-        $migration = require $files[$next];
+        $guard = new ExecutableSchemaGuard(
+            Action::Migrate,
+            $this->app->getBasePath(),
+            $steps,
+            fn (ConnectionInterface $actual) => $this->assertSchemaAuthority($actual, $local, $assertHeld),
+        );
+        $file = $files[$next];
+        $guard(Action::Migrate, Phase::BeforeLoad, $db, $next, $file);
+        $migration = require $file;
         if (!$migration instanceof Migration) {
             throw new SetupFailure('migration_invalid');
         }
+        $this->assertSchemaAuthority($db, $local, $assertHeld);
         $this->journal($db, ['pending_migration' => $next]);
-        $db->transaction(function () use ($migration, $repository, $next): void {
+        $db->transaction(function (ConnectionInterface $actual) use ($guard, $migration, $repository, $next, $file): void {
+            $guard(Action::Migrate, Phase::BeforeExecute, $actual, $next, $file);
             $migration->up();
+            $guard(Action::Migrate, Phase::AfterExecute, $actual, $next, $file);
+            $guard(Action::Migrate, Phase::BeforeHistoryWrite, $repository->getConnection(), $next, $file);
             $repository->log($next, 1);
         });
+        $this->assertSchemaAuthority($db, $local, $assertHeld);
         $this->journal($db, ['pending_migration' => null]);
 
         return $this->checkpoint($local, 'migrations');
@@ -273,18 +298,38 @@ final class CmsInstaller
     /**
      * @param array<string, mixed> $local
      * @return array<string, mixed> */
-    private function seed(ConnectionInterface $db, array $local): array
+    private function seed(ConnectionInterface $db, array $local, Closure $assertHeld): array
     {
         $this->assertInnoDb($db);
+        $steps = $this->steps($this->modules->seedPaths(), 'seeds');
         $paths = new SeedPathResolver();
         foreach ($this->modules->seedPaths() as $path) {
             $paths->addPath($path);
         }
-        (new SeederRunner($db, $paths))->seed();
+        $guard = new ExecutableSchemaGuard(
+            Action::Seed,
+            $this->app->getBasePath(),
+            $steps,
+            fn (ConnectionInterface $actual) => $this->assertSchemaAuthority($actual, $local, $assertHeld),
+        );
+        (new SeederRunner($db, $paths, $guard))->seed();
+        $this->assertSchemaAuthority($db, $local, $assertHeld);
         $this->assertDefaults($db);
         $this->journal($db, ['phase' => 'administrator']);
 
         return $this->checkpoint($local, 'administrator');
+    }
+
+    /** @param array<string,mixed> $local */
+    private function assertSchemaAuthority(ConnectionInterface $db, array $local, Closure $assertHeld): void
+    {
+        $assertHeld($db);
+        $record = InstallationJournal::read($db);
+        if ($this->state->data() !== $local || $record === null || $record['installation_id'] !== $local['id']
+            || $record['plan'] !== $local['plan'] || $record['phase'] !== $local['phase']
+        ) {
+            throw new SetupFailure('recovery_required');
+        }
     }
 
     /**
@@ -348,7 +393,7 @@ final class CmsInstaller
         $this->assertInnoDb($db);
         $ran = $db->select('SELECT migration FROM migrations ORDER BY batch, id');
         $names = array_column($ran, 'migration');
-        $expected = array_keys($this->files($this->modules->migrationPaths()));
+        $expected = array_keys($this->files($this->modules->migrationPaths(), 'migrations'));
         if ((!$legacy && $names !== $expected) || array_diff($expected, $names) !== []
             || count($names) !== count(array_unique($names))
             || !$this->access->hasPermanentAdministrator($administrator)
@@ -483,8 +528,8 @@ final class CmsInstaller
     private function plan(): string
     {
         $plan = [];
-        foreach ([$this->modules->migrationPaths(), $this->modules->seedPaths()] as $paths) {
-            $plan[] = array_map(static fn (string $path): string|false => hash_file('sha256', $path), $this->files($paths));
+        foreach (['migrations' => $this->modules->migrationPaths(), 'seeds' => $this->modules->seedPaths()] as $kind => $paths) {
+            $plan[] = array_map(static fn (string $path): string|false => hash_file('sha256', $path), $this->files($paths, $kind));
         }
 
         return hash('sha256', json_encode($plan, JSON_THROW_ON_ERROR));
@@ -492,29 +537,33 @@ final class CmsInstaller
 
     /**
      * @param list<string> $paths
-     * @return array<string, string> */
-    private function files(array $paths): array
+     * @param 'migrations'|'seeds' $kind
+     * @return array<string,string>
+     */
+    private function files(array $paths, string $kind): array
     {
-        $files = [];
-        foreach ($paths as $path) {
-            foreach (glob($path . '/*.php') ?: [] as $file) {
-                $name = basename($file, '.php');
-                if (isset($files[$name])) {
-                    throw new SetupFailure('installation_plan_invalid');
-                }
-                $files[$name] = $file;
-            }
-        }
-        ksort($files, SORT_STRING);
+        return array_map(static fn (array $file): string => $file['path'], $this->steps($paths, $kind));
+    }
 
-        return $files;
+    /**
+     * @param list<string> $paths
+     * @param 'migrations'|'seeds' $kind
+     * @return array<string,array{path:string,digest:string}>
+     */
+    private function steps(array $paths, string $kind): array
+    {
+        try {
+            return BundledSchemaPlan::steps($paths, $kind);
+        } catch (\RuntimeException) {
+            throw new SetupFailure('installation_plan_invalid');
+        }
     }
 
     /**
      * @template T
      * @param array<string, mixed> $target
      * @param array<string, mixed> $credentials
-     * @param callable(ConnectionInterface, string): T $operation
+     * @param callable(ConnectionInterface, string, ?Closure): T $operation
      * @return T
      */
     private function withDatabase(array $target, #[\SensitiveParameter] array $credentials, callable $operation, bool $lock = true): mixed
@@ -541,24 +590,24 @@ final class CmsInstaller
         } catch (\Throwable) {
             throw new SetupFailure('database_unavailable', 503);
         }
-        $lockName = 'annabel.setup.' . substr(hash('sha256', strtolower($target['database'])), 0, 50);
-        if ($lock && (int) ($db->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$lockName])['acquired'] ?? 0) !== 1) {
-            throw new SetupFailure('busy');
+        $assertHeld = $release = null;
+        if ($lock) {
+            try {
+                [$assertHeld, $release] = SchemaLock::guard($db);
+            } catch (\RuntimeException $error) {
+                throw $error->getMessage() === 'module_schema_busy' ? new SetupFailure('busy') : new SetupFailure('database_unavailable', 503);
+            }
         }
         $container->instance(DatabaseManager::class, $manager);
         $container->instance(ConnectionInterface::class, $db);
         try {
-            return $operation($db, $server);
+            $assertHeld?->__invoke($db);
+
+            return $operation($db, $server, $assertHeld);
         } finally {
             $container->instance(DatabaseManager::class, $originalManager);
             $container->instance(ConnectionInterface::class, $originalConnection);
-            if ($lock) {
-                try {
-                    $db->selectOne('SELECT RELEASE_LOCK(?)', [$lockName]);
-                } catch (\Throwable) {
-                    // Only this nonpersistent connection holds the lock.
-                }
-            }
+            $release?->__invoke();
         }
     }
 }

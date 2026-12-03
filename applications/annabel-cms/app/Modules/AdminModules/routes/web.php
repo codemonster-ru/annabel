@@ -13,7 +13,22 @@ router()->get('/admin/settings/modules/data', [ModuleListController::class, 'dat
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'modules.view');
 
+router()->get('/admin/settings/modules/data/{name}/plan', [ModuleListController::class, 'operationPreview'])
+    ->where('name', '[A-Za-z][A-Za-z0-9_-]*(?:/[A-Za-z][A-Za-z0-9_-]*)?')
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'modules.manage');
+
+router()->get('/admin/settings/modules/data/operations/{operation}', [ModuleListController::class, 'operationStatus'])
+    ->where('operation', '[a-f0-9]{32}')
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'modules.manage');
+
 router()->post('/admin/settings/modules/data/{name}/enable', [ModuleListController::class, 'enable'])
+    ->where('name', '[A-Za-z][A-Za-z0-9_-]*(?:/[A-Za-z][A-Za-z0-9_-]*)?')
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'modules.manage');
+
+router()->post('/admin/settings/modules/data/{name}/transition-enable', [ModuleListController::class, 'enableTransition'])
     ->where('name', '[A-Za-z][A-Za-z0-9_-]*(?:/[A-Za-z][A-Za-z0-9_-]*)?')
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'modules.manage');

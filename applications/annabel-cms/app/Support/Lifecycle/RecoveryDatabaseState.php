@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Codemonster\Cms\Support\Lifecycle;
+
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
+use Codemonster\Cms\Support\Assets\AssetRules;
+use PDO;
+
+final class RecoveryDatabaseState
+{
+    /**
+     * Compare full logical MySQL state while the operator holds the writer
+     * fence. Keep only a digest outside the encrypted backup.
+     */
+    public static function fingerprint(PDO $pdo): string
+    {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') {
+            throw new ModuleBootFailure('extension_restore_database_unsupported');
+        }
+        $extraSchema = $pdo->query('SELECT
+            (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()) +
+            (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE()) +
+            (SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE())');
+        if ($extraSchema === false || (int) $extraSchema->fetchColumn() !== 0) {
+            throw new ModuleBootFailure('extension_restore_database_unsupported');
+        }
+        $inventory = $pdo->query('SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() ORDER BY BINARY TABLE_NAME');
+        if ($inventory === false) {
+            throw new ModuleBootFailure('extension_restore_database_unavailable');
+        }
+        $tables = $inventory->fetchAll(PDO::FETCH_ASSOC);
+        $keys = $pdo->prepare("SELECT COLUMN_NAME FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = 'PRIMARY'
+            ORDER BY SEQ_IN_INDEX");
+        if ($tables === [] || $keys === false) {
+            throw new ModuleBootFailure('extension_restore_database_unavailable');
+        }
+        $hash = hash_init('sha256');
+        foreach ($tables as $table) {
+            if ($table['TABLE_TYPE'] !== 'BASE TABLE' || !$keys->execute([$table['TABLE_NAME']])) {
+                throw new ModuleBootFailure('extension_restore_table_unsupported');
+            }
+            $columns = $keys->fetchAll(PDO::FETCH_COLUMN);
+            if ($columns === []) {
+                throw new ModuleBootFailure('extension_restore_primary_key_required');
+            }
+            $name = self::identifier($table['TABLE_NAME']);
+            $schema = $pdo->query("SHOW CREATE TABLE $name");
+            if ($schema === false || ($shape = $schema->fetch(PDO::FETCH_NUM)) === false) {
+                throw new ModuleBootFailure('extension_restore_database_unavailable');
+            }
+            $schema->closeCursor();
+            hash_update($hash, AssetRules::encode($shape) . "\n");
+            $order = implode(', ', array_map(self::identifier(...), $columns));
+            $rows = $pdo->query("SELECT * FROM $name ORDER BY $order");
+            if ($rows === false) {
+                throw new ModuleBootFailure('extension_restore_database_unavailable');
+            }
+            while (($row = $rows->fetch(PDO::FETCH_NUM)) !== false) {
+                // Length-prefixed fields cover binary data, null and empty
+                // strings without putting private values in receipts.
+                foreach ($row as $value) {
+                    $value = $value === null ? null : (string) $value;
+                    hash_update($hash, $value === null ? "n\n" : strlen($value) . ':' . $value);
+                }
+                hash_update($hash, "\n");
+            }
+        }
+
+        return hash_final($hash);
+    }
+
+    private static function identifier(string $value): string
+    {
+        $quote = chr(96);
+
+        return $quote . str_replace($quote, $quote . $quote, $value) . $quote;
+    }
+}

@@ -199,6 +199,10 @@ verified against its exact artifact and version.
 | Update | A pinned installed record, a strictly newer admitted candidate, the schema maintenance window and an available schema plan. Enabled installed dependents block the operation. Install and update require the selected digest in the schema 2 management request. An update ends disabled. |
 | Uninstall | A disabled installed module, no installed dependent and an ANN-005 reference check before removal. Claims, owned data and migration history remain. |
 
+The Update row applies to ordinary updates. A separately accepted and qualified coordinated deployment profile may retain an enabled dependent only when its exact installed identity and eligibility against both the source and target owner are verified. The transition MUST retain the writer fence and bind exact source and target deployment pins, a verified recovery point, explicit target owner activation, and target readiness before reopening writers. If any condition is missing, enabled installed dependents block the update.
+
+The coordinated profile defined in [ANN-007](extension-lifecycle-standard.md#6-установка-активация-и-обновление) takes effect only after final acceptance of ANN-007 and completion of Stage 9.
+
 Use the separate ANN-005 operator workflow for component schema changes and
 references across an update. Recovery requires a matching set and follows
 [Module Operations](module-operations.md).

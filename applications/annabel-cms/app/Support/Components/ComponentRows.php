@@ -5,9 +5,19 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Support\Components;
 
 use Generator;
+use HashContext;
 
 final class ComponentRows
 {
+    /** @param array{id:int|string,revision:int|string,content:string,content_document:string} $row */
+    public static function appendFingerprint(HashContext $hash, array $row): void
+    {
+        hash_update($hash, json_encode([
+            (string) $row['id'], (string) $row['revision'],
+            hash('sha256', $row['content_document']), hash('sha256', $row['content']),
+        ], JSON_THROW_ON_ERROR) . "\n");
+    }
+
     /** @return Generator<int, array{id:int|string,revision:int|string,content:string,content_document:string}> */
     public static function structured(): Generator
     {

@@ -547,6 +547,58 @@ final class AccessControlMySqlTest extends TestCase
         self::assertFalse($catalog->has('example.read'));
     }
 
+    public function testSchemaPreparationRollsBackPendingClaimsAndGrantsWhenAuditFails(): void
+    {
+        $core = $this->app->make(ModuleManager::class);
+        $source = str_repeat('a', 64);
+        $digest = str_repeat('b', 64);
+        $target = new ModuleDefinition('Example', '1.2.0', $this->directory, metadata: [
+            'permissions' => [
+                ['code' => 'example.read', 'name' => 'Example reader', 'category' => 'Test', 'delegation' => 'delegable'],
+            ],
+        ], digest: $digest);
+        (new \ReflectionProperty(ModuleManager::class, 'verified'))->setValue($core, [$digest => $target]);
+        db()->table('module_installations')->insert([
+            'name' => 'Example', 'installed_version' => '1.1.0', 'artifact_digest' => $source,
+            'is_enabled' => 1, 'installed_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $role = $this->role('example-schema-reader', ['example.read']);
+        $this->login('first-admin', $this->firstAdminPassword);
+        $identity = $this->app->make(\Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface::class)->current(true);
+        $administration = $this->app->make(\Codemonster\Cms\Modules\Auth\Services\AccessAdministration::class);
+        $registry = $this->app->make(\Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry::class);
+        config(['cms.module_schema_maintenance' => true]);
+        $before = db()->table('access_audit')->count();
+        $prepare = function () use ($registry, $digest): void {
+            self::assertTrue(db()->getPdo()->inTransaction());
+            $registry->beginTransition('Example', $digest, 'update');
+            db()->table('module_migration_owners')->insert([
+                'migration' => 'lifecycle_fixture_change', 'module' => 'Example', 'digest' => $digest,
+            ]);
+        };
+
+        db()->statement("CREATE TRIGGER lifecycle_test_abort_audit BEFORE INSERT ON access_audit FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture stop'");
+        $failure = null;
+        try {
+            $administration->authorizeModuleSchemaChange($identity, $target, 'update', db(), $prepare);
+        } catch (\Throwable $caught) {
+            $failure = $caught;
+        } finally {
+            db()->statement('DROP TRIGGER lifecycle_test_abort_audit');
+        }
+        self::assertNotNull($failure);
+        self::assertSame($before, db()->table('access_audit')->count());
+        self::assertTrue(db()->table('role_permission')->where('role_id', $role)->exists());
+        self::assertFalse(db()->table('module_migration_owners')->where('migration', 'lifecycle_fixture_change')->exists());
+        self::assertTrue($registry->snapshot()['Example']['is_enabled']);
+
+        $administration->authorizeModuleSchemaChange($identity, $target, 'update', db(), $prepare);
+        self::assertSame($before + 1, db()->table('access_audit')->count());
+        self::assertFalse(db()->table('role_permission')->where('role_id', $role)->exists());
+        self::assertTrue(db()->table('module_migration_owners')->where('migration', 'lifecycle_fixture_change')->exists());
+        self::assertSame($digest, $registry->snapshot(allowPending: true)['Example']['pending_digest']);
+    }
+
     public function testConcurrentAdministratorsCannotRemoveEachOther(): void
     {
         $second = $this->user('second-admin');

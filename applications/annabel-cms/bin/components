@@ -31,12 +31,15 @@ try {
         throw new RuntimeException('component_operator_required');
     }
     $operation = $argv[1] ?? '';
+    if (is_file($release . '/.env')) {
+        Env::load($release . '/.env');
+    }
     $cmsOperationLock = new ModuleOperationLock($release, exclusive: true);
+    if (in_array($operation, ['prepare', 'emergency-disable'], true)) {
+        $cmsOperationLock->requireWritersOpen();
+    }
     if ($operation === 'check' && count($argv) === 2
         || $operation === 'emergency-disable' && count($argv) === 4 && $argv[3] === '--confirm' && ModuleManifest::validId($argv[2])) {
-        if (is_file($release . '/.env')) {
-            Env::load($release . '/.env');
-        }
         $cmsInstalledState = (new InstallationState($release . '/storage/app/setup/installed.json'))->data();
         if (($cmsInstalledState['phase'] ?? null) !== 'installed') {
             throw new RuntimeException('confirmed_installation_required');
@@ -60,8 +63,12 @@ try {
         }
         $generation = (string) env('CMS_ASSET_GENERATION');
         $catalogue = (new AssetStore((string) env('CMS_ASSET_STORE')))->catalogue($generation, AssetScope::Public);
-        $snapshot = ComponentRegistry::load($release, $catalogue->generation,
-            (string) env('CMS_COMPONENT_REGISTRY_SHA256'), $modules->eligible($records)->modules);
+        $snapshot = ComponentRegistry::load(
+            $release,
+            $catalogue->generation,
+            (string) env('CMS_COMPONENT_REGISTRY_SHA256'),
+            $modules->eligible($records)->modules,
+        );
         $count = 0;
         foreach (ComponentRows::structured() as $row) {
             ComponentDocument::persisted($row['content_document'], $row['content'], $snapshot);

@@ -4,8 +4,11 @@ namespace Codemonster\Cms\Modules\AdminModules\Controllers;
 
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
+use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
+use Codemonster\Cms\Modules\Core\Services\ModuleUpdater;
+use Codemonster\Cms\Support\Lifecycle\ExtensionLifecycleCoordinator;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 
@@ -20,6 +23,8 @@ class SystemUpdateController
         private AdminScreenRendererInterface $admin,
         private ModuleManager $modules,
         private ModuleInstallationRegistry $installations,
+        private UserSessionInterface $users,
+        private ModuleUpdater $updater,
     ) {
     }
 
@@ -35,9 +40,17 @@ class SystemUpdateController
             throw new HttpException(503, 'The module registry is unavailable.');
         }
         $components = [];
+        $updates = [];
+        $actor = $this->users->current();
 
         foreach ($this->modules->availableDefinitions() as $module) {
             if (!$module->system) {
+                $installed = $records[$module->name]['installed_version'] ?? null;
+                if ($actor?->superadministrator && $module->digest !== null && is_string($installed)
+                    && $this->updater->canUpdate($module, $records)
+                ) {
+                    $updates[] = ['name' => $module->name, 'installed' => $installed, 'version' => $module->version];
+                }
                 continue;
             }
 
@@ -74,7 +87,9 @@ class SystemUpdateController
             'total' => $total,
             'current_page' => $page,
             'per_page' => $perPage,
-        ]);
+            'local_updates' => $updates,
+            'operation' => $actor === null ? null : app(ExtensionLifecycleCoordinator::class)->activeSummary($actor),
+        ], 200, ['Cache-Control' => 'private, no-store']);
     }
 
     private function positiveInteger(mixed $value, int $default): int

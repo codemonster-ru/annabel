@@ -27,6 +27,7 @@ const props = defineProps({
   },
   loading: Boolean,
   disabled: Boolean,
+  wrapContent: Boolean,
   returnFocus: { type: Function, default: null },
   closeOnConfirm: {
     type: Boolean,
@@ -61,6 +62,7 @@ function confirm() {
 <template>
   <CmDialog
     :id="id"
+    :class="{ 'app-confirm-dialog--wrapped': wrapContent }"
     :open="open"
     :title="title"
     :description="description"
@@ -70,7 +72,7 @@ function confirm() {
   >
     <slot />
     <template #footer>
-      <div class="app-confirm-dialog__actions">
+      <div class="app-confirm-dialog__actions" :class="{ 'app-confirm-dialog__actions--wrapped': wrapContent }">
         <CmButton variant="secondary" :disabled="loading" :autofocus="!loading" @click="close">
           {{ cancelLabel }}
         </CmButton>
@@ -81,3 +83,15 @@ function confirm() {
     </template>
   </CmDialog>
 </template>
+
+<style scoped>
+.app-confirm-dialog__actions--wrapped {
+  flex-wrap: wrap;
+}
+
+.app-confirm-dialog--wrapped :deep(.cm-dialog__description),
+.app-confirm-dialog--wrapped :deep(.cm-button__label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+</style>

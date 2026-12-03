@@ -119,6 +119,10 @@ final class ModuleAdmissionMySqlTest extends TestCase
         ]);
 
         $digest = $this->admit('demo');
+        $management = $this->worker('inventory');
+        self::assertSame(0, $management['boot_verification_ns']);
+        self::assertGreaterThan(0, $management['verification_ms']);
+        self::assertSame([], $management['files']);
         self::assertSame([], $this->worker('runtime')['files']);
         self::assertContains('2026_11_29_201001_create_s3_demo_table.php', $this->worker('install', 'example/demo')['files']);
         self::assertSame('reference', $this->server->query('SELECT value FROM s3_demo')->fetchColumn());
@@ -296,6 +300,49 @@ final class ModuleAdmissionMySqlTest extends TestCase
         self::assertSame('s3_demo', $this->server->query("SHOW TABLES LIKE 's3_demo'")->fetchColumn());
         self::assertSame([], $this->worker('inventory')['files']);
         $this->worker('install', 'example/demo', expected: 'module_schema_recovery_required');
+    }
+
+    public function testLockLossAfterDdlPreservesClaimsAndStopsTheRunner(): void
+    {
+        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $path = $this->root . '/extensions/candidates/lock-loss';
+        mkdir($path);
+        $this->copyTree(dirname(__DIR__) . '/fixtures/modules-v2/noticeboard', $path);
+        $migration = '2026_12_01_010000_northstar_noticeboard_create_options';
+        $next = '2026_12_01_010099_northstar_noticeboard_must_not_load';
+        $file = $path . '/database/migrations/' . $migration . '.php';
+        $release = <<<'PHP'
+            $connection = db();
+            $name = $connection->selectOne('SELECT DATABASE() AS name')['name'];
+            $lock = \Codemonster\Cms\Support\Lifecycle\SchemaLock::name($name);
+            $released = $connection->selectOne('SELECT RELEASE_LOCK(?) AS released', [$lock]);
+            if ((int) $released['released'] !== 1) {
+                throw new RuntimeException('fixture_lock_not_released');
+            }
+            PHP;
+        file_put_contents($file, str_replace(
+            "        });\n    }",
+            "        });\n        " . str_replace("\n", "\n        ", $release) . "\n    }",
+            file_get_contents($file),
+        ));
+        file_put_contents(
+            $path . '/database/migrations/' . $next . '.php',
+            "<?php throw new RuntimeException('fixture_next_file_loaded');\n",
+        );
+        $digest = $this->admit('lock-loss');
+        $history = $this->server->query('SELECT migration, batch FROM migrations ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+        $this->worker('install', 'northstar/noticeboard', expected: 'module_schema_lock_lost');
+
+        $record = $this->server->query("SELECT pending_digest, is_enabled FROM module_installations WHERE name = 'northstar/noticeboard'")->fetch(PDO::FETCH_ASSOC);
+        self::assertSame($digest, $record['pending_digest']);
+        self::assertSame(0, (int) $record['is_enabled']);
+        self::assertSame(0, (int) $this->server->query('SELECT COUNT(*) FROM m_northstar_noticeboard_options')->fetchColumn());
+        self::assertSame('northstar/noticeboard', $this->server->query("SELECT module FROM module_table_owners WHERE name = 'm_northstar_noticeboard_options'")->fetchColumn());
+        $claims = $this->server->query("SELECT migration FROM module_migration_owners WHERE module = 'northstar/noticeboard' ORDER BY migration")->fetchAll(PDO::FETCH_COLUMN);
+        self::assertSame([$migration, $next], $claims);
+        self::assertSame($history, $this->server->query('SELECT migration, batch FROM migrations ORDER BY id')->fetchAll(PDO::FETCH_ASSOC));
+        $this->worker('runtime', expected: 'module_schema_recovery_required');
+        $this->worker('install', 'northstar/noticeboard', expected: 'module_schema_recovery_required');
     }
 
     public function testLegacyAdoptionAndProviderFailure(): void

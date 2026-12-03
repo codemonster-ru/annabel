@@ -5,6 +5,7 @@ use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
 use Codemonster\Cms\Modules\Setup\Services\DatabaseTarget;
+use Codemonster\Env\Env;
 use Codemonster\Cms\Support\Installation\PrivateFile;
 use Codemonster\Cms\Support\Installation\SetupFailure;
 
@@ -56,7 +57,11 @@ try {
         exit(2);
     }
 
+    if (is_file($root . '/.env')) {
+        Env::load($root . '/.env');
+    }
     $cmsOperationLock = new ModuleOperationLock($root, exclusive: false);
+    $cmsOperationLock->requireWritersOpen();
     $cmsSetup = true;
     require $root . '/bootstrap/app.php';
     $installer = app(CmsInstaller::class);

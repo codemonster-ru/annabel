@@ -76,6 +76,51 @@ Record guest page-cache cold measurements separately. The [paired
 qualification](asset-management-acceptance.md#budget-decision) retains the
 historical cold failures and the owner's budget decision.
 
+### Performance qualification method
+
+Qualification MUST cover the applicable modes for normal warm runtime,
+worker startup and fully cold FPM, deployment readiness, extension capacity,
+and resource guarantees. Each mode MUST use the published absolute budgets,
+comparative guards, and integrity guarantees within their original workloads
+and profiles. Maintenance readiness MUST verify the pinned generation before
+ingress reopens and respect Setup authority. The smoke duration and the
+first request after it MUST be measured separately from restarts,
+publication, activation, and other lifecycle phases.
+
+Before measurement, the protocol MUST specify the exact artifacts and
+deployment pins, workload and session state, environment and background
+load, initial FPM and cache state, timer boundaries, run order, sample sizes,
+and validity criteria. Each series MUST retain raw observations, environment
+snapshots, and a record of deviations. The p95 MUST use nearest rank, the observation at rank ⌈0.95 × n⌉ in the
+sorted sample. All valid successful observations are included. An incomplete applicable series MUST be
+marked INCOMPLETE.
+
+For each row, the report MUST state the absolute result, inter-version
+delta and applicable comparative guard result, within-version capacity
+result, whether the absolute failure is shared with the baseline, the scope
+of comparability, and the confirmed cause or UNRESOLVED. An absolute PASS
+requires a value within the limit. A comparable delta gives the measured
+direction and is checked against the comparative guard where a rule
+applies. When the candidate exceeds its absolute limit, its FAIL stands
+regardless of the baseline result or direction of the delta. An incomparable pair
+MUST be marked INCOMPARABLE with the reason, and any valid standalone
+absolute assessment MUST be retained.
+
+Applicable mandatory budgets and integrity guarantees MUST be verified at
+acceptance of each stage. Where the applicable policy permits an
+exception, the owner MUST explicitly approve ACCEPTED WITH OWNER EXCEPTION
+for the listed rows, exact runtime, deployment pins, environment, and
+workload. The original results, the causes or UNRESOLVED status, and the
+scope of the exception MUST be retained. Any other artifact, stage, or commercial
+deployment requires its own basis for acceptance.
+
+A change to a normative budget or an approved reference profile MUST have
+a separate owner decision stating its scope. A newly approved reference
+environment applies within the scope of that approval. Historical profiles,
+results, and exceptions retain their original scope. Artifact identity and
+integrity, Setup isolation, and authority checks MUST be verified in their
+applicable scope independently of the performance verdict.
+
 ## Reference consumers
 
 The [Pages controller](../../applications/annabel-cms/app/Modules/Pages/Controllers/PageController.php)

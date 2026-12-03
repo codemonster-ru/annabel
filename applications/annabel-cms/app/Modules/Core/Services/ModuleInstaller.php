@@ -15,14 +15,14 @@ class ModuleInstaller
     ) {
     }
 
-    public function install(string $name, \Closure $authorize): void
+    public function install(string $name, \Closure $authorize, ?string $digest = null, ?\Closure $checkpoint = null): void
     {
-        $module = $this->modules->verified($name);
+        $module = $this->modules->verified($name, $digest);
         if ($module === null || !$this->canInstall($module, $this->installations->snapshot())) {
             throw new \RuntimeException('module_install_unavailable');
         }
 
-        $this->schema->run($module, 'install', $authorize);
+        $this->schema->run($module, 'install', $authorize, $checkpoint);
     }
 
     public function uninstall(string $name): void

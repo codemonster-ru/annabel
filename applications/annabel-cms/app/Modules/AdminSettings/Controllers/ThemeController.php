@@ -10,6 +10,7 @@ use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\Ingress;
 use Codemonster\Cms\Support\InterfaceLocale;
+use Codemonster\Cms\Support\Lifecycle\ExtensionLifecycleCoordinator;
 use Codemonster\Cms\Support\SessionRequestLock;
 use Codemonster\Cms\Support\Themes\ThemeAdministration;
 use Codemonster\Cms\Support\Themes\ThemeArtifact;
@@ -102,6 +103,7 @@ final readonly class ThemeController
                 'themes' => $themes, 'currentTheme' => (string) $current['theme_id'],
                 'generation' => $deployment['catalogue']->generation, 'revision' => (int) $current['activation_revision'],
                 'previewEnabled' => ThemePreview::origin() !== null, 'csrfToken' => csrf_token(),
+                'activationPlan' => $actor->superadministrator && ExtensionLifecycleCoordinator::configured(),
             ], 200, self::HEADERS);
         } catch (AssetFailure|ThemeFailure|QueryException) {
             return Response::json(['code' => 'theme_unavailable'], 503, self::HEADERS);
@@ -131,6 +133,19 @@ final readonly class ThemeController
         }
     }
 
+    public function activationPlan(Request $request): Response
+    {
+        try {
+            return Response::json(
+                app(ExtensionLifecycleCoordinator::class)->previewTheme($this->identity($request, query: true)),
+                200,
+                self::HEADERS,
+            );
+        } catch (AssetFailure|ThemeFailure|QueryException) {
+            return Response::json(['code' => 'theme_unavailable'], 503, self::HEADERS);
+        }
+    }
+
     public function write(Request $request, string $operation): Response
     {
         $this->requireOrigin($request, '/admin/settings/themes/' . $operation);
@@ -141,6 +156,19 @@ final readonly class ThemeController
             return WriteRevision::required();
         }
         try {
+            if ($operation === 'activate' && ExtensionLifecycleCoordinator::configured()) {
+                $confirmation = $request->input('confirmation');
+                if (!is_string($confirmation) || $restoreRevision !== null) {
+                    return Response::json(['code' => 'extension_plan_required'], 409, self::HEADERS);
+                }
+
+                return Response::json(app(ExtensionLifecycleCoordinator::class)->applyTheme(
+                    $this->identity($request),
+                    $revision,
+                    $settingsRevision,
+                    $confirmation,
+                ), 200, self::HEADERS);
+            }
             $this->administration->write(
                 $operation,
                 $this->identity($request),

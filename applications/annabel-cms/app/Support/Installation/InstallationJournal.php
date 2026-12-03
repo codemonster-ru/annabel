@@ -28,7 +28,7 @@ final class InstallationJournal
     }
 
     /** @param array<string, mixed> $state */
-    public static function matchesRuntime(array $state): bool
+    public static function matchesRuntime(array $state, ?ConnectionInterface $db = null): bool
     {
         try {
             $target = config('database.connections.mysql');
@@ -37,7 +37,7 @@ final class InstallationJournal
             ) {
                 return false;
             }
-            $db = db();
+            $db ??= db();
             $record = self::read($db);
             $server = $db->selectOne('SELECT @@server_uuid AS id');
 

@@ -88,9 +88,9 @@ final class PermissionRegistry
     }
 
     /** @return list<string> */
-    public function declaredModuleCodes(string $name, bool $installed = true): array
+    public function declaredModuleCodes(string $name, bool $installed = true, ?string $digest = null): array
     {
-        $digest = $installed ? ($this->installations->records()[$name]['artifact_digest'] ?? null) : null;
+        $digest = $installed ? ($this->installations->records()[$name]['artifact_digest'] ?? null) : $digest;
         $module = $installed && $digest === null ? null : $this->modules->verified($name, $digest);
         $declarations = $module?->metadata['permissions'] ?? [];
         if ($module === null || $module->system || !is_array($declarations)) {

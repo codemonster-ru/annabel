@@ -38,14 +38,17 @@ final class ArtifactIntegrity
 
     public static function moduleDigest(string $root, int $schemaVersion): string
     {
+        return hash('sha256', json_encode(self::moduleInventory($root, $schemaVersion), JSON_THROW_ON_ERROR));
+    }
+
+    /** @return array<string,string> */
+    public static function moduleInventory(string $root, int $schemaVersion): array
+    {
         if ($schemaVersion !== 2) {
-            return self::digest($root);
+            return self::inventory($root);
         }
 
-        return hash('sha256', json_encode(
-            self::inventory($root, 512, 12, 16 * 1024 * 1024, moduleProfile: true),
-            JSON_THROW_ON_ERROR,
-        ));
+        return self::inventory($root, 512, 12, 16 * 1024 * 1024, moduleProfile: true);
     }
 
     /** @return array<string, string> */

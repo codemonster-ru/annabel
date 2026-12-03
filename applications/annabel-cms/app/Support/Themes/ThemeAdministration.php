@@ -20,6 +20,8 @@ final readonly class ThemeAdministration
     /**
      * @param array<string,mixed> $target
      * @param array<string,mixed> $settings
+     * @param \Closure():void|null $beforeTransition
+     * @param \Closure():void|null $afterTransition
      */
     public function write(
         string $action,
@@ -28,6 +30,9 @@ final readonly class ThemeAdministration
         int $settingsRevision,
         array $settings = [],
         ?int $restoreRevision = null,
+        ?\Closure $beforeTransition = null,
+        ?\Closure $afterTransition = null,
+        ?string $correlation = null,
     ): void {
         $activating = $action === 'activate';
         $permission = $activating ? 'themes.activate' : 'themes.settings.update';
@@ -53,7 +58,10 @@ final readonly class ThemeAdministration
             $settingsRevision,
             $action,
             $normalized,
-            $restoreRevision
+            $restoreRevision,
+            $beforeTransition,
+            $afterTransition,
+            $correlation,
         ): void {
             $actor = $this->authority->actor($permission, $activating);
             $current = $this->state->lock();
@@ -82,6 +90,9 @@ final readonly class ThemeAdministration
             if ($active && $activating && $restoreRevision === null && (int) $current['settings_revision'] === $revision) {
                 return;
             }
+            if ($beforeTransition !== null) {
+                $beforeTransition();
+            }
             if (!$activating || $revision === 0 || $restoreRevision !== null) {
                 $this->state->save(db(), $theme, ++$revision, $values);
             }
@@ -94,8 +105,11 @@ final readonly class ThemeAdministration
                 'after' => ($activating || $active) ? $next : array_replace(array_intersect_key($current, $next), [
                     'settings_target_id' => $theme['id'], 'settings_target_digest' => $theme['digest'], 'target_revision' => $revision,
                 ]),
-                'reference' => bin2hex(random_bytes(8)),
+                'reference' => $correlation ?? bin2hex(random_bytes(8)),
             ]);
+            if ($afterTransition !== null) {
+                $afterTransition();
+            }
         });
     }
 

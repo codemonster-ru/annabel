@@ -5,6 +5,9 @@ import { t } from '../../../../../resources/js/componentI18n.js';
 import { translateLabel } from '../../../../../resources/js/i18n.js';
 import AppField from '../../../../../resources/js/components/AppField.vue';
 import AppConfirmDialog from '../../../../Admin/resources/js/components/AppConfirmDialog.vue';
+import ExtensionOperationPlan from '../../../../Admin/resources/js/components/ExtensionOperationPlan.vue';
+import ExtensionOperationStatus from '../../../../Admin/resources/js/components/ExtensionOperationStatus.vue';
+import { useExtensionOperation } from '../../../../Admin/resources/js/support/useExtensionOperation.js';
 import { requestAdmin } from '../../../../Admin/resources/js/support/adminApi.js';
 
 const props = defineProps({ user: { type: Object, default: null } });
@@ -24,11 +27,15 @@ const password = ref('');
 const passwordError = ref('');
 const restoreRevision = ref('');
 const trigger = ref(null);
+const activationPlan = ref(null);
+const lifecycleStatus = useExtensionOperation();
+const { operation: lifecycleOperation, unknown: lifecycleUnknown, id: operationId } = lifecycleStatus;
 const selected = computed(() => themes.value.find((theme) => theme.id === selectedId.value));
 const privileged = computed(() => props.user?.roles?.includes('admin') ?? false);
 const canEdit = computed(() => privileged.value || !!props.user?.permissions?.includes('themes.settings.update'));
 const available = computed(() => selected.value?.status === 'available');
 const system = computed(() => themes.value.find((theme) => theme.system));
+const signedActivation = computed(() => status.value?.activationPlan && ['activate', 'system'].includes(action.value));
 
 function select(theme) {
   if (!theme) return;
@@ -45,6 +52,7 @@ async function load() {
     const response = await requestAdmin(endpoint + '/data');
     if (!response.ok) throw new Error(response.payload.message);
     status.value = response.payload;
+    if (status.value.activationPlan) lifecycleStatus.resume();
     themes.value = response.payload.themes;
     select(selected.value ?? themes.value.find((theme) => theme.active) ?? themes.value[0]);
   } catch (failure) {
@@ -68,7 +76,30 @@ function payload(theme) {
 
 function ask(operation, event) {
   trigger.value = event?.currentTarget || document.activeElement;
+  activationPlan.value = null;
   action.value = operation;
+}
+
+async function previewActivation() {
+  const theme = action.value === 'system' ? system.value : selected.value;
+  if (!theme || pending.value) return;
+  const params = new URLSearchParams({ id: theme.id, version: theme.version, digest: theme.digest, generation: status.value.generation });
+  pending.value = true;
+  error.value = '';
+  try {
+    const response = await requestAdmin(endpoint + '/activation-plan?' + params, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+    if (response.code === 'recent_confirmation_required') {
+      passwordOpen.value = true;
+    } else if (response.ok) {
+      activationPlan.value = response.payload;
+    } else {
+      error.value = response.payload.message;
+    }
+  } catch (failure) {
+    error.value = failure.message || t('theme.unavailable');
+  } finally {
+    pending.value = false;
+  }
 }
 
 async function write(operation) {
@@ -82,6 +113,22 @@ async function write(operation) {
     const body = payload(theme);
     if (operation === 'save') body.set('settings', JSON.stringify(model.value));
     if (operation === 'restore') body.set('restore_revision', String(restoreRevision.value));
+    if (signedActivation.value) {
+      const confirmation = activationPlan.value?.confirmation;
+      if (!confirmation) return;
+      body.set('confirmation', confirmation.token);
+      const result = await lifecycleStatus.submit(endpoint + '/activate', body, confirmation.operationId);
+      activationPlan.value = null;
+      if (!result.ok && !lifecycleUnknown.value) {
+        error.value = result.message;
+        conflict.value = Boolean(result.stale);
+        return;
+      }
+      action.value = '';
+      await load();
+      if (operation === 'system') select(system.value);
+      return;
+    }
     const response = await requestAdmin(endpoint + '/' + (operation === 'system' ? 'activate' : operation), {
       method: 'POST', body,
     });
@@ -136,6 +183,8 @@ onMounted(load);
 
 <template>
   <section class="theme-screen" :aria-busy="loading || pending">
+    <ExtensionOperationStatus v-if="status?.activationPlan && (!lifecycleOperation || lifecycleOperation.kind === 'theme')"
+      :operation="lifecycleOperation" :unknown="lifecycleUnknown" :operation-id="operationId" @refresh="lifecycleStatus.refresh()" />
     <p v-if="loading" role="status">{{ t('theme.loading') }}</p>
     <CmAlert v-if="error" tone="danger" role="alert">
       {{ error }}
@@ -223,8 +272,15 @@ onMounted(load);
     </CmCard>
 
     <AppConfirmDialog :open="!!action && !passwordOpen && action !== 'password'" :title="t('theme.' + action)"
-      :return-focus="formTrigger" :disabled="pending" :loading="pending" :close-on-confirm="false"
-      @update:open="!$event && (action = '')" @confirm="write(action)" />
+      :return-focus="formTrigger" :disabled="pending || (signedActivation && !activationPlan?.confirmation)" :loading="pending" :close-on-confirm="false"
+      :wrap-content="signedActivation"
+      @update:open="!$event && (action = '')" @confirm="write(action)">
+      <template v-if="signedActivation">
+        <CmButton type="button" variant="secondary" :disabled="pending" @click="previewActivation">{{ t('operation.prepare') }}</CmButton>
+        <ExtensionOperationPlan v-if="activationPlan" :plan="activationPlan.plan" />
+        <CmAlert v-if="error" tone="danger" role="alert">{{ error }}</CmAlert>
+      </template>
+    </AppConfirmDialog>
     <AppConfirmDialog :open="passwordOpen" :title="t('ui.confirm_your_password')" :return-focus="formTrigger"
       :disabled="!password || pending" :loading="pending" :close-on-confirm="false" confirm-variant="primary"
       @update:open="!$event && (passwordOpen = false)" @confirm="confirmPassword">

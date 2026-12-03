@@ -6,6 +6,7 @@ import { onMounted, ref, watch } from 'vue';
 import { CmAlert } from '@codemonster-ru/ui-vue';
 import { CmCard } from '@codemonster-ru/ui-vue';
 import AppDataTable from '../../../../../resources/js/components/AppDataTable.vue';
+import ExtensionOperationStatus from '../../../../Admin/resources/js/components/ExtensionOperationStatus.vue';
 import { CmTabs } from '@codemonster-ru/ui-vue';
 import { formatDateTime } from '../../../../Admin/resources/js/support/dateTime';
 
@@ -33,6 +34,8 @@ const channel = ref('');
 const lastCheckedAt = ref('');
 const lastSuccessfulUpdateAt = ref('');
 const components = ref([]);
+const currentOperation = ref(null);
+const localUpdates = ref([]);
 const activeTab = ref('updates');
 const page = ref(1);
 const pageSize = ref(10);
@@ -80,6 +83,8 @@ async function loadSystem() {
       ? payload.components
       : [];
     totalComponents.value = Number.isFinite(payload.total) ? payload.total : 0;
+    currentOperation.value = payload.operation || null;
+    localUpdates.value = Array.isArray(payload.local_updates) ? payload.local_updates : [];
   } catch (exception) {
     if (!read.current()) return;
     listFailed.value = true;
@@ -97,6 +102,13 @@ watch([page, pageSize], loadSystem);
 
 <template>
   <div class="system-update-screen">
+    <ExtensionOperationStatus :operation="currentOperation" @refresh="loadSystem" />
+    <CmCard v-if="localUpdates.length">
+      <h2>{{ t('operation.local_updates') }}</h2>
+      <ul>
+        <li v-for="update in localUpdates" :key="update.name">{{ update.name }} · {{ update.installed }} → {{ update.version }}</li>
+      </ul>
+    </CmCard>
     <CmAlert v-if="error" tone="danger" :title="t('ui.system_updates')">{{ error }} <CmButton variant="secondary" @click="loadSystem">{{ t('ui.try_again') }}</CmButton></CmAlert>
     <CmTabs id="system-update-tabs" v-model="activeTab" :items="tabs" :scroll-controls="false">
       <template #panel="{ activeValue }">

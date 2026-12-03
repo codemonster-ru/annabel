@@ -3,16 +3,13 @@
 
 declare(strict_types=1);
 
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Support\Assets\AssetRules;
-use Codemonster\Cms\Support\Themes\ThemeDeployment;
 use Codemonster\Cms\Support\Themes\ThemeFailure;
-use Codemonster\Cms\Support\Themes\ThemeMetadata;
+use Codemonster\Cms\Support\Themes\ThemeReconciler;
 use Codemonster\Cms\Support\Themes\ThemeRegistry;
-use Codemonster\Cms\Support\Themes\ThemeSettings;
-use Codemonster\Cms\Support\Themes\ThemeState;
 use Codemonster\Env\Env;
-use Codemonster\Database\Contracts\ConnectionInterface;
 
 if (PHP_SAPI !== 'cli') {
     exit(1);
@@ -35,7 +32,13 @@ try {
         exit(0);
     }
 
+    if (is_file($root . '/.env')) {
+        Env::load($root . '/.env');
+    }
     $cmsOperationLock = new ModuleOperationLock($root, exclusive: true);
+    if (in_array($operation, ['admit', 'reconcile'], true)) {
+        $cmsOperationLock->requireWritersOpen();
+    }
     if ($operation === 'admit' && $argc === 4) {
         echo AssetRules::encode($registry->admit($argv[2], $argv[3])), PHP_EOL;
         exit(0);
@@ -43,75 +46,11 @@ try {
     if ($operation !== 'reconcile' || $argc !== 2) {
         throw new ThemeFailure('usage: themes inspect HANDLE | admit HANDLE SHA256 | reconcile');
     }
-    if (is_file($root . '/.env')) {
-        Env::load($root . '/.env');
-    }
     require $root . '/bootstrap/app.php';
-    $deployment = app(ThemeDeployment::class);
-    $state = new ThemeState();
-    $target = $deployment->snapshot();
-    $generation = $target['catalogue']->generation;
-    if (!db()->table('theme_selection')->where('id', 1)->exists()) {
-        $system = $target['themes'][ThemeMetadata::SYSTEM];
-        $deployment->target($target, $system['id'], $system['version'], $system['digest']);
-        $state->initialize(db(), $system, $generation);
-        echo AssetRules::encode(['status' => 'initialized', 'theme' => ThemeMetadata::SYSTEM]), PHP_EOL;
-        exit(0);
-    }
-    $before = $state->active();
-    if ($before['asset_generation'] === $generation) {
-        $deployment->target($target, $before['theme_id'], $before['artifact_version'], $before['artifact_digest']);
-        echo AssetRules::encode(['status' => 'unchanged', 'theme' => $before['theme_id']]), PHP_EOL;
-        exit(0);
-    }
-    $theme = $target['themes'][$before['theme_id']] ?? null;
-    if ($theme === null) {
-        throw new ThemeFailure('select_system_in_previous_generation_before_removing_theme');
-    }
-    $deployment->target($target, $theme['id'], $theme['version'], $theme['digest']);
-    $migration = ['omittedSettings' => []];
-    db()->transaction(function (ConnectionInterface $db) use ($state, $deployment, $theme, $generation, &$migration, $before): void {
-        $current = $state->lock();
-        if ((int) $current['activation_revision'] !== (int) $before['activation_revision']) {
-            throw new ThemeFailure('theme_revision_conflict');
-        }
-        $revision = (int) ($state->snapshot($theme)['revision'] ?? 0);
-        if ($before['artifact_digest'] !== $theme['digest'] && $revision === 0) {
-            $old = json_decode($before['settings'], true, 17, JSON_THROW_ON_ERROR);
-            if (!is_array($old)) {
-                throw new ThemeFailure('theme_settings_snapshot_invalid');
-            }
-            $compatible = [];
-            foreach ($theme['schema'] as $field) {
-                $key = $field['key'];
-                if (array_key_exists($key, $old)) {
-                    try {
-                        ThemeSettings::values([$field], [$key => $old[$key]]);
-                        $compatible[$key] = $old[$key];
-                    } catch (ThemeFailure) {
-                        // The report identifies fields requiring operator review without exposing values.
-                    }
-                }
-            }
-            $migration['omittedSettings'] = array_values(array_diff(array_keys($old), array_keys($compatible)));
-            if ($migration['omittedSettings'] !== []) {
-                throw new ThemeFailure('theme_settings_review_required: ' . implode(', ', $migration['omittedSettings']));
-            }
-            $state->save($db, $theme, $revision = 1, ThemeSettings::values($theme['schema'], $compatible));
-        }
-        $deployment->recheckGeneration($generation);
-        $next = $state->selection($theme, $generation, $revision, (int) $before['activation_revision'] + 1);
-        $state->compareAndSet((int) $before['activation_revision'], $next);
-        if (!$db->table('access_audit')->insert([
-            'actor' => 'operator', 'action' => 'theme.reconcile', 'target' => 'theme:' . $theme['id'],
-            'changes' => AssetRules::encode(['before' => array_intersect_key($current, $next), 'after' => $next]),
-            'created_at' => gmdate('Y-m-d H:i:s'),
-        ])) {
-            throw new ThemeFailure('theme_audit_failed');
-        }
-    });
-    echo AssetRules::encode(['status' => 'reconciled', 'theme' => $theme['id']] + $migration), PHP_EOL;
+    echo AssetRules::encode(app(ThemeReconciler::class)->reconcile()), PHP_EOL;
 } catch (Throwable $error) {
-    fwrite(STDERR, ($error instanceof ThemeFailure ? $error->getMessage() : 'theme_operator_operation_failed') . PHP_EOL);
+    $code = $error instanceof ThemeFailure || $error instanceof ModuleBootFailure
+        ? $error->getMessage() : 'theme_operator_operation_failed';
+    fwrite(STDERR, $code . PHP_EOL);
     exit(1);
 }

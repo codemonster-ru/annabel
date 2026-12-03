@@ -68,6 +68,7 @@ try {
 
     $cmsProfile = ModuleProfile::Runtime;
     $cmsOperationLock = new ModuleOperationLock($base, exclusive: false);
+    $cmsOperationLock->requireWritersOpen();
     // Framework boot gets an empty, request-local ID. No CMS session cookies are sent.
     $_COOKIE[SessionRequestLock::COOKIE_NAME] = bin2hex(random_bytes(16));
     $app = require $base . '/bootstrap/app.php';

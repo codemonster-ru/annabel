@@ -6,9 +6,12 @@ use Codemonster\Cms\Modules\Core\ModuleBootFailure;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Modules\Core\ModuleServiceProvider;
+use Codemonster\Cms\Modules\Core\Services\NativeSchemaCommands;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Installation\SetupFailure;
 use Codemonster\Cms\Support\RuntimeDirectory;
+use Codemonster\Database\ExecutableStepAction;
+use Codemonster\Env\Env;
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
@@ -20,13 +23,30 @@ foreach (['packages.php', 'config.php', 'routes.php'] as $cache) {
     }
 }
 
+$cmsSchemaAction = null;
+$cmsSchemaStatus = false;
 if ($cmsProfile === ModuleProfile::Maintenance && PHP_SAPI === 'cli') {
     $command = $_SERVER['argv'][1] ?? null;
     if (in_array($command, ['config:cache', 'route:cache', 'optimize'], true)) {
         throw new ModuleBootFailure('global_cms_bootstrap_caches_disabled');
     }
-    if (in_array($command, ['migrate', 'migrate:rollback', 'seed'], true)) {
-        $cmsOperationLock ??= new ModuleOperationLock(dirname(__DIR__), exclusive: true);
+    if (in_array($command, ['db:wipe', 'db:truncate'], true)) {
+        throw new ModuleBootFailure('unsupported_cms_schema_command');
+    }
+    $cmsSchemaAction = match ($command) {
+        'migrate' => ExecutableStepAction::Migrate,
+        'migrate:rollback' => ExecutableStepAction::Rollback,
+        'seed' => ExecutableStepAction::Seed,
+        default => null,
+    };
+    $cmsSchemaStatus = $command === 'migrate:status';
+    if ($cmsSchemaAction !== null || $cmsSchemaStatus) {
+        $root = dirname(__DIR__);
+        if (is_file($root . '/.env')) {
+            Env::load($root . '/.env');
+        }
+        $cmsOperationLock ??= new ModuleOperationLock($root, exclusive: true);
+        $cmsOperationLock->requireWritersOpen();
     }
 }
 
@@ -44,5 +64,9 @@ if (isset($cmsInstalledState) && !($cmsInstalledState['legacy'] ?? false) && !In
 $core = new ModuleServiceProvider($app);
 $core->register($cmsOperationLock ?? null);
 $core->boot(profile: $cmsProfile);
+
+if ($cmsSchemaAction !== null || $cmsSchemaStatus) {
+    NativeSchemaCommands::register($app, $cmsSchemaAction, $cmsOperationLock ?? null);
+}
 
 return $app;

@@ -92,6 +92,18 @@ final class AssetStore
         return $this->verifyDirectory($this->generation($generation), $generation);
     }
 
+    /** @return array<string,mixed> */
+    public function verifyActive(string $generation): array
+    {
+        $metadata = $this->verify($generation);
+        $ready = AssetRules::read(ArtifactIntegrity::path($this->generation($generation), 'ready'), 1024);
+        if ($ready !== ['generation' => $generation] || $this->state()['active'] !== $generation) {
+            throw new AssetFailure('asset_activation_incomplete');
+        }
+
+        return $metadata;
+    }
+
     /** @return array<string, mixed> */
     public function check(string $generation): array
     {
@@ -127,14 +139,23 @@ final class AssetStore
     }
 
     /** @return array{generation: string, reasons: list<string>, retired: bool} */
-    public function retire(string $generation, ?string $archive, bool $apply, int $keepSeconds, int $minimum = 2): array
-    {
-        return $this->locked(function () use ($generation, $archive, $apply, $keepSeconds, $minimum): array {
+    public function retire(
+        string $generation,
+        ?string $archive,
+        bool $apply,
+        int $keepSeconds,
+        int $minimum = 2,
+        ?string $deployed = null,
+    ): array {
+        return $this->locked(function () use ($generation, $archive, $apply, $keepSeconds, $minimum, $deployed): array {
             $directory = $this->generation($generation);
             $state = $this->state();
             $reasons = [];
             if (($state['active'] ?? null) === $generation) {
                 $reasons[] = 'active_generation';
+            }
+            if ($deployed === $generation) {
+                $reasons[] = 'deployment_pinned_generation';
             }
             if (count(glob($this->root . '/generations/*', GLOB_ONLYDIR) ?: []) <= $minimum) {
                 $reasons[] = 'minimum_retained_generations';

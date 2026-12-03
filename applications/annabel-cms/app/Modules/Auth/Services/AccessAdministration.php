@@ -7,6 +7,8 @@ use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Models\Role;
 use Codemonster\Cms\Modules\Auth\Models\User;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
+use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Database\Contracts\ConnectionInterface;
 
 final class AccessAdministration
 {
@@ -344,8 +346,9 @@ final class AccessAdministration
         string $action,
         bool $restoreGrants,
         callable $transition,
+        ?string $correlation = null,
     ): void {
-        $this->transaction->run(function () use ($session, $module, $action, $restoreGrants, $transition): void {
+        $this->transaction->run(function () use ($session, $module, $action, $restoreGrants, $transition, $correlation): void {
             $actor = $this->confirmedAdministrator($session);
             $codes = $action === 'enable' ? $this->permissions->declaredModuleCodes($module) : [];
             $grants = $action === 'disable' ? $this->moduleAssignments($module)
@@ -366,23 +369,55 @@ final class AccessAdministration
             if ($action === 'uninstall') {
                 $grants = $this->retireModuleAssignments($module);
             }
-            $this->transaction->audit($actor->id, 'module.' . $action, 'module:' . $module, ['assignments' => $grants]);
+            $audit = ['assignments' => $grants];
+            if ($correlation !== null) {
+                $audit['correlation'] = $correlation;
+            }
+            $this->transaction->audit($actor->id, 'module.' . $action, 'module:' . $module, $audit);
             $this->permissions->refresh();
         });
     }
 
-    public function authorizeModuleSchemaChange(AuthenticatedUser $session, string $module, string $action): void
+    /** @return array{count:int,fingerprint:string} */
+    public function previewModuleChange(AuthenticatedUser $session, string $module): array
     {
-        if (config('cms.module_schema_maintenance') !== true) {
+        $this->confirmedAdministrator($session);
+        $grants = array_map(static fn (array $row): string => $row['role_id'] . ':' . $row['permission'], $this->moduleAssignments($module));
+        sort($grants, SORT_STRING);
+
+        return ['count' => count($grants), 'fingerprint' => hash('sha256', json_encode($grants, JSON_THROW_ON_ERROR))];
+    }
+
+    /** @param \Closure():void $prepare */
+    public function authorizeModuleSchemaChange(
+        AuthenticatedUser $session,
+        ModuleDefinition $target,
+        string $action,
+        ConnectionInterface $connection,
+        \Closure $prepare,
+        ?string $correlation = null,
+    ): void {
+        if (config('cms.module_schema_maintenance') !== true
+            && ($correlation === null || app(ModuleManager::class)->writersClosedFor() !== $correlation)
+        ) {
             throw new HttpException(409, 'Module schema changes require an operator maintenance window.', [
                 'X-Annabel-Error-Code' => 'module_maintenance_required',
             ]);
         }
-        $this->transaction->run(function () use ($session, $module, $action): void {
+        if (db()->getPdo() !== $connection->getPdo()) {
+            throw new \RuntimeException('module_schema_connection_mismatch');
+        }
+        $this->transaction->run(function () use ($session, $target, $action, $prepare, $correlation): void {
             $actor = $this->confirmedAdministrator($session);
-            $this->permissions->declaredModuleCodes($module, installed: false);
+            $module = $target->name;
+            $this->permissions->declaredModuleCodes($module, installed: false, digest: $target->digest);
+            $prepare();
             $grants = $this->retireModuleAssignments($module);
-            $this->transaction->audit($actor->id, 'module.prepare_' . $action, 'module:' . $module, ['revoked' => $grants]);
+            $audit = ['revoked' => $grants];
+            if ($correlation !== null) {
+                $audit['correlation'] = $correlation;
+            }
+            $this->transaction->audit($actor->id, 'module.prepare_' . $action, 'module:' . $module, $audit);
         });
     }
 

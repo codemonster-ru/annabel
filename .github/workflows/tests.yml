@@ -200,6 +200,36 @@ jobs:
             - name: Audit CMS dependencies
               run: composer audit:cms
 
+    distribution:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v5
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.4'
+                  coverage: none
+                  extensions: mbstring, pdo_mysql, sodium
+                  tools: composer:v2
+
+            - name: Install root test dependencies
+              run: composer install --no-interaction --prefer-dist --no-progress
+
+            - name: Build and verify Distribution Server
+              run: |
+                  scratch="$(mktemp -d "$RUNNER_TEMP/annabel-distribution.XXXXXX")"
+                  export COMPOSER_CACHE_DIR="$scratch/composer-cache"
+                  python3 applications/codemonster-distribution/tools/build.py "$scratch/runtime" "$scratch/distribution.tar.gz"
+                  COMPOSER_DISABLE_NETWORK=1 python3 applications/codemonster-distribution/tools/build.py "$scratch/offline" "$scratch/distribution-offline.tar.gz"
+                  cmp "$scratch/distribution.tar.gz" "$scratch/distribution-offline.tar.gz"
+                  composer check-platform-reqs --working-dir="$scratch/runtime" --no-dev
+                  (cd "$scratch/runtime" && sha256sum -c shared/source-manifest.sha256)
+                  TMPDIR="$scratch" vendor/bin/phpunit --no-configuration --bootstrap "$scratch/runtime/vendor/autoload.php" \
+                    --do-not-cache-result --fail-on-empty-test-suite applications/codemonster-distribution/tests/ArchiveStoreTest.php
+
     integration-mysql:
         runs-on: ubuntu-latest
 

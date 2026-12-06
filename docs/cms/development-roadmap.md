@@ -182,8 +182,9 @@ additional recovery qualification remain open.
 ## 10. Extension Distribution & Licensing
 
 **OPEN.** The CMS and Distribution Server implementation is in the monorepo.
-[ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2. Development and
-qualification are paused. See the [Stage 10 checkpoint](stage-10-checkpoint.ru.md).
+Development resumed on 2026-12-07 under the approved roadmap.
+[ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2. Formal
+qualification remains open. See the [Stage 10 checkpoint](stage-10-checkpoint.ru.md).
 
 - **Dependencies.** Stage 9, Release and Compatibility and Security evidence,
   and the owner's decision on publishers, channels, and commercial terms.

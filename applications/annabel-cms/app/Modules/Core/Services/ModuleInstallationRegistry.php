@@ -127,9 +127,13 @@ class ModuleInstallationRegistry
         foreach ($rows as $row) {
             $migration = $row['migration'] ?? null;
             $batch = $row['batch'] ?? null;
-            if (is_string($migration) && (is_int($batch) || (is_string($batch) && preg_match('/\A-?\d+\z/', $batch) === 1))) {
-                $history[] = ['migration' => $migration, 'batch' => (int) $batch];
+            if (is_string($batch) && preg_match('/\A-?\d+\z/', $batch) === 1) {
+                $batch = (int) $batch;
             }
+            if (!is_string($migration) || !is_int($batch)) {
+                throw new \RuntimeException('module_migration_identity_conflict');
+            }
+            $history[] = ['migration' => $migration, 'batch' => $batch];
         }
 
         return $history;
@@ -147,7 +151,12 @@ class ModuleInstallationRegistry
         }
 
         try {
-            $ran = array_count_values(array_column(self::readMigrationHistory($this->connection), 'migration'));
+            $ran = [];
+            foreach (self::readMigrationHistory($this->connection) as ['migration' => $migration]) {
+                $key = strtolower($migration);
+                // A repeated folded name marks an ambiguous history entry.
+                $ran[$key] = array_key_exists($key, $ran) ? null : $migration;
+            }
             $owners = array_column($this->connection->table('module_migration_owners')->get(), null, 'migration');
             $tableOwners = array_filter($optional, static fn (ModuleDefinition $module): bool => $module->tables !== [])
                 ? (new ModuleTableClaims($this->connection))->owners() : [];
@@ -165,8 +174,9 @@ class ModuleInstallationRegistry
             }
             foreach (glob($module->path . '/' . $module->migrations . '/*.php') ?: [] as $file) {
                 $migration = basename($file, '.php');
-                $owner = $owners[strtolower($migration)] ?? null;
-                if (($ran[$migration] ?? 0) !== 1 || ($owner['module'] ?? null) !== $name
+                $key = strtolower($migration);
+                $owner = $owners[$key] ?? null;
+                if (($ran[$key] ?? null) !== $migration || ($owner['module'] ?? null) !== $name
                     || ($owner['digest'] ?? null) !== hash_file('sha256', $file)
                 ) {
                     $issues[$name] = 'installed_schema_mismatch';

@@ -5,50 +5,92 @@ namespace Codemonster\Cms\Tests\Unit\Core;
 use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Core\ModuleBootFailure;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
+use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\ReleaseCatalog;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
+use Codemonster\Cms\Modules\Core\Services\ModuleSchemaTransition;
 use Codemonster\Config\Config;
 use Codemonster\Database\Connection;
 use PDO;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
+use ReflectionProperty;
+use RuntimeException;
 
 class ModuleInstallationRegistryTest extends TestCase
 {
+    private const DEMO_MIGRATION = '2026_11_29_201001_create_s3_demo_table';
+
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
     public function testSchemaChecksReadConfiguredMigrationHistoryWithoutWrites(): void
     {
-        $connection = $this->migrationHistoryConnection();
-        $connection->statement('CREATE TABLE site_migration_history (id INTEGER PRIMARY KEY, migration TEXT, batch INTEGER)');
-        $connection->statement('CREATE TABLE module_migration_owners (migration TEXT PRIMARY KEY, module TEXT, digest TEXT)');
         $module = $this->demoModule();
-        $migration = '2026_11_29_201001_create_s3_demo_table';
-        $connection->table('site_migration_history')->insert(['migration' => $migration, 'batch' => 2]);
-        $connection->table('site_migration_history')->insert(['migration' => 'bundled_history', 'batch' => 1]);
+        $connection = $this->installedMigrationHistoryConnection($module);
+        $connection->table('site_migration_history')->insert(['migration' => 'bundled_history', 'batch' => -1]);
         $connection->table('site_migration_history')->insert(['migration' => 'later_in_batch', 'batch' => 2]);
-        $connection->table('site_migration_history')->insert(['migration' => 'invalid_batch', 'batch' => 'unknown']);
-        $connection->table('module_migration_owners')->insert([
-            'migration' => $migration,
-            'module' => $module->name,
-            'digest' => hash_file('sha256', $module->path . '/' . $module->migrations . '/' . $migration . '.php'),
-        ]);
         $connection->getPdo()->setAttribute(PDO::ATTR_STRINGIFY_FETCHES, true);
         $connection->statement('PRAGMA query_only = ON');
 
         self::assertSame([
-            ['migration' => 'bundled_history', 'batch' => 1],
-            ['migration' => $migration, 'batch' => 2],
+            ['migration' => 'bundled_history', 'batch' => -1],
+            ['migration' => self::DEMO_MIGRATION, 'batch' => 2],
             ['migration' => 'later_in_batch', 'batch' => 2],
         ], ModuleInstallationRegistry::readMigrationHistory($connection));
         $registry = new ModuleInstallationRegistry($connection);
         self::assertSame([], $registry->schemaIssues([$module->name => $module]));
 
-        $connection->statement('PRAGMA query_only = OFF');
-        $connection->table('site_migration_history')->insert(['migration' => $migration, 'batch' => 3]);
+        $transition = $this->schemaTransition($registry, $connection);
+        self::assertSame([self::DEMO_MIGRATION], array_keys($transition->preview($module)['migrations']));
+    }
+
+    #[DataProvider('duplicateMigrationNames')]
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testRuntimeRejectsAmbiguousMigrationHistory(string $duplicate): void
+    {
+        $module = $this->demoModule();
+        $connection = $this->installedMigrationHistoryConnection($module);
+        $connection->table('site_migration_history')->insert(['migration' => $duplicate, 'batch' => 3]);
         $connection->statement('PRAGMA query_only = ON');
+        $registry = new ModuleInstallationRegistry($connection);
+
         self::assertSame([$module->name => 'installed_schema_mismatch'], $registry->schemaIssues([$module->name => $module]));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function duplicateMigrationNames(): array
+    {
+        return [
+            'same name' => [self::DEMO_MIGRATION],
+            'same folded name' => [strtoupper(self::DEMO_MIGRATION)],
+        ];
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMalformedMigrationHistoryBlocksRuntimeAndPreview(): void
+    {
+        $module = $this->demoModule();
+        $connection = $this->installedMigrationHistoryConnection($module);
+        $connection->table('site_migration_history')->insert(['migration' => self::DEMO_MIGRATION, 'batch' => 'unknown']);
+        $connection->statement('PRAGMA query_only = ON');
+        $registry = new ModuleInstallationRegistry($connection);
+
+        try {
+            $registry->schemaIssues([$module->name => $module]);
+            self::fail('Malformed migration history must stop the schema check.');
+        } catch (ModuleBootFailure $failure) {
+            self::assertSame('module_schema_history_unavailable', $failure->getMessage());
+        }
+
+        $transition = $this->schemaTransition($registry, $connection);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('module_migration_identity_conflict');
+        $transition->preview($module);
     }
 
     #[RunInSeparateProcess]
@@ -56,7 +98,6 @@ class ModuleInstallationRegistryTest extends TestCase
     public function testMissingMigrationHistoryIsUnavailableAndStaysAbsent(): void
     {
         $connection = $this->migrationHistoryConnection();
-        $connection->statement('CREATE TABLE module_migration_owners (migration TEXT PRIMARY KEY, module TEXT, digest TEXT)');
         $registry = new ModuleInstallationRegistry($connection);
         $module = $this->demoModule();
 
@@ -127,12 +168,40 @@ class ModuleInstallationRegistryTest extends TestCase
     {
         $framework = dirname((string) (new ReflectionClass(Application::class))->getFileName());
         require_once $framework . '/helpers/app.php';
-        $app = new Application(autoBootstrap: false);
+        require_once $framework . '/helpers/basePath.php';
+        $app = new Application(dirname(__DIR__, 3), autoBootstrap: false);
         $configuration = new Config();
         $configuration->set('database.migrations.table', 'site_migration_history');
         $app->getContainer()->instance('config', $configuration);
 
-        return new Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+        $connection = new Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+        $connection->statement('CREATE TABLE module_migration_owners (migration TEXT PRIMARY KEY, module TEXT, digest TEXT)');
+
+        return $connection;
+    }
+
+    private function schemaTransition(ModuleInstallationRegistry $registry, Connection $connection): ModuleSchemaTransition
+    {
+        $app = Application::getInstance();
+        $modules = new ModuleManager($app);
+        (new ReflectionProperty(ModuleManager::class, 'system'))->setValue($modules, ReleaseCatalog::definitions($app->getBasePath()));
+
+        return new ModuleSchemaTransition($modules, $registry, $connection);
+    }
+
+    private function installedMigrationHistoryConnection(ModuleDefinition $module): Connection
+    {
+        $connection = $this->migrationHistoryConnection();
+        $connection->statement('CREATE TABLE site_migration_history (id INTEGER PRIMARY KEY, migration TEXT, batch INTEGER)');
+        $connection->statement('CREATE TABLE module_table_owners (name TEXT PRIMARY KEY, module TEXT)');
+        $connection->table('site_migration_history')->insert(['migration' => self::DEMO_MIGRATION, 'batch' => 2]);
+        $connection->table('module_migration_owners')->insert([
+            'migration' => self::DEMO_MIGRATION,
+            'module' => $module->name,
+            'digest' => hash_file('sha256', $module->path . '/' . $module->migrations . '/' . self::DEMO_MIGRATION . '.php'),
+        ]);
+
+        return $connection;
     }
 
     private function demoModule(): ModuleDefinition

@@ -182,6 +182,9 @@ jobs:
                   composer install:cms
 
             - name: Run CMS tests
+              env:
+                  # Lifecycle fixtures require a temporary path with protected ancestors.
+                  TMPDIR: ${{ runner.temp }}
               run: composer test:cms
 
             - name: Verify Admin and Setup asset graphs

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "89415fe46b503f51d088ed98f17fdd86",
+    "content-hash": "81b9d25d0f39f84a8868f2c1e841a67c",
     "packages": [
         {
             "name": "accredifysg/php-json-canonicalize",

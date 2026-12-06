@@ -6,7 +6,6 @@ use Codemonster\Cms\Modules\Core\ModuleBootFailure;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManifest;
 use Codemonster\Database\Contracts\ConnectionInterface;
-use Codemonster\Database\Migrations\MigrationRepository;
 
 class ModuleInstallationRegistry
 {
@@ -111,6 +110,32 @@ class ModuleInstallationRegistry
     }
 
     /**
+     * Read the existing history without initializing it.
+     *
+     * @internal
+     * @return list<array{migration:string,batch:int}>
+     */
+    public static function readMigrationHistory(ConnectionInterface $connection): array
+    {
+        $rows = $connection->table((string) config('database.migrations.table', 'migrations'))
+            ->select(['migration', 'batch'])
+            ->orderBy('batch')
+            ->orderBy('id')
+            ->get();
+
+        $history = [];
+        foreach ($rows as $row) {
+            $migration = $row['migration'] ?? null;
+            $batch = $row['batch'] ?? null;
+            if (is_string($migration) && (is_int($batch) || (is_string($batch) && preg_match('/\A-?\d+\z/', $batch) === 1))) {
+                $history[] = ['migration' => $migration, 'batch' => (int) $batch];
+            }
+        }
+
+        return $history;
+    }
+
+    /**
      * @param array<string, ModuleDefinition> $modules
      * @return array<string, string>
      */
@@ -122,8 +147,7 @@ class ModuleInstallationRegistry
         }
 
         try {
-            $repository = new MigrationRepository($this->connection, (string) config('database.migrations.table', 'migrations'));
-            $ran = array_count_values(array_column($repository->getRan(), 'migration'));
+            $ran = array_count_values(array_column(self::readMigrationHistory($this->connection), 'migration'));
             $owners = array_column($this->connection->table('module_migration_owners')->get(), null, 'migration');
             $tableOwners = array_filter($optional, static fn (ModuleDefinition $module): bool => $module->tables !== [])
                 ? (new ModuleTableClaims($this->connection))->owners() : [];

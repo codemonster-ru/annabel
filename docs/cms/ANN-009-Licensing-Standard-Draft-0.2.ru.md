@@ -99,7 +99,7 @@ Download bearer MUST покрывать точные product/targetRef/archiveSh
 - **Renewal** увеличивает serial и подтверждает прежнюю binding. Окно обновлений меняется только по отдельному праву holder/issuer. Изменение generation оформляется отдельным activation/transfer.
 - **Deactivation** завершает текущую generation и авторизации в той же транзакции. Она не исполняет CMS disable/uninstall.
 - **Transfer** сверяет expected прежнюю generation, новый S2, exact signed request и полномочия holder. Commit закрывает старую generation, scoped download grants и activation authorization, затем повышает generation того же slot. Два конкурента с одним expected generation не получают два active slots.
-- **Issuer restore** MUST сохранять exact release bindings, tombstones, root/sequence floors и весь terminal journal. Даже в сочетании с issuer re-key старый backup не может вернуть revoked licence или transferred generation. До сверки с independently known latest complete continuity authority issuance/status refresh/download остаются закрыты. Контракт восстановления и L10.28 описаны отдельно. [Implementation Contract](Stage-10-Implementation-Contract.ru.md) · [Acceptance Matrix](Stage-10-Acceptance-Matrix.ru.md)
+- **Issuer restore** MUST сохранять exact release bindings, tombstones, root/sequence floors и весь terminal journal. Даже в сочетании с issuer re-key старый backup не может вернуть revoked licence или transferred generation. До сверки с independently known latest complete continuity authority issuance/status refresh/download остаются закрыты. Контракт восстановления и L10.28 описаны отдельно. [Implementation Contract](Stage-10-Implementation-Contract.ru.md) · [Acceptance Matrix](stage-10-acceptance-matrix.ru.md#локальные-критерии)
 
 ## 8. Runtime, офлайн и expiry
 
@@ -123,6 +123,8 @@ Download bearer MUST покрывать точные product/targetRef/archiveSh
 Пример полного цикла: holder выдаёт one-time authorization для первого `northstar/noticeboard` на подтверждённой установке. Issuer принимает signed request и выдаёт exact response bundle. Оператор верифицирует download, S3 admission и точный ANN-007 update. Наступление cutoff исключает новую версию с `publishedAt == end`. При переносе holder подписанный запрос нового S2 подтверждает отдельно, issuer отдаёт новую generation, старая online выдача закрывается. Без сети уже работающий сайт продолжает работу, новый paid target ждёт fresh evidence.
 
 Conformance требует и независимые byte vectors, и реальный раздельный HTTP/CLI/CMS end-to-end profile. Обязательны signed offline round-trip, concurrent slot/transfer, restore of participation and issuer terminal facts, withdrawal, clock discrepancy и сохранность already active runtime. Все применимые L/M/C criteria имеют отдельные results. Wire evolution сохраняет known IDs, floors и terminal records, а несовместимые changes получают явный format bump. Статус **Draft 0.2** сохраняется до отдельной приёмки.
+
+Состояние квалификации и область подтверждённых сценариев отражены в [контрольной точке Stage 10](stage-10-checkpoint.ru.md) и [матрице критериев](stage-10-acceptance-matrix.ru.md).
 
 [ann2]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/administration-standard.md
 [ann7]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/extension-lifecycle-standard.md

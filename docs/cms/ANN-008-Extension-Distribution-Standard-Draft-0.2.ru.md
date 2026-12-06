@@ -145,6 +145,8 @@ Protected participation authority закрепляется отдельным de
 
 Conformance MUST проверять *все* применимые L/M/C criteria, golden vectors, reproducibility, actual transport/resource limits, trust rotation, terminal recovery и совместимость с ANN-001–007, S1–S6, D4/D5. Проверяется PHP source support ≥8.2 и actual floor production lock. Draft 0.2 сохраняется до отдельной приёмки. Новая несовместимая wire grammar, trust representation или resource semantics требуют новой явной версии, с сохранением immutable release bindings и floor при миграции.
 
+Состояние квалификации и область подтверждённых сценариев отражены в [контрольной точке Stage 10](stage-10-checkpoint.ru.md) и [матрице критериев](stage-10-acceptance-matrix.ru.md).
+
 [ann4]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/theme-standard.md
 [ann5]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/component-standard.md
 [ann6]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/module-standard.md

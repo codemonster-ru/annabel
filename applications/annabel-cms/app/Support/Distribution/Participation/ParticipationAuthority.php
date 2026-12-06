@@ -234,8 +234,24 @@ final readonly class ParticipationAuthority
         $record = $this->record($anchored);
         $projection = $this->independent->bytes('latest.json', 1_024);
         $pending = $this->independent->bytes('publication.json', 1_024);
-        if ($pending === null || $anchored !== $pending) {
+        if ($pending === null) {
             throw new ModuleBootFailure('participation_unavailable');
+        }
+        if ($anchored !== $pending) {
+            if ($projection !== $anchored || $this->local->bytes('mode.json', 1_024) !== $anchored) {
+                throw new ModuleBootFailure('participation_unavailable');
+            }
+            $next = $this->record($pending);
+            if ($next['policyGeneration'] !== $record['policyGeneration'] + 1) {
+                throw new ModuleBootFailure('participation_stale');
+            }
+            $snapshot = $this->policyWithLocalCopy($record);
+            self::requireContinuity($snapshot, $this->policyWithLocalCopy($next));
+
+            // The marker is ahead of the trust commit, which still selects the old policy.
+            $this->independent->publish('publication.json', $anchored);
+
+            return $snapshot;
         }
         if ($projection !== null && $projection !== $anchored && $this->record($projection)['policyGeneration'] >= $record['policyGeneration']) {
             throw new ModuleBootFailure('participation_stale');
@@ -247,6 +263,17 @@ final readonly class ParticipationAuthority
             $this->independent->publish('latest.json', $anchored);
         }
         $this->local->publish('mode.json', $anchored);
+
+        return $snapshot;
+    }
+
+    /** @param array{format: int, installationId: string, profileId: string, policyGeneration: int, policySha256: string} $record */
+    private function policyWithLocalCopy(array $record): PolicySnapshot
+    {
+        $snapshot = $this->policy($this->independent, $record);
+        if ($this->local->bytes($record['policySha256'] . '.json', PolicySnapshot::MAX_BYTES) !== $snapshot->bytes) {
+            throw new ModuleBootFailure('participation_unavailable');
+        }
 
         return $snapshot;
     }

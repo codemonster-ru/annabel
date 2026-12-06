@@ -9,7 +9,7 @@ services:
       - mysql:/var/lib/mysql
   runtime:
     image: ${DISTRIBUTION_PHP_IMAGE:?Set the prepared PHP-FPM image}
-    command: ["/profile/start.sh"]
+    command: ["/bin/sh", "/profile/start.sh"]
     networks: [private]
     volumes:
       - ${DISTRIBUTION_RUNTIME:?Set the extracted Distribution archive}:/srv/distribution:ro

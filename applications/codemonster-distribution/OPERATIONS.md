@@ -16,6 +16,8 @@
 2. Подготовьте `config/<role>.json` по `reference/profile.example.json` для `gateway`, `issuer`, `publisher`, `commercial`, `authorized`, `witness`, `recovery`. `dbPasswordFile` указывает на отдельный файл соответствующего UID, `serviceId` и `scope` совпадают у всех участников одной службы. `clockConfirmed` вводится оператором после проверки защищённого источника времени. Роли читают свои JSON и password-файлы с режимом `0400`. Изменения корней и конфигурации выполняются оператором с записью соответствующих digest.
 3. Установите права по таблице ниже. Запустите `docker compose up -d runtime` и дождитесь witness и authorizer sockets. Выполните `issuer provision` с ролью `recovery` только при первичном вводе пустых схем и независимого хранилища. Затем `issuer rotate` закрепляет подготовленный pinned licensing root и проверенный issuer leaf. Запустите `docker compose up -d https`, подтвердите сеть, scope, SAN, CA и содержимое metadata endpoints.
 
+Запускайте сервис по необходимости. После работы выполните `docker compose stop` с теми же файлами Compose и именем проекта, чтобы сохранить тома базы и witness.
+
 | Authority | Доступ |
 | --- | --- |
 | Schema deployment / backup restore | DDL обеих схем, проверенный offline restore с сохранённым независимым witness |

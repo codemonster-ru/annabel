@@ -17,6 +17,7 @@ RUN apk add --no-cache \
         nodejs \
         npm \
         oniguruma-dev \
+        openssl \
         openssh-client \
         procps \
         python3 \
@@ -36,8 +37,8 @@ RUN apk add --no-cache \
 RUN npm install -g @openai/codex
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
-COPY docker/php/serve-skeleton /usr/local/bin/serve-skeleton
-COPY docker/php/serve-cms /usr/local/bin/serve-cms
+COPY --chmod=0755 docker/php/serve-skeleton /usr/local/bin/serve-skeleton
+COPY --chmod=0755 docker/php/serve-cms /usr/local/bin/serve-cms
 
 WORKDIR /workspace
 

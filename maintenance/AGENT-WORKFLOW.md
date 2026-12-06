@@ -101,14 +101,6 @@ correction, or a change to the checked profile.
    BLOCKED. Record the client, the failed or missing capability, and the needed
    action. A generic agent or a role-played answer cannot fill that check.
 
-Make routine assignments, fixes, and retests within the approved contract.
-Escalate a change in product requirements, approved architecture, or public
-contracts, a scope or authority expansion, an exception to a binding rule, or
-an unresolved blocker. Obtain separate authority for official Stage acceptance
-and closure, merge, push, publication, release, and deployment. Protect
-existing user changes, security controls, tests, and raw evidence. An
-irreversible action requires explicit authority for that action.
-
 ### Findings
 
 Retain the severity and identity from an applicable standard or existing
@@ -128,6 +120,44 @@ Each finding names the affected file or behavior, evidence, impact, and the
 condition for resolution. Report advisory findings with their disposition.
 Stylistic preferences without a binding requirement stay advisory. Record
 owner exceptions with their exact scope, original result, and decision.
+
+## Engineering authority
+
+The owner grants standing authority for routine Annabel work within the
+approved roadmap, architecture, public contracts, and engineering procedures.
+Follow narrower task instructions where they apply. Use the standing authority
+for in-scope operations without requesting another approval.
+
+- Create working branches and Git worktrees. Assign named specialists,
+  implement changes and fixes, and create commits.
+- Push working branches, open pull requests, run and await CI, and carry out
+  independent review and required re-verification.
+- Merge verified pull requests into `main` after all mandatory Quality Gates
+  pass. The authority includes ordinary CI and Split Packages runs directly
+  triggered by the authorized integration.
+- Synchronize local repositories, safely clean up completed branches and
+  worktrees, and update checkpoints and evidence.
+
+Before merging, verify the current pull request head and base and confirm that
+the mandatory gate evidence applies to the integration. Use the normal merge
+path with branch protection, required checks, and system safety controls in force.
+Inspect the expected effects of the merge and any workflows it triggers.
+Obtain separate owner authority before a merge that would publish a release,
+change permissions, or cause any other effect outside the authorized scope.
+
+After merging, verify the resulting `main` and the status of directly triggered
+CI and Split Packages before synchronizing the local repository. Confirm the
+scope of cleanup and preserve recoverable commits and relevant evidence before
+deleting completed refs or removing worktrees. Protect existing user changes,
+security controls, tests, and raw evidence.
+
+Escalate unresolved blockers and scope or authority expansions. Obtain a
+separate owner decision before changing product requirements, approved
+architecture, or public contracts, granting exceptions to mandatory
+requirements, or weakening security controls. The owner also decides official
+acceptance, admission, and Stage closure, creation of package tags, commercial
+and public releases, production deployment, and irreversible actions outside
+the agreed scope.
 
 ## Thread and worktree ownership
 

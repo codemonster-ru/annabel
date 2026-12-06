@@ -17,9 +17,8 @@ work. Preserve the user's scope, existing changes, and acceptance evidence.
   Treat an unavailable mandatory role as BLOCKED.
 - Integrate authorized changes and recheck affected gates after revision
   changes. Keep routine decisions within the approved contract.
-- Obtain the owner's decision at the escalation points in the workflow.
-  Merge, publication, release, deployment, and official Stage closure require
-  separately recorded authority.
+- Apply the [standing engineering authority](maintenance/AGENT-WORKFLOW.md#engineering-authority)
+  and escalate decisions reserved for the owner.
 
 Subagents follow their assigned task contract and report back to the
 orchestrator. Only the primary agent opens new agent threads.

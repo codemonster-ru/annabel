@@ -2,12 +2,11 @@
 
 namespace Codemonster\Cms\Modules\Core\Services;
 
-use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
-
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleAutoload;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
 use Codemonster\Cms\Support\Lifecycle\ExecutableSchemaGuard;
 use Codemonster\Cms\Support\Lifecycle\SchemaLock;
@@ -142,7 +141,7 @@ final class ModuleSchemaTransition
         return ModuleMigrationPlan::read(
             $module,
             $this->modules->migrationPaths(),
-            $this->repository()->getRan(),
+            ModuleInstallationRegistry::readMigrationHistory($this->connection),
             $this->connection->table('module_migration_owners')->get(),
             $adoptLegacy,
         );

@@ -98,12 +98,18 @@ class ApplicationBootTest extends TestCase
                         'label' => 'System updates',
                         'href' => '/admin/settings/system/updates',
                     ],
+                    [
+                        'value' => 'admin.settings.licenses',
+                        'label' => 'Licenses',
+                        'href' => '/admin/settings/licenses',
+                    ],
                 ],
             ],
         ], $adminNavigation->navigation());
         self::assertSame('General', $adminNavigation->label('admin.settings.general'));
         self::assertSame('Modules', $adminNavigation->label('admin.settings.modules'));
         self::assertSame('System updates', $adminNavigation->label('admin.settings.system-updates'));
+        self::assertSame('Licenses', $adminNavigation->label('admin.settings.licenses'));
         self::assertSame('User list', $adminNavigation->label('admin.users.list'));
         self::assertSame('Roles', $adminNavigation->label('admin.users.roles'));
         self::assertNull($adminNavigation->label('admin.missing'));

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Components;
 
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManager;
@@ -70,9 +73,9 @@ final readonly class ComponentRegistry
     }
 
     /** @param array<string, ModuleDefinition> $admitted keyed by digest */
-    public static function prepare(string $release, AssetCatalogue $catalogue, string $cmsVersion, array $admitted): string
+    public static function prepare(string $release, AssetCatalogue $catalogue, string $cmsVersion, array $admitted, ?ModuleOperationLock $lock = null): string
     {
-        $definitions = $owners = [];
+        $definitions = $owners = $enrolled = [];
         foreach (self::BUILT_INS as $name) {
             $id = 'annabel/' . $name;
             $relative = 'resources/components/' . $name;
@@ -116,6 +119,7 @@ final readonly class ComponentRegistry
                 }
                 $definition->root = $row->root;
                 $definitions[$row->id] = $definition;
+                $enrolled[$row->id] = $row;
                 $owners['module/' . $owner->name] = ['version' => $owner->version, 'digest' => $row->ownerDigest];
             }
         }
@@ -129,6 +133,29 @@ final readonly class ComponentRegistry
         $raw = ComponentDocument::encode((object) ['version' => 1, 'generation' => $catalogue->generation, 'definitions' => (object) $definitions]);
         if (strlen($raw) > self::MAX_BYTES) {
             throw new ComponentFailure('component_registry_limit');
+        }
+
+        if ($enrolled !== []) {
+            if ($lock === null || !$lock->exclusive || !$lock->hasInstallationFence()) {
+                throw new ComponentFailure('extension_writer_fence_unavailable');
+            }
+            $priorDigest = env('CMS_COMPONENT_REGISTRY_SHA256');
+            $priorGeneration = env('CMS_ASSET_GENERATION');
+            $previous = AssetRules::validDigest($priorDigest) && AssetRules::validDigest($priorGeneration) && is_file($enrollment)
+                && is_file($release . '/component-registry.json') ? self::load($release, $priorGeneration, $priorDigest, [])->definitions : [];
+            foreach ($enrolled as $row) {
+                $already = $previous[$row->id] ?? null;
+                if ($already !== null && $already->version === $row->version && $already->digest === $row->digest
+                    && $already->root === $row->root && $already->owner->digest === $row->ownerDigest
+                ) {
+                    continue;
+                }
+                $component = ParticipationContext::observe($release, 'component', $row->id, $row->version, $row->ownerDigest, $row->digest, 'activate');
+                $owner = ParticipationContext::observe($release, 'module', $row->owner, $row->ownerVersion, $row->ownerDigest);
+                if ($component['targetRef'] !== $owner['targetRef']) {
+                    throw new ComponentFailure('participation_target_unknown');
+                }
+            }
         }
 
         return $raw;

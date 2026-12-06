@@ -40,7 +40,7 @@ try {
         $cmsOperationLock->requireWritersOpen();
     }
     if ($operation === 'admit' && $argc === 4) {
-        echo AssetRules::encode($registry->admit($argv[2], $argv[3])), PHP_EOL;
+        echo AssetRules::encode($registry->admit($argv[2], $argv[3], $cmsOperationLock)), PHP_EOL;
         exit(0);
     }
     if ($operation !== 'reconcile' || $argc !== 2) {

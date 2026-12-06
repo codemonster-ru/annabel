@@ -1,0 +1,163 @@
+# ANN-008 — Распространение расширений Annabel CMS
+
+**Draft 0.2 · 3 декабря 2026 года.** Статус протокола `format:1` и номер проекта стандарта независимы. MUST и MUST NOT задают обязательные условия, SHOULD обозначает предпочтительное требование с документируемым отклонением, MAY обозначает разрешённый вариант. Коммерческие условия и утверждение reference profile рассматриваются отдельно. Базовое дерево CMS — `1849d8f3228d73031debc2e48d4a834d972a9d6e`. [Решения владельца](Stage-10-Owner-Decisions.ru.md) · [Implementation Contract](Stage-10-Implementation-Contract.ru.md)
+
+## 1. Область и полномочия
+
+В v1 MUST обслуживаться stable first-party products CodeMonster. Допустимы Modules, Themes и отдельно поставляемые Components через dedicated S3 carrier. Bundled modules, System theme и встроенные компоненты сохраняют trusted CMS release path. CMS self-update находится вне профиля. Obtain, select, download, admit и update — явные действия. MAY показываться любое подходящее non-preferred предложение. Запрещены automatic install, automatic dependency changes, generic downgrade и использование remote metadata для загрузки кода CMS.
+
+TLS связывает соединение с настроенным шлюзом. Подпись подтверждает publisher и metadata, digest связывает их с байтами, ANN-009 вычисляет коммерческое право, S3/ANN-004 выполняет operator admission, ANN-007 даёт действительные transition/confirmation/readiness/recovery. Каждый шаг MUST сохранять эти отдельные полномочия и ANN-001–007, S1–S6, D4/D5 и Setup isolation. Читатели metadata, архивов и manifest MUST работать с данными без выполнения PHP/Razor, регистрации JS/CSS, Composer autoload и hooks. [ANN-004][ann4] · [ANN-005][ann5] · [ANN-006][ann6] · [ANN-007][ann7]
+
+## 2. Идентичность
+
+| Объект | Обязательное представление |
+| --- | --- |
+| Publisher и repository | `publisherId` и `repositoryId` — два независимо закреплённых ASCII сегмента 1–32 bytes формы `[a-z][a-z0-9]*(?:-[a-z0-9]+)*`. Полномочие закреплено в trust bundle. |
+| Product | `productId` вида `<publisherId>/<slug>`, slug той же формы. Продукт закрепляет `(kind, id)` от первой публикации. Один внешний product на extension или dedicated carrier scope v1. |
+| Extension | Закрытый объект `{kind,id,version,authorApi,manifestSchema,dataSchema}`. `kind` — `module`, `theme`, `component`. `id` сохраняет точные правила домена. `version` — stable X.Y.Z, каждая часть 0–999999999 без ведущих нулей. `authorApi` — 1. `manifestSchema` — 2 для module, 1 для theme/component. `dataSchema` — null для module/theme, для component это exact `instanceSchemaVersion` 1–2147483647. |
+| Package | `package.format="annabel-extension-ustar/1"`. `archiveSha256` покрывает все байты контейнера. `treeSha256` равен действующему S3 или ANN-004 digest дерева из `artifact/`. В digest дерева входят относительные пути и SHA-256 содержимого либо `dir`, в существующем порядке и JSON encoding домена. |
+| Component owner | `owner` равен null для module/theme. Для component объект `{id,version,manifestSchema,treeSha256,subtreePath,subtreeSha256}` связывает exact module-владельца и subtree. `owner.treeSha256 == package.treeSha256`. Subtree path и digest MUST совпасть при operator enrollment. |
+| Release identity | `targetRef = SHA256(JCS(target))`. Пара productId/version неизменяема. Нельзя заменить bytes, wrapper, author projection, access, publishedAt или owner/subtree под старой версией. |
+| Document / signature | Envelope ref покрывает exact JCS bytes всей оболочки. Counter+digest закрепляет версию документа. Signature содержит role-authorized `kid` и detached Ed25519. Смена leaf key может переподписать новый экземпляр catalogue, сохраняя bindings. |
+
+Новые поставляемые modules и carriers MUST использовать Module Author API 1 schema 2. Legacy schema 1 сохраняется для S3 и для двух exact controlled reference carrier ниже. Root, legacy fixture scope и recipient profile закрепляются оператором, произвольный legacy carrier по этому исключению не принимается.
+
+| Carrier и component | Exact carrier tree | Exact subtree `components/faq` |
+| --- | --- | --- |
+| `example/content-reference@1.0.0`, `example/faq@1.0.0`, schema 1 | `dfa8b0bc265a2b5509e31cbf9822a18756e3506e4f84ba6beebe87e6ffce813c` | `59b4b9c02872ee8421ce11cec4b6c072ca8ed50df4f9b3295cfc773cab8624d7` |
+| `example/content-reference@1.1.0`, `example/faq@1.1.0`, schema 2 данных, schema 1 carrier | `94406c260e8442255284afb2b2f5254cbd379ddb9ce35cbf47d25150fc610e49` | `7b67482904e4b4ce6a1d3d41db1dbf5f0c80878885b571f01f5b755bc6a9f00e` |
+
+Component сохраняет доменную author identity, а продукт поставляет целое дерево carrier. Административная запись компонента не заменяет existing enrollment/registry. Если один carrier используется как самостоятельный module в старой поверхности, на него действует тот же закреплённый product scope. [S3 operator workflow][s3] · [Канонический fixture v1][faq1] · [Канонический fixture v2][faq2]
+
+## 3. Wire encoding и envelopes
+
+1. Документы — UTF‑8 JSON без BOM, лишних bytes, невалидных scalar Unicode и повторных **декодированных** ключей. Object schemas закрыты. Unknown field, type или формат MUST отказать. При чтении wire до преобразования в PHP types числовые лексемы MUST совпасть с `0|[1-9][0-9]*` и быть в `0..9007199254740991`. Float, exponent, signs и numeric coercion запрещены. Для counters и thresholds минимум 1. Для nullable используют JSON null. Для списков уникальных IDs применяется указанный ASCII порядок. Значения времени строго `YYYY-MM-DDTHH:MM:SSZ`, без leap second и дробей, с проверкой реальной даты. Интервалы полуоткрытые.
+2. JCS по RFC 8785 MUST вычисляться до доверия parsed objects. Верификатор требует exact byte equality canonical wire. Size/depth/node и lexeme validation должны предшествовать unbounded object allocation и округлению. В JSON пустой объект и пустой список различны. Сортировка JCS сравнивает UTF‑16 code units. ANN-004/005/006 и S3 tree digest сохраняют прежнюю сериализацию. [RFC 8785][jcs]
+3. Закрытая оболочка `{signed,signatures}`. `signed` — объект с `type`, `format:1`, конкретным authority scope и обязательными полями вида документа. `signatures` — список объектов `{kid,sig}` в строгом ASCII порядке kid без повторов. Подпись покрывает ASCII `ANNABEL-SIGNED-v1`, затем один LF, затем JCS UTF‑8 bytes только `signed`. Key ровно 32 bytes, signature 64 bytes, wire base64url без padding с повторной проверкой canonical encoding. Kid — SHA-256 raw public key в lowercase hex. Все SHA-256 поля состоят ровно из 64 lowercase hex. Scope, type и роль сверяются с ожидаемыми до использования результата. Подпись MUST обрабатываться штатным Ed25519 PHP Sodium, без подмены алгоритма. [Ed25519][ed] · [PHP Sodium][sodium]
+4. Ref `{sha256,bytes}`, где bytes — положительная точная длина. Для catalogue ref добавляется его `sequence`. Digest вычисляется по полной canonical оболочке. Signed envelope не может ссылаться на свою полную оболочку.
+5. Reference пределы относятся ко всем checks одновременно. Envelope cap 64 КиБ root, 16 КиБ freshness, 4 МиБ catalogue. Depth ≤32, для package wrapper ≤16. Node budget включает каждое значение, объект, массив и имя члена. Caps — catalogue 262144, root 4096, freshness 1024, wrapper 2048 nodes. Property/string fields проверяются по схеме, cap общего string value 512 UTF‑8 bytes. Catalogue records ≤1000, включая tombstones. Root keys ≤16, signatures ≤6, root chain ≤32 принятых steps за один ручной вызов. Для каталога и freshness ровно одна leaf signature. Предлагаемые дополнительные caps требуют утверждения reference profile, стационарные package bounds сохраняются согласно §6.
+
+## 4. Root, ролевая подпись, freshness и floors
+
+| `signed.type` | Обязательное дополнение к `{type,format,repositoryId,publisherId}` | Authority |
+| --- | --- | --- |
+| `distribution-root` | `rootVersion,epoch,issuedAt,expiresAt,keys,roles`. `keys` sorted list `{kid,publicKey,notBefore,notAfter}`. `roles` — object из `root,catalogue,freshness`, значение каждой `{kids,threshold}`. | Root offline 2 из 3 в reference. Role leaf имеет threshold 1 и 1–2 keys для планового перекрытия. Key MUST быть назначен одной роли в scope. |
+| `distribution-catalogue` | `epoch,sequence,issuedAt,expiresAt,releases`. | Catalogue signing key отдельно от web. |
+| `distribution-freshness` | `epoch,rootVersion,sequence,issuedAt,expiresAt,catalogue:{sequence,sha256,bytes}`. | Leaf freshness signer имеет право подписывать только опубликованный утверждённый каталог, согласно continuity journal. |
+
+Оператор MUST подтвердить pinned root и floor по защищённому каналу и закрепить issuer/repository/publisher scope. Root из полученного пакета или arbitrary URL не дают доверия сами. Загружать можно только следующий `rootVersion+1` и проверять old и new quorum над одними байтами. Version увеличивается на один, epoch либо прежний либо +1 по решению root. Истёкший прежний корень может подтвердить только путь к действующему корню, если соблюдены обе threshold проверки. Документ root MUST иметь `issuedAt < expiresAt`, key record `notBefore < notAfter`. Компрометация корневого кворума и утрата quorum требуют out-of-band root replacement, с операторским подтверждением сохранённых withdrawal, version identities и continuity evidence.
+
+Proposed reference maxima срока validity от `issuedAt`: distribution root 365 дней, catalogue 30 дней, freshness 24 часа. День равен 86400 секундам. Freshness MUST указать current rootVersion/epoch, exact catalogue ref и время окончания, которое не позднее применимых expiry каталога, корня и signing key. `catalogue.issuedAt <= freshness.issuedAt`. У catalogue MUST совпадать epoch, sequence, bytes и digest. Применяется самый ранний deadline документа, trust authority и локальной политики. Плановое продление срока выпускает новый подписанный документ с увеличением counter. Без clock authority новые действия блокируются. 5 минут future skew имеют значение для диагностики и максимальной допустимой разницы `issuedAt`, но не продлевают expiry и не разрешают использование до начала интервала. Время следующей попытки берётся из локального PSR Clock и проверяется снова перед мутацией.
+
+На установке MUST сохраняться защищённые root version, epoch и high-water `(sequence, fullEnvelopeSha256)` для каждой metadata роли. Lower sequence отклоняется. Равный sequence требует того же envelope hash и актуальных интервалов. Обнаруженный действующий freshness повышает floor до получения catalogue и сохраняет обещанный ref. Обрыв получения каталога после такого повышения не позволяет использовать старый набор. Новый доверенный root закрепляется до использования подлежащих ему leaf documents. Пока история покрыта этим профилем, следующий каталог MUST повторять все уже проверенные immutable records. Клиент сверяет их targetRef, publishedAt и прежние tombstones. Пропущенная запись, подмена binding или возврат withdrawn в published означают conflict, даже при корректной подписи и большем sequence. Epoch changes MUST сохранять эти инварианты. После restore использовать независимо подтверждённый anchor и свежий набор. При неполной цепочке или потере максимального floor новые действия ожидают operator recovery. Сохраняются текущие локальные installed/active версии.
+
+В честном профиле entirely offline bundle даёт новые действия максимум до своего signed freshness deadline, до 24 ч, и только если нет известного отзыва. Мгновенное распространение отзыва на не обновляющийся offline host невозможно. Время жизни старого каталога ограничивает дополнительный риск при компрометации freshness signer. Withdrawals и key revoke, уже наблюдённые в действующей policy, MUST быть sticky до явно проверенного безопасного переиздания. [TUF specification][tuf]
+
+## 5. Stable catalogue, projection и совместимость
+
+`releases` — список `{target,status,withdrawnAt}`, подготовленный в ASCII порядке productId, затем ascending числовой версии. `status` принимает `published` или `withdrawn`. `withdrawnAt` null у published и дата в `[publishedAt, catalogue.issuedAt]` у withdrawn. Withdrawal — постоянная tombstone. Владелец каталога MUST сохранить историю, включая конфликтующие попытки публикации в evidence и все фактически опубликованные immutable records. При достижении cap сохраняется существующий каталог и отклоняется новый рекорд до принятия профиля вместимости.
+
+| Поле `target` | Точный контракт |
+| --- | --- |
+| `repositoryId,publisherId,productId` | Идентичности из §2, namespace совпадает с envelope. |
+| `extension`, `owner` | Закрытые объекты §2. Wire component scope требует owner, wrapper и доменный enrollment. |
+| `package` | `{format,archiveSha256,archiveBytes,treeSha256}`. `archiveBytes` положителен и кратен 512. Caps §6. |
+| `compatibility` | Закрытый объект `{module,theme,component}`, каждый элемент data object ниже или null. |
+| `requires` | `{modules,capabilities,resources}`. `modules` — объект exact module ID → range, до 64 keys, в v1 допускаются только заявленные доменом. Capabilities и resources — unique ASCII lists, до 8 и 16 соответственно, с точным типом ID применимого домена. |
+| `publishedAt` | UTC первого выпуска, фиксируется навсегда. `publishedAt <= catalogue.issuedAt`. Окно ANN-009 использует этот timestamp. |
+| `access` | `free` или `entitlement`. Paid проверяет ANN-009 для того же `targetRef` и S2 installation. |
+
+`compatibility.module` — `{cms,framework,php}` строковые диапазоны ANN-006. Для exact legacy carrier `framework` и `php` null, `cms` по S3. `compatibility.theme` — `{cmsVersion,uiRazor}`, interval `{minInclusive,maxExclusive}` или null. `compatibility.component` — `{cms,uiRazor}`, interval `{min,maxExclusive}` или null. Module заполняет только module, theme только theme, component — module и component. `requires` совпадает с applicable projection manifests, включая owner hard dependencies. Доменные неявные требования, asset graph, capability existence и права dependents проверяются existing domain author contracts. Parsed archive MUST точно совпасть с signed metadata после extraction.
+
+Для решения compatibility MUST отдельно проверить локальный qualified deployment record, как минимум CMS version, actual release pin, production locks и capabilities ANN-008/009, а затем author ranges и existing ANN-007 preflight. Canonical CMS config и published CMS tag используют `1.1.0` в разных exact releases. Равное значение поля версии не подтверждает наличие Stage 10. Установка/обновление другого exact target при сбое MUST NOT происходить автоматически. [CMS config][cmsconfig] · [Implementation Contract](Stage-10-Implementation-Contract.ru.md)
+
+## 6. Пакет v1
+
+### 6.1. Порядок и формат
+
+Несжатый POSIX ustar, media type `application/x-tar`. Сначала regular `package.json`, затем type `5` directory `artifact`, затем entries внутри `artifact` в ascending ASCII byte order без префикса для сортировки (одинаковый префикс исходного пути добавляется при записи). Явно объявляются все каталоги, включая пустые. В header directory name записывается **без** завершающего `/`. Regular file type byte — ASCII `0`. Header всегда 512 bytes.
+
+Wrapper `package.json` — JCS `{format:1,productId,extension,treeSha256,owner}`. Значения product/extension/tree/owner MUST точно совпасть с target. Wrapper исключён из tree digest, входит в archive digest. Cap wrapper 64 КиБ, depth ≤16. Wrapper не может ссылаться на собственный archive hash.
+
+| Поле заголовка | Смещение и канонические байты |
+| --- | --- |
+| name | 0, ширина 100, ASCII с NUL padding. При длине полного имени ≤100 prefix пуст. Иначе выбирается последняя разделяющая черта, при которой prefix ≤155, suffix 1–100. |
+| mode, uid, gid | 100/108/116, ширина 8. Mode 0644 для file, 0755 для dir, uid/gid ноль. |
+| size, mtime | 124/136, ширина 12. Actual file length, ноль для dir. mtime 946684800 UTC. |
+| checksum, type, linkname | 148 (8), 156 (1), 157 (100). У checksum шесть octal digits, NUL и space. Сумма unsigned bytes 512-байтового header с восемью space вместо поля. Linkname полностью NUL. |
+| magic, version, uname, gname | 257 (6), 263 (2), 265/297 (32). `ustar` + NUL, `00`, оба имени заполнены NUL. |
+| device, prefix и pad | Device major/minor 329/337, ширина 8, число 0. Prefix 345 (155) NUL-padded. Остаток 500–511 NUL. |
+
+Числовые поля, кроме checksum, используют ASCII octal с leading zeros и final NUL. File data следуют после header, padding до кратности 512 — нулевые bytes. Завершение ровно два нулевых блока по 512 и EOF. PAX/GNU headers, private flags, GNU long names, sparse records, extra blocking padding, archive compression и nested archives не допускаются. Векторы фиксируют профиль header и не требуют, чтобы стандартный tar по умолчанию выдавал именно эти bytes. [Python ustar][pyustar] · [Implementation Contract — векторы](Stage-10-Implementation-Contract.ru.md#12-независимые-контрольные-векторы)
+
+### 6.2. Пути, файлы и security limits
+
+- Логический путь от `artifact` состоит из ASCII segments 1–100 bytes, до 240 bytes суммарно и обычных разделителей `/`. Сегмент `[A-Za-z0-9][A-Za-z0-9_.-]*`. Допустимый file `.gitkeep` — локальное исключение только в module/carrier при соответствующем author contract. Dot/dot-dot, leading slash, UNC/drive prefixes, backslash, trailing dot, DOS device names с суффиксами, controls, escapes, Unicode aliases, пустые segments запрещены. Префикс `artifact/` считается при кодировании header name и сохраняется в одной canonical форме. Имена не исправляются.
+- Каждый родитель входит в поток отдельной directory record до дочерних paths. Same-name, ASCII case-fold collisions, типовой конфликт file/dir, links, special files, device attrs и неожиданные записи MUST быть отклонены. Список entries и коллизии проверяются до появления published tree. Целевой staging не следует символьным ссылкам и отделён от FPM/autoload/Public.
+- **Module/carrier.** `module.json`, объявленные source PHP, views `.razor.php`, разрешённые migrations/seeds PHP, JSON locales/manifest/settings descriptors и resources, которые допускают ANN-003/006 в объявленных путях. **Theme.** `theme.json`, объявленные Razor views и JSON metadata, штатные validated preview, CSS, JS/MJS, PNG/WebP/JPEG/GIF/ICO и WOFF2 в допустимом author layout. **Component subtree.** `component.json`, declared Razor и bounded JSON locales/metadata. Остальные assets принадлежат carrier. Инертный `README.md`, `LICENSE` или `LICENSE.txt` MAY быть в корне. Допуск определяется также domain validator, а точный suffix не выдаёт permission произвольному пути. Vendor/node_modules, секреты, VCS, env, server config, nested archives, произвольные binaries и extension-owned Admin JS/CSS запрещены.
+- Module/carrier ≤512 entries, ≤12 logical levels, ≤16 МиБ суммарного file payload. Theme ≤1024, ≤12, ≤64 МиБ, с исходными ≤256 Razor и ≤256 КиБ на Razor file, image/manifests/asset caps сохраняются. Component subtree ≤128, ≤8, ≤2 МиБ и сохраняет manifest/template limits ANN-005. Entry count включает files и dirs, исключая wrapper/artifact root. Там, где домен строже, применяется меньшее значение.
+- Для внешнего дерева с максимумом `N` entries и `B` bytes полный `archiveBytes` MUST быть ≤ `B+65536+512*(N+2)+511*(N+1)+1024` с округлением вниз до кратности 512. Reference max carrier/module 17 368 576 bytes, theme 68 224 000 bytes. Transport identity encoding и отсутствие decompression задают ratio 1:1 file body. Проверки header/padding/EOF, actual counts, bytes, total и file quotas выполняются при чтении.
+
+### 6.3. Builder и safe extraction
+
+Builder MUST получить exact clean author tree, доказать повторную проверку доменного manifest и digest, сформировать закрытый wrapper и детерминированные headers. Independent builds сравниваются по всем байтам, exact digests и inventory. В output не включаются credentials, test private keys, live data или deployment instance config.
+
+Потребитель MUST принять сеть только в закрытый temp file с bounded size и проверить signed metadata и SHA-256 архива до extraction. Parser читает полный заголовок, проверяет canonical re-encoding, длину/тип/порядок/иерархию и квоты до записи. Writes идут по verified non-link parents и exclusive file creation. Архивные права и владельцы не переносятся в рабочую ФС. При любой ошибке попытка остаётся неeligible и очищается операторской процедурой. При успехе сверяются wrapper, complete extracted tree SHA, component subtree, actual author manifests и compatibility projection. Sealed result публикуется атомарно внутри private staging. Оператор перепроверяет защищённую копию перед admission. [ArtifactIntegrity][artifact] · [Theme rules][ann4] · [ComponentManifest][component]
+
+## 7. HTTP, ручной выбор и отзыв
+
+| Операция | Exact path и response |
+| --- | --- |
+| Fetch next root | `GET /v1/roots/{rootVersion}` → canonical signed root, 404 завершает проверку следующей версии при валидном доверии. |
+| Fetch freshness | `GET /v1/freshness` → canonical signed freshness. |
+| Fetch catalogue | `GET /v1/catalogues/sha256/{digest}` → точный каталог по ref. Запрещена подмена другим digest или пустым каталогом при сбое. |
+| Fetch archive | `GET /v1/artifacts/sha256/{archiveSha256}` → только exact immutable body. Paid auth header сообщает scoped grant ANN-009. Шлюз revalidates current published target и active generation для каждого запроса. |
+
+JSON body `application/json`, archive `application/x-tar`. В reference HTTP/1.1, точная длина Content-Length для 200, без content/transfer encoding и HTTP Range. No redirects, no fallback между origin или версиями. Успех требует проверенный TLS/host и preconnect allowed peer, подтверждённый connected address. Fixed-peer ext-curl, cap header/body/chunk, total и monotonic idle deadline, isolated temporary quota и credential redaction определены в Implementation Contract. При 429/5xx/transport transient bounded retry только exact selected target. После частичного тела попытка скачивает заново. Default buffered Framework transport не соответствует профилю. [libcurl security][curlsec] · [Проектный transport profile](Stage-10-Implementation-Contract.ru.md)
+
+Local check читает latest **проверенный** catalogue, выдаёт статус и сохраняет last-success, deadline и причины недоступности. Оператор выбирает exact `productId,targetRef,archiveSha256,treeSha256` и component owner/subtree. Новый metadata check заново оценивает этот же target. Свежий новый choice требует положительной проверки entitlement, если target paid. Cache MAY только оптимизировать чтение exact bytes внутри verified expiry. Stale view MAY показываться read-only с причиной. Scheduled refresh отложен.
+
+Withdrawal MUST сохранить tombstone, закрыть новые grants и новые online GET, даже если original bytes остаются физически неизменными. Gateway MUST держать paid storage приватным и вернуть `Cache-Control: private, no-store`. Free caches видят текущее право выдачи через gateway. После проверенного отзыва untouched candidate блокируется для новых admission/install/update/activate. Running artifact оценивается оператором по S3/ANN-007, под fence при security incident. Часть ранее переданных bytes не отзывается.
+
+Offline import получает exact root chain, свежий catalogue/freshness, target archive, при paid также fresh license/root/status/response по ANN-009. Для всех bytes действуют те же canonical, floors, timeout of trust и policy. Archive без действительной цепочки остаётся инертным. Профиль offline не заменяет recovery из уже начатой операции.
+
+## 8. Admission, участие и точная мутация
+
+Protected participation authority закрепляется отдельным deployment operator до первой новой квалифицированной мутации. Полностью подтверждённый scoped набор MUST охватывать canonical domain IDs и все carrier aliases. Он хранит product/target mapping, exact S2 binding, floor и receipt, служит только policy lookup. Для known governed ID неизвестный exact tuple или отсутствующий evidence приводит к отказу. Тот же ID, поданный через локальный handle или бывший legacy CLI, остаётся в этом scope. Когда полнота и актуальность coverage подтверждены, независимый local ID вне области продолжает штатный путь S3/ANN-004. Потеря режима, anchor или snapshot запрещает новые mutating admission/install/update/enable/select в участвующей установке до reconcile. Public и Setup не читают participation state.
+
+На защищённом handoff оператор revalidates file bytes и имеющиеся правила ANN-008/009, закрепляет receipt и применяет existing admission. Новые admit/adopt, prepared carrier enrollment/assets и theme switch MUST отсечь обходы на прямых CLI и прежних Admin entry points. `ModuleOperationLock`, writer fence, S1 current actor и `OperationPlan` fingerprint сохраняются. План фиксирует exact policy generation, receipt hash и deadline. Apply повторно сверяет их под lock до первой доверенной мутации. При истечении до начала, конфликте, удалении карты или stale restore требуется reconcile/preflight. Класс ошибки безопасен для показа оператору. Failure semantics не подменяют справочный результат уже записанной exact операции.
+
+Успешные preview, binding, admission и наличие journal intent сами по себе не считаются началом trusted mutation. После подтверждённой domain mutation или неоднозначного in-flight шага, зафиксированного по ANN-007, завершение или recovery возможны для того же exact intent по существующему ANN-007, включая штатные security/history guards. Freshness или entitlement outage не должны препятствовать recovery. О наблюдённом security withdrawal оператор узнаёт под fence до следующего необратимого шага. Disable/uninstall и аварийные меры для защиты данных действуют и при отсутствии нового коммерческого права, с existing reference guards. Доказательства восстановления не превращаются в разрешение на новое применение. [ANN-007][ann7] · [Участие и restore](Stage-10-Implementation-Contract.ru.md)
+
+## 9. Ошибки, соответствие и примеры
+
+| Случай | Результат |
+| --- | --- |
+| Unknown root/key/scope, expired metadata, invalid signature или replay | Новое действие отказано. Сохраняется highest verified floor. Старая активная версия продолжает работу по доменному контракту. |
+| Wrong package, bounds, truncation, duplicate entry | Неполная попытка изолируется. Protected admission и lifecycle state остаются в последнем согласованном состоянии. |
+| Withdrawal, entitlement denied, policy unknown или несовместимость | Отказ для точного target с bounded reason, без переключения на другой release. |
+| Service failure, потеря floor или изменение состава evidence до apply | Восстановление protected authority или повторный preflight. Exact recovery незавершённой операции остаётся в ANN-007. |
+
+1. Free `example/minimal@1.0.0` публикуется immutable. Manual check закрепляет verified target. Оператор скачивает exact archive, сравнивает table digest и tree digest, выполняет S3 admission и существующий exact install/enable по S1/ANN-007.
+2. Установка выбирает `northstar/noticeboard@1.0.1` при доступной более новой fixture версии. Предварительно проверяются paid права на выбранную версию. Notice-reader проверяется existing hard dependency guards. После допуска обновление оставляет модуль disabled до штатного enable. Удалённая из каталога версия не заменяется следующей автоматически.
+3. Офлайн FAQ использует свежий signed export, exact carrier bind и ANN-009 evidence. Operator admits carrier, проверяет paired registry/assets. Сбой после принятой мутации решается exact recovery ANN-007, сохраняя Page CAS revisions, owned data и migration/audit history.
+4. Fieldnotes переключается через штатный theme plan. Withdrawn release остаётся в истории каталога. Незавершённая попытка без мутации останавливается, active theme рассматривает оператор с действующими guards.
+
+Conformance MUST проверять *все* применимые L/M/C criteria, golden vectors, reproducibility, actual transport/resource limits, trust rotation, terminal recovery и совместимость с ANN-001–007, S1–S6, D4/D5. Проверяется PHP source support ≥8.2 и actual floor production lock. Draft 0.2 сохраняется до отдельной приёмки. Новая несовместимая wire grammar, trust representation или resource semantics требуют новой явной версии, с сохранением immutable release bindings и floor при миграции.
+
+[ann4]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/theme-standard.md
+[ann5]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/component-standard.md
+[ann6]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/module-standard.md
+[ann7]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/extension-lifecycle-standard.md
+[s3]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/docs/cms/module-admission.md#L56-L175
+[cmsconfig]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/applications/annabel-cms/config/cms.php#L3-L18
+[faq1]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/applications/annabel-cms/tests/fixtures/modules/content-reference/module.json
+[faq2]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/applications/annabel-cms/tests/fixtures/component-upgrades/content-reference-v2/module.json
+[artifact]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/applications/annabel-cms/app/Modules/Core/ArtifactIntegrity.php#L34-L118
+[component]: https://github.com/codemonster-ru/annabel/blob/1849d8f3228d73031debc2e48d4a834d972a9d6e/applications/annabel-cms/app/Support/Components/ComponentManifest.php#L23-L73
+[jcs]: https://www.rfc-editor.org/rfc/rfc8785.html
+[ed]: https://www.rfc-editor.org/rfc/rfc8032.html
+[sodium]: https://www.php.net/manual/en/function.sodium-crypto-sign-verify-detached.php
+[tuf]: https://theupdateframework.github.io/specification/v1.0.36/
+[pyustar]: https://docs.python.org/3/library/tarfile.html#supported-tar-formats
+[curlsec]: https://curl.se/libcurl/security.html

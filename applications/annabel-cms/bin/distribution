@@ -1,0 +1,247 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Modules\Core\ModuleProfile;
+use Codemonster\Cms\Support\Distribution\Discovery\ArchiveIntake;
+use Codemonster\Cms\Support\Distribution\Discovery\Bundle;
+use Codemonster\Cms\Support\Distribution\Discovery\CliProfile;
+use Codemonster\Cms\Support\Distribution\Discovery\MetadataFiles;
+use Codemonster\Cms\Support\Distribution\Discovery\MetadataSession;
+use Codemonster\Cms\Support\Distribution\Discovery\OperatorCandidate;
+use Codemonster\Cms\Support\Distribution\Licensing\LicenseCommands;
+use Codemonster\Cms\Support\Distribution\Package\PackageFiles;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+use Codemonster\Cms\Support\Distribution\Participation\PolicySnapshot;
+use Codemonster\Cms\Support\Distribution\Protocol\DecisionClock;
+use Codemonster\Cms\Support\Distribution\Protocol\DocumentType;
+use Codemonster\Cms\Support\Distribution\Protocol\EnvelopeCodec;
+use Codemonster\Cms\Support\Distribution\Protocol\ProtectedTrustStore;
+use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
+use Codemonster\Cms\Support\Distribution\Protocol\ProtocolFoundation;
+use Codemonster\DateTime\SystemClock;
+use Codemonster\Env\Env;
+
+if (PHP_SAPI !== 'cli') {
+    exit(2);
+}
+
+$usage = <<<'HELP'
+Usage: distribution COMMAND PROFILE [ARGUMENTS]
+
+  trust-status | refresh | available | candidate-status
+  trust-provision PROFILE DISTRIBUTION_ROOT LICENSING_ROOT
+  accept-bundle PROFILE BUNDLE
+  inspect | download | handoff PROFILE PRODUCT_ID TARGET_REF
+  import-free PROFILE BUNDLE PRODUCT_ID TARGET_REF
+  license-trust-provision PROFILE DISTRIBUTION_ROOT LICENSING_ROOT
+  license-root-rotate PROFILE SUCCESSOR_ROOT CONFIRMED_SHA256
+  license-request PROFILE PRODUCT_ID LICENSE_ID ACTION [PREVIOUS_ACTIVATION_ID PREVIOUS_GENERATION]
+  license-online PROFILE REQUEST_DIGEST
+  license-import PROFILE REQUEST_DIGEST ACTIVATION_FRAME
+  license-status-import PROFILE PRODUCT_ID LICENSE_ID SIGNED_STATUS
+  license-status-online PROFILE PRODUCT_ID LICENSE_ID ACTIVATION_ID GENERATION
+  license-deactivate-online PROFILE PRODUCT_ID LICENSE_ID ACTIVATION_ID GENERATION EXPECTED_SERIAL
+  download-paid | handoff-paid PROFILE PRODUCT_ID TARGET_REF
+  import-paid PROFILE BUNDLE PRODUCT_ID TARGET_REF
+  participation-provision PROFILE
+  participation-publish PROFILE EXPECTED_GENERATION
+  participation-requalify PROFILE EXPECTED_GENERATION PREVIOUS_RELEASE_SHA256
+  participation-reconcile PROFILE
+
+HELP;
+
+$arguments = array_slice($_SERVER['argv'] ?? [], 1);
+if ($arguments === ['--help']) {
+    fwrite(STDOUT, $usage);
+    exit(0);
+}
+$command = $arguments[0] ?? '';
+$count = match ($command) {
+    'trust-status', 'refresh', 'available', 'candidate-status', 'participation-provision', 'participation-reconcile' => 2,
+    'accept-bundle', 'participation-publish', 'license-online' => 3,
+    'trust-provision', 'inspect', 'download', 'handoff', 'download-paid', 'handoff-paid', 'license-import',
+    'license-trust-provision', 'license-root-rotate', 'participation-requalify' => 4,
+    'import-free', 'import-paid', 'license-status-import' => 5,
+    'license-status-online' => 6,
+    'license-deactivate-online' => 7,
+    'license-request' => count($arguments) === 7 ? 7 : 5,
+    default => 0,
+};
+if ($count === 0 || count($arguments) !== $count) {
+    fwrite(STDERR, $usage);
+    exit(2);
+}
+
+ini_set('display_errors', '0');
+ini_set('zend.exception_ignore_args', '1');
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+
+try {
+    $profile = CliProfile::read($arguments[1], $root);
+    $trust = $profile->trust();
+    $clock = new SystemClock();
+    $decisionClock = new DecisionClock($clock);
+    $session = new MetadataSession($profile->scope, $decisionClock, $trust, new MetadataFiles($profile->body->trust->metadata));
+    $codec = new EnvelopeCodec();
+    $result = null;
+
+    if ($command === 'trust-provision') {
+        $state = (new ProtocolFoundation($profile->scope, $decisionClock, $trust))->provision(
+            Bundle::wire($arguments[2], DocumentType::DistributionRoot->bytes()),
+            CliProfile::reference($profile->body->bootstrap->distribution),
+            Bundle::wire($arguments[3], DocumentType::LicensingRoot->bytes()),
+            CliProfile::reference($profile->body->bootstrap->licensing),
+            clockConfirmed: true,
+        );
+        $result = ['revision' => $state->revision, 'sha256' => $state->sha256];
+    } elseif ($command === 'trust-status') {
+        $state = $trust->load();
+        $rootEntry = $state->state['roots'][DocumentType::DistributionRoot->value];
+        $document = $codec->decode($rootEntry['bytes'], DocumentType::DistributionRoot);
+        $profile->scope->check($document);
+        $result = ['revision' => $state->revision, 'sha256' => $state->sha256, 'rootVersion' => $document->signed->rootVersion,
+            'headConfirmed' => $rootEntry['head'], 'catalogue' => $state->state['catalogue'], 'freshness' => $state->state['freshness']];
+    } elseif ($command === 'refresh') {
+        if ($profile->body->participation !== null) {
+            throw new ProtocolError('distribution_fetcher_profile_required');
+        }
+        $result = $session->refresh($profile->transport(), $profile->confirmedHead, clockConfirmed: true);
+    } elseif ($command === 'accept-bundle' && $profile->body->participation === null) {
+        $bundle = new Bundle($arguments[2]);
+        $result = $session->accept($bundle->successors($trust->load()), $profile->confirmedHead, $bundle->freshness(...),
+            $bundle->catalogue(...), clockConfirmed: true);
+    } elseif (in_array($command, ['available', 'inspect'], true)) {
+        $reason = null;
+        $deadline = null;
+        try {
+            $current = $session->current(clockConfirmed: true);
+            $catalogue = $current['catalogue'];
+            $deadline = $current['deadline'];
+        } catch (RuntimeException $error) {
+            $catalogue = $session->lastCatalogue();
+            $reason = $error->getMessage();
+        }
+        $releases = [];
+        foreach ($catalogue?->signed->releases ?? [] as $release) {
+            $ref = hash('sha256', $codec->encode($release->target));
+            if ($command === 'available' || ($release->target->productId === $arguments[2] && $ref === $arguments[3])) {
+                $releases[] = ['targetRef' => $ref, 'record' => $release];
+            }
+        }
+        if ($command === 'inspect' && $releases === []) {
+            throw new ProtocolError('distribution_target_unknown');
+        }
+        $result = ['fresh' => $reason === null, 'reason' => $reason, 'deadline' => $deadline, 'releases' => $releases];
+    } elseif ($command === 'download') {
+        $selected = $session->selectFree($arguments[2], $arguments[3], clockConfirmed: true);
+        $intake = $profile->intake();
+        $result = (new ArchiveIntake($intake->root, $intake->lock, $profile->operator, $clock))
+            ->download($selected['target'], $selected['deadline'], $profile->transport());
+    } elseif ($command === 'candidate-status') {
+        $intake = $profile->intake();
+        $owned = PackageFiles::directory($intake->root);
+        $files = new FilesystemIterator($intake->root, FilesystemIterator::SKIP_DOTS);
+        $result = ['archives' => []];
+        foreach ($files as $file) {
+            if (count($result['archives']) >= 1_000) {
+                throw new ProtocolError('distribution_candidate_limit');
+            }
+            if (preg_match('/\A([a-f0-9]{64})\.tar\z/D', $file->getFilename(), $name) === 1 && !$file->isLink()
+                && $file->isFile() && ($file->getPerms() & 0777) === 0400 && $file->getOwner() === $owned['uid']
+            ) {
+                $result['archives'][] = ['archiveSha256' => $name[1], 'archiveBytes' => $file->getSize()];
+            }
+        }
+    } else {
+        $settings = $profile->operator();
+        if (is_file($root . '/.env')) {
+            Env::load($root . '/.env');
+        }
+        $context = ParticipationContext::read($root);
+        if ($context->site['id'] !== $profile->body->installationId || $context->profile !== $profile->body->siteProfileId) {
+            throw new ProtocolError('participation_installation_unconfirmed');
+        }
+
+        $cmsOperationLock = $command === 'download-paid' ? null : new ModuleOperationLock($root, exclusive: true);
+        $cmsInstalledState = $context->site;
+        $cmsProfile = ModuleProfile::Management;
+        require $root . '/bootstrap/app.php';
+
+        if (str_starts_with($command, 'license-')) {
+            $result = (new LicenseCommands($profile, $context, $clock))->execute($command, array_slice($arguments, 2),
+                $cmsOperationLock ?? throw new ProtocolError('participation_operator_required'));
+        } elseif ($command === 'download-paid') {
+            $selected = $session->selectPaid($arguments[2], $arguments[3], true);
+            $result = (new LicenseCommands($profile, $context, $clock))->download($selected['target'], $selected['deadline']);
+        } elseif ($command === 'participation-reconcile') {
+            $policy = $context->authority->reconcile($cmsOperationLock, new ProtectedTrustStore($settings->state, $settings->anchor));
+            $result = ['policyGeneration' => $policy->body->generation, 'policySha256' => hash('sha256', $policy->bytes)];
+        } elseif (in_array($command, ['participation-provision', 'participation-publish', 'participation-requalify'], true)) {
+            $provision = $command === 'participation-provision';
+            if (!$provision && preg_match('/\A[1-9][0-9]{0,14}\z/D', $arguments[2]) !== 1) {
+                throw new ProtocolError('participation_generation_invalid');
+            }
+            $trust->load();
+            $expected = $provision ? 0 : (int) $arguments[2];
+            $current = $provision ? null : $session->current(clockConfirmed: true);
+            $policy = PolicySnapshot::issue(
+                $context->site['id'], $context->profile, $expected + 1,
+                $context->scope($profile->scope->publisherId, $profile->scope->repositoryId), $settings->aliases, $current,
+            );
+            $context->authority->publish($policy, $expected, $cmsOperationLock, new ProtectedTrustStore($settings->state, $settings->anchor),
+                $command === 'participation-requalify' ? $arguments[3] : null);
+            if ($current !== null) {
+                try {
+                    $context->authority->adminEvidence()->rememberCatalogue($policy, $current['catalogue']);
+                } catch (RuntimeException | JsonException) {
+                    fwrite(STDERR, "{\"code\":\"distribution_admin_evidence_unavailable\"}\n");
+                }
+            }
+            $result = ['policyGeneration' => $policy->body->generation, 'policySha256' => hash('sha256', $policy->bytes)];
+        } else {
+            if (in_array($command, ['accept-bundle', 'import-free', 'import-paid'], true)) {
+                $bundle = new Bundle($arguments[2]);
+                $freshness = $bundle->freshness();
+                $context->authority->beginMetadataAcceptance(hash('sha256', $freshness), $cmsOperationLock);
+                $status = $session->accept(
+                    $bundle->successors($trust->load()), $profile->confirmedHead, static fn (): string => $freshness,
+                    $bundle->catalogue(...), clockConfirmed: true,
+                );
+                if ($command === 'accept-bundle') {
+                    fwrite(STDOUT, json_encode($status, JSON_THROW_ON_ERROR) . "\n");
+                    exit(0);
+                }
+                if (!$status['complete']) {
+                    throw new ProtocolError('trust_chain_incomplete');
+                }
+                $selected = $command === 'import-paid'
+                    ? $session->selectPaid($arguments[3], $arguments[4], true)
+                    : $session->selectFree($arguments[3], $arguments[4], true);
+                $archive = $bundle->archive();
+            } elseif ($command === 'handoff-paid') {
+                $selected = $session->selectPaid($arguments[2], $arguments[3], true);
+                $archive = $profile->licensing()->intake->root . '/' . $selected['target']->archiveSha256 . '.tar';
+            } else {
+                $selected = $session->selectFree($arguments[2], $arguments[3], clockConfirmed: true);
+                $archive = $profile->intake()->root . '/' . $selected['target']->archiveSha256 . '.tar';
+            }
+            $result = OperatorCandidate::seal($root, $archive, $selected['target'], $context->authority, $clock);
+            try {
+                $release = $context->authority->current()->body->scope->qualification->releaseSha256;
+                $context->authority->adminEvidence()->rememberHandoff($root, $release, $selected['target'], $clock->now()->getTimestamp());
+            } catch (RuntimeException | JsonException) {
+                fwrite(STDERR, "{\"code\":\"distribution_admin_evidence_unavailable\"}\n");
+            }
+        }
+    }
+
+    fwrite(STDOUT, json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+} catch (Throwable $error) {
+    $reason = preg_match('/\A[a-z][a-z0-9_]{0,90}\z/D', $error->getMessage()) === 1 ? $error->getMessage() : 'distribution_unavailable';
+    fwrite(STDERR, json_encode(['code' => $reason], JSON_THROW_ON_ERROR) . "\n");
+    exit(1);
+}

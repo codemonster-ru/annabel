@@ -142,9 +142,13 @@ The public CMS manifest uses stable Packagist constraints. Its
 See the [CMS architecture documentation](docs/cms-architecture.md) for the
 architecture baseline, audit, registers, and development roadmap.
 
+The [Stage 10 checkpoint](docs/cms/stage-10-checkpoint.ru.md) records the
+freeze and current qualification status. [Distribution Server](applications/codemonster-distribution/OPERATIONS.md)
+ships from this monorepo and starts on demand using its own reference profile.
+
 ## Docker
 
-Build and start the complete monorepo development stack:
+Build and start the monorepo development stack:
 
 ```bash
 docker compose up -d --build

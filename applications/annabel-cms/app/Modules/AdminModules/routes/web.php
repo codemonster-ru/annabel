@@ -1,6 +1,7 @@
 <?php
 
 use Codemonster\Cms\Modules\Admin\Middleware\RequirePermission;
+use Codemonster\Cms\Modules\AdminModules\Controllers\DistributionController;
 use Codemonster\Cms\Modules\AdminModules\Controllers\ModuleListController;
 use Codemonster\Cms\Modules\AdminModules\Controllers\SystemUpdateController;
 use Codemonster\Cms\Support\Installation\Middleware\RequireInstalled;
@@ -60,3 +61,11 @@ router()->get('/admin/settings/system/updates', [SystemUpdateController::class, 
 router()->get('/admin/settings/system/updates/data', [SystemUpdateController::class, 'data'])
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'system_updates.view');
+
+router()->get('/admin/settings/system/distribution/data', [DistributionController::class, 'data'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'admin.access');
+
+router()->get('/admin/settings/licenses', [DistributionController::class, 'licenses'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'modules.manage');

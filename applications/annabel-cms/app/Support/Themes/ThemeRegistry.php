@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Themes;
 
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Support\Distribution\Discovery\OperatorCandidate;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\StrictJson;
@@ -128,16 +132,22 @@ final class ThemeRegistry
     }
 
     /** @return array{id:string,version:string,digest:string} */
-    public function admit(string $handle, string $digest): array
+    public function admit(string $handle, string $digest, ?ModuleOperationLock $lock = null): array
     {
+        $lock ??= new ModuleOperationLock($this->release, exclusive: true);
+        if (!$lock->exclusive || !$lock->hasInstallationFence()) {
+            throw new ThemeFailure('extension_writer_fence_unavailable');
+        }
+        $lock->requireWritersOpen();
         $definition = $this->inspect($handle);
         if (!AssetRules::validDigest($digest) || !hash_equals($digest, $definition['digest'])) {
             throw new ThemeFailure('theme_expected_digest_mismatch');
         }
+        ParticipationContext::observe($this->release, 'theme', $definition['id'], $definition['version'], $digest);
         $rows = $this->admissions();
         $path = $this->candidate($handle);
         $row = array_intersect_key($definition, array_flip(['id', 'version', 'digest']));
-        $base = dirname(dirname($path));
+        $base = $this->release . '/theme-artifacts';
         $admitted = $base . '/admitted';
         if (!is_dir($admitted) && !mkdir($admitted, 0755)) {
             throw new ThemeFailure('theme_admission_directory_failed');
@@ -193,7 +203,9 @@ final class ThemeRegistry
             throw new ThemeFailure('theme_staging_handle_invalid');
         }
 
-        return ArtifactIntegrity::path($this->release, 'theme-artifacts/candidates/' . $handle, true);
+        $relative = OperatorCandidate::relative($handle) ?? 'candidates/' . $handle;
+
+        return ArtifactIntegrity::path($this->release, 'theme-artifacts/' . $relative, true);
     }
 
     private function publishArtifact(string $source, string $admitted, string $digest): void

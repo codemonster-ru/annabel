@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Assets;
 
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+use Codemonster\Cms\Support\Themes\ThemeMetadata;
+
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Support\Themes\ThemeRegistry;
 use FilesystemIterator;
@@ -13,8 +17,11 @@ use Throwable;
 
 final class AssetStore
 {
-    public function __construct(private readonly string $root)
-    {
+    public function __construct(
+        private readonly string $root,
+        private readonly ?ModuleOperationLock $operationLock = null,
+        private readonly ?string $release = null,
+    ) {
         if (!str_starts_with($root, '/') || realpath($root) !== $root || !is_dir($root) || $root === '/') {
             throw new AssetFailure('asset_store_invalid');
         }
@@ -64,6 +71,7 @@ final class AssetStore
                     self::write($stage . '/' . $scope->value . '.json', $slice);
                 }
                 $this->verifyDirectory($stage, $generation);
+                $this->authorizePublication($body['entries'], $themes, $this->state()['active'], 'install');
                 $destination = $this->root . '/generations/' . $generation;
                 if (is_dir($this->root . '/withdrawn/' . $generation)) {
                     throw new AssetFailure('asset_generation_withdrawn');
@@ -127,6 +135,7 @@ final class AssetStore
             $meta = $this->verify($generation);
             AssetHttpVerifier::verify($origin, $generation, $meta['files'], $caFile, $staticMaxAge);
             $state = $this->state();
+            $this->authorizePublication($meta['entries'], $this->themes($generation, $meta), $state['active'], 'activate');
             $now = time();
             if (is_string($state['active'] ?? null)) {
                 $state['last_served'][$state['active']] = $now;
@@ -136,6 +145,63 @@ final class AssetStore
             self::write($this->generation($generation) . '/ready', ['generation' => $generation]);
             self::write($this->root . '/state.json', $state);
         });
+    }
+
+    /**
+     * @param list<array<string,mixed>> $entries
+     * @param array<string,array<string,mixed>> $themes
+     */
+    private function authorizePublication(array $entries, array $themes, ?string $active, string $right): void
+    {
+        $targets = self::extensionTargets($entries, $themes);
+        if ($targets === []) {
+            return;
+        }
+        if ($this->release === null || $this->operationLock === null || !$this->operationLock->exclusive
+            || !$this->operationLock->hasInstallationFence()
+        ) {
+            throw new AssetFailure('extension_writer_fence_unavailable');
+        }
+        if ($active !== null) {
+            $verified = $this->verifyActive($active);
+            $targets = array_diff_key($targets, self::extensionTargets($verified['entries'], $this->themes($active, $verified)));
+        }
+        foreach ($targets as [$kind, $id, $version, $digest]) {
+            ParticipationContext::observe($this->release, $kind, $id, $version, $digest, right: $right);
+        }
+    }
+
+    /** @param array<string,mixed> $metadata
+     * @return array<string,array<string,mixed>>
+     */
+    private function themes(string $generation, array $metadata): array
+    {
+        return isset($metadata['theme_registry'])
+            ? ThemeRegistry::readSnapshot($this->generation($generation), $metadata['theme_registry']) : [];
+    }
+
+    /**
+     * @param list<array<string,mixed>> $entries
+     * @param array<string,array<string,mixed>> $themes
+     * @return array<string,array{string,string,string,string}>
+     */
+    private static function extensionTargets(array $entries, array $themes): array
+    {
+        $targets = [];
+        foreach ($entries as $entry) {
+            if (str_starts_with($entry['owner'], 'module/')) {
+                $id = substr($entry['owner'], 7);
+                $key = $entry['owner'] . '@' . $entry['version'] . '/' . $entry['artifact'];
+                $targets[$key] = ['module', $id, $entry['version'], $entry['artifact']];
+            }
+        }
+        foreach ($themes as $id => $theme) {
+            if ($id !== ThemeMetadata::SYSTEM) {
+                $targets['theme/' . $id . '@' . $theme['version'] . '/' . $theme['digest']] = ['theme', $id, $theme['version'], $theme['digest']];
+            }
+        }
+
+        return $targets;
     }
 
     /** @return array{generation: string, reasons: list<string>, retired: bool} */

@@ -1,0 +1,38 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Codemonster\Cms\Support\Distribution\Protocol\ProtectedTrustStore;
+use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
+use Codemonster\Cms\Support\Distribution\Protocol\Wire;
+use Codemonster\Distribution\Config;
+use Codemonster\Distribution\Continuity\LocalRpc;
+use Codemonster\Distribution\Continuity\WitnessPublisher;
+
+if (PHP_SAPI !== 'cli') {
+    exit(2);
+}
+$args = array_slice($argv ?? [], 1);
+if ($args !== ['serve'] && !(count($args) === 3 && $args[0] === 'recover')) {
+    fwrite(STDERR, "Usage: witness serve | witness recover <independently-confirmed-revision> <sha256>\n");
+    exit(2);
+}
+try {
+    $app = require dirname(__DIR__) . '/bootstrap/app.php';
+    $config = $app->make(Config::class);
+    if ($config->text('role') !== 'witness') {
+        throw new ProtocolError('not_allowed');
+    }
+    if ($args === ['serve']) {
+        $publisher = $app->make(WitnessPublisher::class);
+        (new LocalRpc($config->text('witnessSocket')))->serve($publisher->publish(...));
+    }
+    $revision = (int) Wire::pattern($args[1], '[1-9][0-9]{0,15}', 16);
+    $expected = ['revision' => $revision, 'sha256' => Wire::digest($args[2])];
+    $snapshot = $app->make(ProtectedTrustStore::class)->recoverInterrupted($expected);
+    fwrite(STDOUT, json_encode(['revision' => $snapshot->revision, 'sha256' => $snapshot->sha256], JSON_THROW_ON_ERROR) . "\n");
+} catch (Throwable) {
+    fwrite(STDERR, "continuity_unavailable\n");
+    exit(1);
+}

@@ -4,8 +4,62 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "0f2994f7eedc152f525e306dfdded510",
+    "content-hash": "89415fe46b503f51d088ed98f17fdd86",
     "packages": [
+        {
+            "name": "accredifysg/php-json-canonicalize",
+            "version": "v1.1.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/Accredifysg/PHP-JSON-Canonicalize.git",
+                "reference": "581990f63665df8382ed14078a8d3c94368f2c5a"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/Accredifysg/PHP-JSON-Canonicalize/zipball/581990f63665df8382ed14078a8d3c94368f2c5a",
+                "reference": "581990f63665df8382ed14078a8d3c94368f2c5a",
+                "shasum": ""
+            },
+            "require": {
+                "ext-hash": "*",
+                "ext-mbstring": "*",
+                "php": "^8.2"
+            },
+            "require-dev": {
+                "laravel/pint": "^1.0",
+                "pestphp/pest": "^2.14",
+                "phpstan/phpstan": "^2.1"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Accredify\\JsonCanonicalize\\": "src/"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "description": "A PHP implementation of the IETF JSON Canonicalization Scheme (JCS, RFC 8785).",
+            "homepage": "https://github.com/accredifysg/php-json-canonicalize",
+            "keywords": [
+                "Canonicalization",
+                "ECMAScript",
+                "deterministic",
+                "es6",
+                "i-json",
+                "jcs",
+                "json",
+                "rfc-8785",
+                "rfc8785",
+                "signatures"
+            ],
+            "support": {
+                "issues": "https://github.com/Accredifysg/PHP-JSON-Canonicalize/issues",
+                "source": "https://github.com/Accredifysg/PHP-JSON-Canonicalize/tree/v1.1.1"
+            },
+            "time": "2026-11-03T10:06:42+00:00"
+        },
         {
             "name": "codemonster-ru/annabel",
             "version": "v1.17.1",

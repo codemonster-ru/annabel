@@ -1,0 +1,145 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Codemonster\Cms\Support\Distribution\Protocol\DocumentType;
+use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
+use Codemonster\Cms\Support\Distribution\Protocol\Wire;
+use Codemonster\Distribution\Config;
+use Codemonster\Distribution\Continuity\Journal;
+use Codemonster\Distribution\Continuity\LocalRpc;
+use Codemonster\Distribution\Continuity\Retention;
+use Codemonster\Distribution\Licensing\HolderDirectory;
+use Codemonster\Distribution\Licensing\LicensingIssuer;
+
+if (PHP_SAPI !== 'cli') {
+    exit(2);
+}
+$usage = <<<'HELP'
+Usage:
+  issuer create-holder <opaque-id> < credential-on-private-stdin
+  issuer issue <license> <holder> <terms-file>
+  issuer renew-windows <license> <holder> <terms-file>
+  issuer approve <holder> <request-file> <independently-approved-sha256> <deadline-utc>
+  issuer offline <activate|renew|transfer> <holder> <request-file> <private-response-file>
+  issuer deactivate <holder> <management-request> <private-response-file>
+  issuer revoke-activation <license> <product> <generation> <operation-sha256>
+  issuer revoke-license <license> <product> <operation-sha256>
+  issuer inspect <license>
+  issuer rotate
+  issuer provision
+  issuer reconcile [--restore-projection]
+  issuer prune
+  issuer serve-gateway
+HELP;
+$args = array_slice($argv ?? [], 1);
+$command = array_shift($args);
+if ($command === '--help') {
+    fwrite(STDOUT, $usage . "\n");
+    exit(0);
+}
+$arity = ['create-holder' => [1], 'issue' => [3], 'renew-windows' => [3], 'approve' => [4], 'offline' => [4], 'deactivate' => [3],
+    'revoke-activation' => [4], 'revoke-license' => [3], 'inspect' => [1], 'rotate' => [0], 'provision' => [0],
+    'reconcile' => [0, 1], 'prune' => [0], 'serve-gateway' => [0]];
+if (!isset($arity[$command]) || !in_array(count($args), $arity[$command], true)) {
+    fwrite(STDERR, $usage . "\n");
+    exit(2);
+}
+try {
+    $bootstrap = dirname(__DIR__) . '/bootstrap/app.php';
+    $app = require $bootstrap;
+    $config = $app->make(Config::class);
+    $expectedRole = match ($command) {
+        'provision', 'reconcile' => 'recovery',
+        'serve-gateway' => 'authorized',
+        default => 'commercial',
+    };
+    if ($config->text('role') !== $expectedRole) {
+        throw new ProtocolError('not_allowed');
+    }
+    if ($command === 'serve-gateway') {
+        (new LocalRpc($config->text('gatewaySocket')))->serve(static function (#[\SensitiveParameter] array $call) use ($bootstrap): int {
+            if (count($call) !== 2) {
+                throw new ProtocolError('not_allowed');
+            }
+            // Re-read the issuer authority at each attempt, including after an epoch change.
+            $app = require $bootstrap;
+            return $app->make(LicensingIssuer::class)->authorizeDownload(Wire::digest($call['token'] ?? null), Wire::digest($call['archive'] ?? null));
+        });
+    }
+    $result = ['ok' => true];
+    switch ($command) {
+        case 'provision':
+            $app->make(Journal::class)->provision();
+            break;
+        case 'reconcile':
+            if (isset($args[0]) && $args[0] !== '--restore-projection') {
+                throw new ProtocolError('invalid_request');
+            }
+            $result['sequence'] = $app->make(Journal::class)->reconcile(isset($args[0]));
+            break;
+        case 'prune':
+            $result = $app->make(Retention::class)->prune($config->text('auditDirectory'));
+            break;
+        case 'create-holder':
+            $secret = rtrim(Config::read(STDIN, 66), "\r\n");
+            try {
+                $app->make(HolderDirectory::class)->register($args[0], $secret);
+            } finally {
+                sodium_memzero($secret);
+            }
+            break;
+        case 'inspect':
+            $id = Wire::identity($args[0]);
+            $result = $app->make(Journal::class)->inspect(static function (stdClass $state) use ($id): array {
+                $license = $state->licenses->$id ?? throw new ProtocolError('not_allowed');
+                return ['activationId' => $license->activationId, 'generation' => $license->generation, 'serial' => $license->serial,
+                    'sequence' => $license->sequence, 'revoked' => $license->revoked,
+                    'states' => array_map(static fn (stdClass $slot): string => $slot->state, get_object_vars($license->slots))];
+            });
+            break;
+        default:
+            $issuer = $app->make(LicensingIssuer::class);
+            switch ($command) {
+                case 'issue':
+                case 'renew-windows':
+                    $terms = Config::object(Config::file($args[2], 16_384));
+                    if ($command === 'issue') {
+                        $issuer->issue($args[0], $args[1], $terms);
+                    } else {
+                        $issuer->replaceTerms($args[0], $args[1], $terms);
+                    }
+                    break;
+                case 'approve':
+                    $issuer->approve($args[0], Config::file($args[1], DocumentType::Request->bytes()), $args[2], Wire::utc($args[3]));
+                    break;
+                case 'offline':
+                    Wire::includes($args[0], ['activate', 'renew', 'transfer']);
+                    $frame = $issuer->activation($args[1], $args[0], Config::file($args[2], DocumentType::Request->bytes()));
+                    Config::privateResult($args[3], $frame);
+                    $result['sha256'] = hash('sha256', $frame);
+                    break;
+                case 'deactivate':
+                    $frame = $issuer->deactivate($args[0], Config::file($args[1], 16_384));
+                    Config::privateResult($args[2], $frame);
+                    $result['sha256'] = hash('sha256', $frame);
+                    break;
+                case 'revoke-activation':
+                    $generation = (int) Wire::pattern($args[2], '[1-9][0-9]{0,15}', 16);
+                    $issuer->revoke($args[0], $args[1], 'activation', $generation, $args[3]);
+                    break;
+                case 'revoke-license':
+                    $issuer->revoke($args[0], $args[1], 'license', null, $args[2]);
+                    break;
+                case 'rotate':
+                    $issuer->publishRoot();
+                    break;
+            }
+    }
+    fwrite(STDOUT, json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+} catch (Throwable $error) {
+    $reason = $error instanceof ProtocolError ? $error->getMessage() : 'unavailable';
+    fwrite(STDERR, (preg_match('/\A[a-z0-9_]{1,60}\z/D', $reason) ? $reason : 'unavailable') . "\n");
+    exit(1);
+}

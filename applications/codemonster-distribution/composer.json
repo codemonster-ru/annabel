@@ -1,0 +1,35 @@
+{
+    "name": "codemonster-ru/distribution-application",
+    "description": "CodeMonster Distribution application",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "ext-hash": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "ext-sodium": "*",
+        "accredifysg/php-json-canonicalize": "1.1.1",
+        "codemonster-ru/annabel": "1.17.1",
+        "codemonster-ru/database": "2.3.0",
+        "codemonster-ru/datetime": "1.0.0",
+        "psr/clock": "1.0.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Codemonster\\Distribution\\": "app/",
+            "Codemonster\\Cms\\Support\\": "shared/Support/",
+            "Codemonster\\Cms\\Modules\\Core\\": "shared/Modules/Core/",
+            "Codemonster\\Cms\\Modules\\Auth\\Services\\": "shared/Modules/Auth/Services/"
+        }
+    },
+    "config": {
+        "allow-plugins": {},
+        "platform": {
+            "php": "8.4.1"
+        },
+        "sort-packages": true
+    }
+}

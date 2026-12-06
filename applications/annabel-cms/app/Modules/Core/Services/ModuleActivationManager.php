@@ -2,6 +2,9 @@
 
 namespace Codemonster\Cms\Modules\Core\Services;
 
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+use Codemonster\Cms\Support\Lifecycle\TransitionAttempt;
+
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Support\Components\ComponentOwnerGuard;
 
@@ -13,12 +16,30 @@ class ModuleActivationManager
     ) {
     }
 
-    public function enable(string $name): void
+    public function enable(string $name, ?TransitionAttempt $recovery = null): void
     {
-        if (!$this->canEnable($name, $this->installations->snapshot())) {
+        $records = $this->installations->snapshot();
+        if (!$this->modules->hasExclusiveLock() || !$this->canEnable($name, $records)) {
+            throw new \RuntimeException('module_activation_unavailable');
+        }
+        $digest = $records[$name]['artifact_digest'] ?? null;
+        $module = is_string($digest) ? $this->modules->verified($name, $digest) : null;
+        if ($module === null) {
             throw new \RuntimeException('module_activation_unavailable');
         }
 
+        if ($recovery === null) {
+            ParticipationContext::module(base_path(), $module, 'activate');
+        } else {
+            $pins = $recovery->manifest->description();
+            if ($recovery->checkpoint !== 'theme_reconciled' || $pins['module'] !== $name
+                || $pins['target']['owner']['digest'] !== $digest || $pins['target']['owner']['version'] !== $module->version
+                || $this->modules->writersClosedFor() !== $recovery->row['operation_id']
+            ) {
+                throw new \RuntimeException('extension_transition_checkpoint_conflict');
+            }
+            ParticipationContext::checkWithdrawal(base_path(), 'module', $name, $module->version, $digest);
+        }
         $this->installations->enable($name);
     }
 

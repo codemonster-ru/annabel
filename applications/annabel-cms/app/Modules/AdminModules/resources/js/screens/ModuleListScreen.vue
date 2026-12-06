@@ -6,6 +6,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { CmAlert, CmButton } from '@codemonster-ru/ui-vue';
 import AppConfirmDialog from '../../../../Admin/resources/js/components/AppConfirmDialog.vue';
 import ExtensionOperationPlan from '../../../../Admin/resources/js/components/ExtensionOperationPlan.vue';
+import DistributionInventory from '../../../../Admin/resources/js/components/DistributionInventory.vue';
 import ExtensionOperationStatus from '../../../../Admin/resources/js/components/ExtensionOperationStatus.vue';
 import { useExtensionOperation } from '../../../../Admin/resources/js/support/useExtensionOperation.js';
 import AppDataTable from '../../../../../resources/js/components/AppDataTable.vue';
@@ -195,21 +196,34 @@ async function previewAction() {
   const selected = lifecycleDialog.value;
   if (!selected || previewing.value) return;
   invalidatePlan();
+  const digest = exactDigest.value;
+  const transition = manifestDigest.value;
+  const current = () => lifecycleDialog.value === selected && exactDigest.value === digest && manifestDigest.value === transition;
   previewing.value = true;
   const params = new URLSearchParams({ action: selected.action });
-  if (exactDigest.value) params.set('artifact_digest', exactDigest.value);
-  if (manifestDigest.value) params.set('transition', manifestDigest.value);
+  if (digest) params.set('artifact_digest', digest);
+  if (transition) params.set('transition', transition);
   try {
     const response = await requestAdmin(moduleEndpoint(selected.module.name) + '/plan?' + params, {
       cache: 'no-store', signal: AbortSignal.timeout(6000),
     });
+    if (!current()) return;
     if (response.ok) lifecyclePlan.value = response.payload;
     else lifecycleError.value = response.payload.message;
   } catch (failure) {
-    lifecycleError.value = failure.message;
+    if (current()) lifecycleError.value = failure.message;
   } finally {
     previewing.value = false;
   }
+}
+
+function previewDistribution(row, event) {
+  if (!lifecycle.value || !canManage.value || !['install', 'update'].includes(row.action)) return;
+  const digest = row.carrier?.digest ?? row.treeSha256;
+  const version = row.carrier?.version ?? row.version;
+  const module = { name: row.carrier?.id ?? row.id, targets: [{ digest, version }] };
+  chooseAction(module, row.action, event?.currentTarget || document.activeElement);
+  exactDigest.value = digest;
 }
 
 async function confirmAction() {
@@ -260,6 +274,7 @@ const dialogTrigger = shallowRef(null);
 
 <template>
   <div class="modules-screen">
+    <DistributionInventory scope="module" local-actions @preview="previewDistribution" />
     <ExtensionOperationStatus v-if="lifecycle && canManage" :operation="operation" :unknown="unknown" allow-enable
       :operation-id="operationId" @refresh="lifecycleStatus.refresh()" @enable="dialogTrigger = $event.currentTarget; activationDialog = true" />
     <AppConfirmDialog :open="activationDialog" :title="t('operation.enable_target')" wrap-content

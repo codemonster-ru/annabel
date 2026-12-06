@@ -85,7 +85,7 @@ try {
     $definitions = $admission->verify($admission->entries(), $issues);
     $catalogue = (new AssetStore($argv[2]))->catalogue($argv[3], AssetScope::Public);
     $config = require $release . '/config/cms.php';
-    $bytes = ComponentRegistry::prepare($release, $catalogue, $config['version'], $definitions);
+    $bytes = ComponentRegistry::prepare($release, $catalogue, $config['version'], $definitions, $cmsOperationLock);
     $target = $release . '/component-registry.json';
     if (is_link($target)) {
         throw new RuntimeException('component_registry_link');

@@ -2,6 +2,9 @@
 
 namespace Codemonster\Cms\Modules\Core;
 
+use Codemonster\Cms\Support\Distribution\Discovery\OperatorCandidate;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+
 use RuntimeException;
 
 final class AdmissionCatalog
@@ -107,13 +110,18 @@ final class AdmissionCatalog
         return $modules;
     }
 
-    public function admit(string $candidate, string $expectedDigest): ModuleDefinition
+    public function admit(string $candidate, string $expectedDigest, ?ModuleOperationLock $lock = null): ModuleDefinition
     {
+        $lock ??= new ModuleOperationLock($this->base, exclusive: true);
+        if (!$lock->exclusive || !$lock->hasInstallationFence()) {
+            throw new ModuleBootFailure('extension_writer_fence_unavailable');
+        }
+        $lock->requireWritersOpen();
         if (!preg_match('/\A[a-f0-9]{64}\z/D', $expectedDigest)) {
             throw new RuntimeException('invalid_expected_digest');
         }
         $root = $this->root();
-        $candidate = ArtifactIntegrity::path($root, 'candidates/' . $candidate, true);
+        $candidate = ArtifactIntegrity::path($root, OperatorCandidate::relative($candidate) ?? 'candidates/' . $candidate, true);
         $module = ModuleManifest::read($candidate, digest: $expectedDigest, verifyDigest: true);
         foreach (ReleaseCatalog::MODULES as $id) {
             if (strcasecmp($id, $module->name) === 0) {
@@ -129,6 +137,7 @@ final class AdmissionCatalog
             }
         }
 
+        ParticipationContext::module($this->base, $module);
         self::ensureDirectory($root . '/admitted');
         $storage = ArtifactIntegrity::path($root, 'admitted', true);
         $target = $storage . '/' . $expectedDigest;

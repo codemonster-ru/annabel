@@ -33,6 +33,7 @@ $moduleRequestOwner = ModuleIncomingRequest::owner($_SERVER);
 $request = $moduleRequestOwner === null ? Request::capture()->withCookieParams($_COOKIE) : ModuleIncomingRequest::head();
 $path = rtrim($request->uri(), '/');
 $setupRequest = $path === '/setup' || str_starts_with($path, '/setup/');
+$adminRequest = $path === '/admin' || str_starts_with($path, '/admin/');
 $accountLinkRequest = in_array($path, [
     '/admin/forgot-password', '/admin/reset-password', '/admin/invitation', '/admin/verify-email',
 ], true);
@@ -76,7 +77,7 @@ try {
     $themeActivation = $path === '/admin/settings/themes/activate'
         && env('CMS_EXTENSION_LIFECYCLE_DIR') !== null && $request->method() === 'POST';
     $systemStatus = env('CMS_EXTENSION_LIFECYCLE_DIR') !== null && $request->method() === 'GET'
-        && in_array($path, ['/admin/settings/system/updates', '/admin/settings/system/updates/data'], true);
+        && in_array($path, ['/admin/settings/system/updates', '/admin/settings/system/updates/data', '/admin/settings/system/distribution/data'], true);
     $management = $moduleManagement || $themePlan || $themeActivation || $systemStatus || in_array($path, ['/admin/login', '/admin/logout', '/admin/confirm-password', '/admin/password'], true);
     $exclusive = $themeActivation || ($moduleManagement && $request->method() === 'POST');
     $cmsProfile = $setupRequest ? ModuleProfile::Setup : ($management ? ModuleProfile::Management : ModuleProfile::Runtime);
@@ -179,6 +180,8 @@ try {
         foreach ($headers as $name => $value) {
             $response->header($name, $value);
         }
+    } elseif ($adminRequest) {
+        $response->header('Cache-Control', $headers['Cache-Control']);
     }
     if ($readiness) {
         header_remove('Set-Cookie');

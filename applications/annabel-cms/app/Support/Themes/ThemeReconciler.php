@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Themes;
 
+use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+use Codemonster\Cms\Support\Lifecycle\TransitionAttempt;
+
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Database\Contracts\ConnectionInterface;
 
@@ -18,8 +22,12 @@ final class ThemeReconciler
      * @param \Closure(array<string,mixed>):void|null $observe
      * @return array{status:string,theme:string,omittedSettings?:list<string>}
      */
-    public function reconcile(?\Closure $checkSource = null, ?\Closure $observe = null, ?string $correlation = null): array
-    {
+    public function reconcile(
+        ?\Closure $checkSource = null,
+        ?\Closure $observe = null,
+        ?string $correlation = null,
+        ?TransitionAttempt $recovery = null,
+    ): array {
         $target = $this->deployment->snapshot();
         $generation = $target['catalogue']->generation;
         if ($checkSource === null && !db()->table('theme_selection')->where('id', 1)->exists()) {
@@ -30,7 +38,7 @@ final class ThemeReconciler
             return ['status' => 'initialized', 'theme' => ThemeMetadata::SYSTEM];
         }
 
-        return db()->transaction(function (ConnectionInterface $db) use ($target, $generation, $checkSource, $observe, $correlation): array {
+        return db()->transaction(function (ConnectionInterface $db) use ($target, $generation, $checkSource, $observe, $correlation, $recovery): array {
             $current = $this->state->lock();
             $before = $this->state->active();
             $checkSource?->__invoke($before);
@@ -45,6 +53,23 @@ final class ThemeReconciler
                 throw new ThemeFailure('select_system_in_previous_generation_before_removing_theme');
             }
             $this->deployment->target($target, $theme['id'], $theme['version'], $theme['digest']);
+            if ($theme['digest'] !== $before['artifact_digest'] || $theme['version'] !== $before['artifact_version']) {
+                $modules = app(ModuleManager::class);
+                if (!$modules->hasExclusiveLock()) {
+                    throw new ThemeFailure('extension_writer_fence_unavailable');
+                }
+                if ($recovery === null) {
+                    ParticipationContext::observe(base_path(), 'theme', $theme['id'], $theme['version'], $theme['digest'], right: 'activate');
+                } else {
+                    $pin = $recovery->manifest->description()['target']['theme'];
+                    if ($recovery->checkpoint !== 'asset_activation' || $modules->writersClosedFor() !== $recovery->row['operation_id']
+                        || $theme['id'] !== $pin['id'] || $theme['version'] !== $pin['version'] || $theme['digest'] !== $pin['digest']
+                    ) {
+                        throw new ThemeFailure('extension_transition_checkpoint_conflict');
+                    }
+                    ParticipationContext::checkWithdrawal(base_path(), 'theme', $theme['id'], $theme['version'], $theme['digest']);
+                }
+            }
             $snapshot = $this->state->snapshot($theme);
             if ($snapshot === null) {
                 $values = $this->migratedValues($theme, $before);

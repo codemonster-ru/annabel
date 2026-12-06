@@ -1,0 +1,43 @@
+{
+  "minimal": {
+    "source": "modules-v2/minimal",
+    "product": "codemonster/minimal",
+    "kind": "module",
+    "bytes": 4608,
+    "archiveSha256": "900f20fcff19725cdfd4c1b3feb03fbef2c2ac51373038e53df930d65d8b80e6",
+    "wrapperSha256": "3b2b8f6340ee1e6c5575c781c09126c5913903f48b45ab29c6e42b1806aee85b",
+    "treeSha256": "2e38682146250cfa60c8fa299e0e948c771a6369afb09724ca683776cd17942b",
+    "subtreeSha256": null
+  },
+  "faq1": {
+    "source": "modules/content-reference",
+    "product": "codemonster/faq",
+    "kind": "component",
+    "bytes": 13312,
+    "archiveSha256": "88c081823300c53896569101301040f8a115f38850ba21860a9950a1f60d667d",
+    "wrapperSha256": "f150d271acad6a0c451181b71dfde6a8976a7ca2f53a74e40a7802f223e265cf",
+    "treeSha256": "dfa8b0bc265a2b5509e31cbf9822a18756e3506e4f84ba6beebe87e6ffce813c",
+    "subtreeSha256": "59b4b9c02872ee8421ce11cec4b6c072ca8ed50df4f9b3295cfc773cab8624d7"
+  },
+  "faq2": {
+    "source": "component-upgrades/content-reference-v2",
+    "product": "codemonster/faq",
+    "kind": "component",
+    "bytes": 13312,
+    "archiveSha256": "4da33948e0ecfe5498e4c85d607c7582019099579671db1367c43c2107973841",
+    "wrapperSha256": "496e56c979aa4573f13fb718c51b57ddb99ec0bea454ae93e19390092b83d5eb",
+    "treeSha256": "94406c260e8442255284afb2b2f5254cbd379ddb9ce35cbf47d25150fc610e49",
+    "subtreeSha256": "7b67482904e4b4ce6a1d3d41db1dbf5f0c80878885b571f01f5b755bc6a9f00e"
+  },
+  "fieldnotes": {
+    "source": "themes/fieldnotes",
+    "product": "codemonster/fieldnotes",
+    "kind": "theme",
+    "bytes": 22528,
+    "archiveSha256": "92e2ec2cf665114d3d528797fc01870b272b694bb6bd85cb42306654357ec16f",
+    "wrapperSha256": "5b18e9f54c06e2c94fd1c15ff978fc23faf0ccc6bb4b57efa2f5496c33bc79e3",
+    "treeSha256": "6c41b80fa0b68a9bc9970b2fcad2d4b89af7c5a335dbf46c0899241f5c844529",
+    "subtreeSha256": null
+  },
+  "longPrefix": "e7db2f36cecc99faa19b97ef18a32b04c5a632085c56e11472c028976f463780"
+}

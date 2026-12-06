@@ -35,7 +35,6 @@ try {
     if ($operation === null || $root === null) {
         throw new AssetFailure('usage: assets publish STORE [ADMITTED_DIGEST ...] | check STORE GENERATION | activate STORE GENERATION HTTPS_ORIGIN [CA] | restore STORE GENERATION ARCHIVE_DIR | retire STORE GENERATION ARCHIVE_DIR [--apply] | withdraw STORE GENERATION --confirm');
     }
-    $store = new AssetStore($root);
     $generation = $argv[3] ?? '';
     $argument = $argv[4] ?? null;
     $release = dirname(__DIR__);
@@ -48,6 +47,7 @@ try {
             $cmsOperationLock->requireWritersOpen();
         }
     }
+    $store = new AssetStore($root, $cmsOperationLock ?? null, $release);
     switch ($operation) {
         case 'publish':
             $cms = require $release . '/config/cms.php';

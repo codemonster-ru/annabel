@@ -22,7 +22,8 @@
         "codemonster-ru/session": "^2.2",
         "codemonster-ru/ui-razor": "^2.0",
         "codemonster-ru/view": "^2.3",
-        "psr/clock": "^1.0"
+        "psr/clock": "^1.0",
+        "accredifysg/php-json-canonicalize": "1.1.1"
     },
     "autoload": {
         "psr-4": {

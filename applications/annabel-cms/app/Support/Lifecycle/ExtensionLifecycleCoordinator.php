@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Lifecycle;
 
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Services\AccessAdministration;
@@ -109,6 +111,7 @@ final class ExtensionLifecycleCoordinator
             if ($this->access->previewModuleChange($actor, $module) !== $plan->observations['grants']) {
                 $this->conflict('extension_plan_stale');
             }
+            $this->requireParticipation($plan);
             $this->journal->prepare($plan, $operationId, (string) $actor->id);
             $this->journal->record($plan->installation, $operationId, 1, OperationPhase::Applying, 'domain_mutation');
             match ($action) {
@@ -176,13 +179,15 @@ final class ExtensionLifecycleCoordinator
         $checkpoint = function (string $step, ?string $evidence) use ($plan, $id, &$revision): void {
             $this->journal->record($plan->installation, $id, $revision++, OperationPhase::Applying, $step, $evidence);
         };
-        if ($transition !== null) {
-            $checkpoint('target_staging_verified', $transition->digest);
-        }
-        $authorize = function (ModuleDefinition $target, ConnectionInterface $connection, \Closure $prepare) use ($actor, $plan, $id, $action, $checkpoint): void {
-            $this->access->authorizeModuleSchemaChange($actor, $target, $action, $connection, function () use ($actor, $plan, $prepare, $checkpoint): void {
+        $authorize = function (ModuleDefinition $target, ConnectionInterface $connection, \Closure $prepare) use ($actor, $plan, $id, $action, $checkpoint, $transition): void {
+            $this->access->authorizeModuleSchemaChange($actor, $target, $action, $connection, function () use ($actor, $plan, $prepare, $checkpoint, $transition): void {
                 if ($this->access->previewModuleChange($actor, $plan->extension) !== $plan->observations['grants']) {
                     $this->conflict('extension_plan_stale');
+                }
+                $this->requireParticipation($plan);
+                if ($transition !== null) {
+                    ParticipationContext::transition(base_path(), $transition);
+                    $checkpoint('target_staging_verified', $transition->digest);
                 }
                 $checkpoint('s1_s3_prepare', $plan->target['digest'] ?? null);
                 $prepare();
@@ -198,6 +203,9 @@ final class ExtensionLifecycleCoordinator
             $reason = in_array($error->getMessage(), [
                 'module_schema_lock_lost', 'module_schema_busy', 'module_migration_identity_conflict',
                 'module_migration_bytes_changed', 'module_migration_history_missing', 'extension_checkpoint_conflict',
+                'participation_stale', 'participation_target_unknown', 'participation_unavailable', 'entitlement_required', 'distribution_withdrawn',
+                'entitlement_release_ineligible', 'clock_discrepancy', 'document_expired', 'document_not_yet_valid',
+                'license_installation_unconfirmed',
             ], true) ? $error->getMessage() : 'schema_step_incomplete';
             error_log(sprintf('Annabel lifecycle %s %s %s:%d', $id, $reason, basename($error->getFile()), $error->getLine()));
             $outcome = $this->journal->find($plan->installation, $id);
@@ -231,7 +239,7 @@ final class ExtensionLifecycleCoordinator
             $target = app(TransitionTarget::class);
             $target->installed($attempt->manifest, beforeEnable: true);
             $this->access->changeModuleState($actor, $name, 'enable', $restoreGrants, function () use ($name, $attempt, $target): void {
-                $this->activation->enable($name);
+                $this->activation->enable($name, $attempt);
                 $target->installed($attempt->manifest);
                 $attempt->observe($this->journal, 'target_owner_verified');
             }, correlation: $id);
@@ -307,6 +315,7 @@ final class ExtensionLifecycleCoordinator
             $revision,
             $settingsRevision,
             beforeTransition: function () use ($plan, $operationId, $actor): void {
+                $this->requireParticipation($plan);
                 $this->journal->prepare($plan, $operationId, (string) $actor->id);
                 $this->journal->record($plan->installation, $operationId, 1, OperationPhase::Applying, 'domain_mutation');
             },
@@ -367,7 +376,7 @@ final class ExtensionLifecycleCoordinator
                 'maintenance' => false,
                 'backup' => false,
                 'recoveryProfile' => 'single_transaction',
-            ],
+            ] + $this->participation('theme', $target['id'], $target['version'], $target['digest'], $blockers, 'activate'),
             $blockers,
         );
     }
@@ -523,6 +532,9 @@ final class ExtensionLifecycleCoordinator
             ];
         }
 
+        $participation = $target !== null && in_array($action, ['install', 'update', 'enable'], true)
+            ? $this->participation('module', $name, $target['version'], $target['digest'], $blockers, $action === 'enable' ? 'activate' : 'install') : [];
+
         return new OperationPlan($site['id'], $site['database'], $site['release'], 'module', $name, $action, $source, $target, [
             'enabled' => $record['is_enabled'] ?? null,
             'pending' => $record['pending_operation'] ?? null,
@@ -541,7 +553,35 @@ final class ExtensionLifecycleCoordinator
             'maintenance' => !$short,
             'backup' => !$short,
             'recoveryProfile' => $short ? 'single_transaction' : 'maintenance',
-        ] + $transitionObservation, $blockers);
+        ] + $transitionObservation + $participation, $blockers);
+    }
+
+    /** @param list<string> $blockers
+     * @return array<string,mixed>
+     */
+    private function participation(string $kind, string $id, string $version, string $digest, array &$blockers, string $right): array
+    {
+        try {
+            return ParticipationContext::observe(base_path(), $kind, $id, $version, $digest, right: $right);
+        } catch (ModuleBootFailure $error) {
+            $blockers[] = $error->getMessage();
+
+            return [];
+        }
+    }
+
+    private function requireParticipation(OperationPlan $plan): void
+    {
+        if ($plan->target === null || !in_array($plan->action, ['install', 'update', 'enable', 'activate'], true)) {
+            return;
+        }
+        $observed = ParticipationContext::observe(
+            base_path(), $plan->kind, $plan->extension, $plan->target['version'], $plan->target['digest'],
+            right: in_array($plan->action, ['enable', 'activate'], true) ? 'activate' : 'install',
+        );
+        if (array_intersect_key($plan->observations, $observed) != $observed) {
+            $this->conflict('participation_stale');
+        }
     }
 
     /** @return array{count:int,fingerprint:string} */

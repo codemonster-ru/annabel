@@ -41,3 +41,6 @@ Omit Conventional Commits prefixes and the final period. For example,
 In the pull request, describe the change, the affected packages, and the checks
 you ran. Before preparing a release, run `composer quality` and follow the
 [release policy](./maintenance/RELEASE.md).
+
+For Codex-assisted engineering, follow the
+[agent workflow](./maintenance/AGENT-WORKFLOW.md).

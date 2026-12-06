@@ -10,6 +10,7 @@ use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 use Codemonster\Cms\Modules\Core\Services\ModuleSchemaTransition;
+use Codemonster\Cms\Support\Distribution\Discovery\OperatorCandidate;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Env\Env;
 
@@ -42,10 +43,10 @@ try {
             throw new ModuleBootFailure('invalid_arguments');
         }
         if ($operation === 'digest') {
-            $path = ArtifactIntegrity::path($catalog->root(), 'candidates/' . $argv[2], true);
+            $path = ArtifactIntegrity::path($catalog->root(), OperatorCandidate::relative($argv[2]) ?? 'candidates/' . $argv[2], true);
             echo ModuleManifest::digest($path), PHP_EOL;
         } else {
-            $artifact = $catalog->admit($argv[2], $argv[3]);
+            $artifact = $catalog->admit($argv[2], $argv[3], $cmsOperationLock);
             echo json_encode(['id' => $artifact->name, 'version' => $artifact->version, 'digest' => $artifact->digest], JSON_THROW_ON_ERROR), PHP_EOL;
         }
         exit(0);

@@ -47,6 +47,14 @@
                 "href": "/admin/settings/system/updates",
                 "permission": "system_updates.view",
                 "order": 110
+            },
+            {
+                "id": "admin.settings.licenses",
+                "parent": "settings",
+                "label": "Licenses",
+                "href": "/admin/settings/licenses",
+                "permission": "modules.manage",
+                "order": 120
             }
         ]
     },

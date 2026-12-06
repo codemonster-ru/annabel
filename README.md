@@ -142,24 +142,27 @@ The public CMS manifest uses stable Packagist constraints. Its
 See the [CMS architecture documentation](docs/cms-architecture.md) for the
 architecture baseline, audit, registers, and development roadmap.
 
+The [Stage 10 checkpoint](docs/cms/stage-10-checkpoint.ru.md) records the
+freeze and current qualification status. [Distribution Server](applications/codemonster-distribution/OPERATIONS.md)
+ships from this monorepo and starts on demand using its own reference profile.
+
 ## Docker
 
-Build and start the complete monorepo development stack:
+Start the CMS and Skeleton from the monorepo root.
 
 ```bash
-docker compose up -d --build
+docker compose up -d --build cms-https skeleton
 ```
 
-This starts both applications, their asset watchers, one shared MySQL server,
-Redis for CMS sessions, and phpMyAdmin.
+Compose starts both applications with one MySQL server. The CMS uses HTTPS on
+loopback and encrypted file sessions. The first start builds the images and
+installs the Composer dependencies.
 
 | Service | URL |
 | --- | --- |
 | Skeleton | http://localhost:8000 |
-| Skeleton Vite | http://localhost:5173 |
-| Skeleton phpMyAdmin | http://localhost:8080 |
-| Annabel CMS | http://localhost:8001 |
-| Annabel CMS admin | http://localhost:8001/admin |
+| Annabel CMS | https://localhost:8001 |
+| Annabel CMS admin | https://localhost:8001/admin/login |
 
 MySQL is published on `3307`. Skeleton and CMS use separate databases on that
 server so their `users`, `migrations`, and other application tables cannot
@@ -170,14 +173,25 @@ which points Composer at the local packages in this monorepo. Development
 dependencies are symlinked from `packages/*`, so changes in packages are visible
 in the browser without publishing them first.
 
-The `skeleton-assets` service provides skeleton HMR. The `cms-assets` service
-watches the admin Vue and CSS sources and rebuilds the CMS manifest
-automatically; refresh `/admin` to load the rebuilt bundle.
-
 The `cms` service uses `applications/annabel-cms/composer.dev.json`, so its
 Annabel dependencies are also symlinked from `packages/*`.
 
-The root Compose file is the monorepo orchestration layer.
+The CMS stores its installation state in the `cms-runtime` volume. For a fresh
+database, run the standard Setup CLI once with a private password file.
+
+```bash
+docker compose exec -T cms php bin/setup install --accept-license local-admin local-admin@example.test < /path/to/private-password
+```
+
+Copy the public certificate to verify the local HTTPS endpoint.
+
+```bash
+mkdir -p var
+docker compose cp cms:/run/annabel-cms-tls/cert.pem var/cms-dev-cert.pem
+curl --cacert var/cms-dev-cert.pem https://localhost:8001/
+```
+
+The root Compose file also defines optional asset watchers and phpMyAdmin.
 
 Database credentials:
 
@@ -197,10 +211,10 @@ docker compose run --rm php composer --working-dir=packages/framework update --p
 docker compose run --rm php composer --working-dir=packages/framework test
 ```
 
-Stop the development services:
+Stop both applications and keep their volumes.
 
 ```bash
-docker compose down
+docker compose stop
 ```
 
 ## Support and contributing

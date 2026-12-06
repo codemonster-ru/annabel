@@ -1,0 +1,24 @@
+{
+    "role": "gateway",
+    "serviceId": "g5-reference",
+    "dsn": "mysql:host=database;port=3306;charset=utf8mb4",
+    "dbUser": "gateway",
+    "dbPasswordFile": "/g5/config/gateway.password",
+    "archives": "/g5/archives",
+    "witnessSocket": "/run/distribution/witness/main.sock",
+    "gatewaySocket": "/run/distribution/authorizer/main.sock",
+    "witnessState": "/g5-witness/snapshots",
+    "witnessAnchor": "/g5-witness/anchor",
+    "issuerRoot": "/g5/metadata/licensing.json",
+    "issuerPin": "/g5/metadata/licensing.pin",
+    "issuerKeyFile": "/g5/issuer/signing.key",
+    "auditDirectory": "/g5/audit",
+    "clockConfirmed": true,
+    "scope": {
+        "repositoryId": "reference",
+        "publisherId": "codemonster",
+        "issuerId": "codemonster-test",
+        "licensedProducts": ["codemonster/fieldnotes", "codemonster/minimal", "codemonster/notice"],
+        "allowReferenceCarriers": true
+    }
+}

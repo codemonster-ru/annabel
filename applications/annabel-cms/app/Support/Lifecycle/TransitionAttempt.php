@@ -6,6 +6,7 @@ namespace Codemonster\Cms\Support\Lifecycle;
 
 use Codemonster\Cms\Modules\Core\ModuleBootFailure;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
 use Codemonster\Cms\Support\Installation\InstallationState;
 
 final readonly class TransitionAttempt
@@ -55,6 +56,10 @@ final readonly class TransitionAttempt
             throw new ModuleBootFailure('extension_transition_checkpoint_conflict');
         }
         DeploymentSnapshot::assertRelease($description['target']);
+        $owner = $description['target']['owner'];
+        ParticipationContext::checkWithdrawal(base_path(), 'module', $description['module'], $owner['version'], $owner['digest']);
+        $theme = $description['target']['theme'];
+        ParticipationContext::checkWithdrawal(base_path(), 'theme', $theme['id'], $theme['version'], $theme['digest']);
 
         return new self($row, $manifest, $last['step']);
     }

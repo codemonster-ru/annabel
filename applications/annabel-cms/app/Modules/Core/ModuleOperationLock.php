@@ -2,6 +2,7 @@
 
 namespace Codemonster\Cms\Modules\Core;
 
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
 use Codemonster\Cms\Support\Lifecycle\DeploymentTransition;
 use Codemonster\Cms\Support\Lifecycle\WriterFence;
 
@@ -12,7 +13,7 @@ final class ModuleOperationLock
 
     private readonly ?WriterFence $fence;
 
-    public function __construct(string $base, public readonly bool $exclusive, bool $useInstallationFence = true)
+    public function __construct(private readonly string $base, public readonly bool $exclusive, bool $useInstallationFence = true)
     {
         $configured = $useInstallationFence ? env('CMS_EXTENSION_LIFECYCLE_DIR') : null;
         $this->fence = $configured === null ? null : new WriterFence((string) $configured);
@@ -47,6 +48,18 @@ final class ModuleOperationLock
     public function writersClosedFor(): ?string
     {
         return $this->fence?->closedFor();
+    }
+
+    public function hasInstallationFence(): bool
+    {
+        return $this->fence !== null;
+    }
+
+    public function requireWritersClosed(): void
+    {
+        if ($this->writersClosedFor() === null) {
+            throw new ModuleBootFailure('extension_writer_fence_unavailable');
+        }
     }
 
     public function requireWritersOpen(): void
@@ -97,6 +110,11 @@ final class ModuleOperationLock
         if (!$this->exclusive || $this->fence === null) {
             throw new ModuleBootFailure('extension_transition_binding_invalid');
         }
+        $transition = $this->stagedTransition($digest);
+        if ($transition === null) {
+            throw new ModuleBootFailure('extension_transition_not_staged');
+        }
+        ParticipationContext::transition($this->base, $transition);
         $this->fence->bindTransition($id, $plan, $digest);
     }
 

@@ -30,6 +30,8 @@ class ModuleManager
     private ?\Closure $autoload = null;
     /** @var (\Closure():void)|null */
     private ?\Closure $managementInventory = null;
+    /** @var array<string, array{id:string, version:string, digest:string}>|null */
+    private ?array $managementAdmissions = null;
     private int $planningNanoseconds = 0;
     private int $artifactVerificationNanoseconds = 0;
 
@@ -69,6 +71,7 @@ class ModuleManager
             $catalog = new AdmissionCatalog($base);
             $entries = $catalog->entries();
             if ($profile === ModuleProfile::Management) {
+                $this->managementAdmissions = $entries;
                 $this->managementInventory = function () use ($catalog, $entries, $records): void {
                     $this->verifyAdmitted($catalog, $entries);
                     $this->discoverManagementInventory($catalog);
@@ -145,6 +148,16 @@ class ModuleManager
         $module = $this->availableModules[$name] ?? null;
 
         return $module?->digest !== null ? $module : null;
+    }
+
+    /** @internal Exact management lookup against the same snapshot the full verification uses. */
+    public function verifiedAdmission(string $name, string $digest): ?ModuleDefinition
+    {
+        if ($this->managementAdmissions !== null && ($this->managementAdmissions[$digest]['id'] ?? null) !== $name) {
+            return null;
+        }
+
+        return $this->verified($name, $digest);
     }
 
     /** @return list<ModuleDefinition> */
@@ -285,6 +298,7 @@ class ModuleManager
             return;
         }
         // The loader computes initial eligibility using the inventory it just verified.
+        $this->managementAdmissions = null;
         $this->managementInventory = null;
         try {
             $load();

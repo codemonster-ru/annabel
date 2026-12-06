@@ -2,6 +2,8 @@
 
 namespace Codemonster\Cms\Modules\Core\Services;
 
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleAutoload;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
@@ -75,6 +77,7 @@ final class ModuleSchemaTransition
                 if ($prepared || !$this->connection->getPdo()->inTransaction()) {
                     throw new RuntimeException('module_schema_preparation_transaction_required');
                 }
+                ParticipationContext::module(base_path(), $target);
                 $this->installations->beginTransition($target->name, $target->digest, $operation);
                 $tables->record($target, $tableClaims);
                 $this->recordClaims($target, $migrations->claims);
@@ -200,6 +203,7 @@ final class ModuleSchemaTransition
             $claims = $this->migrationPlan($module, adoptLegacy: true)->claims;
             $assertHeld();
             $this->connection->transaction(function () use ($module, $record, $claims): void {
+                ParticipationContext::module(base_path(), $module);
                 $this->recordClaims($module, $claims);
                 $this->installations->adoptLegacy($module->name, $module->version, $module->digest, $record['is_enabled']);
             });

@@ -69,6 +69,13 @@ that require a separate ownership and audit decision.
 D1 and D2 remain **OPEN** after acceptance of ANN-007 and Stage 9 local closure. The accepted
 paths and their remaining scope are recorded in [L07 and L08](extension-lifecycle-regression-matrix.md).
 
+The paired Stage 10 installed SSR traces attribute three MySQL statements
+to [ModuleInstallationRegistry::schemaIssues()](../../applications/annabel-cms/app/Modules/Core/Services/ModuleInstallationRegistry.php).
+The published Database 2.3.0 MigrationRepository constructor issues
+`CREATE TABLE IF NOT EXISTS migrations` while checking an active owner's
+migration history. The table already existed in the matched installed
+profiles. This is an existing read-path cost tracked under D1.
+
 D4 and D5 remain **CLOSED for the qualified local profile**. D4 retains the
 scoped catalogue, static resource, SQL, memory, and transfer checks. D5
 retains source-line diagnostics for the three exact theme fixtures.

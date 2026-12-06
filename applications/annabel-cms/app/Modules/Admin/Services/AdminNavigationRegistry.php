@@ -163,29 +163,22 @@ class AdminNavigationRegistry
      */
     private function assertNoCycles(array $items): void
     {
-        $states = [];
-
-        $visit = function (string $id) use (&$visit, &$states, $items): void {
-            if (($states[$id] ?? null) === 'complete') {
-                return;
-            }
-
-            if (($states[$id] ?? null) === 'visiting') {
-                throw new \RuntimeException("Circular admin navigation detected at: {$id}");
-            }
-
-            $states[$id] = 'visiting';
-            $parent = $items[$id]['parent'] ?? null;
-
-            if ($parent !== null) {
-                $visit($parent);
-            }
-
-            $states[$id] = 'complete';
-        };
+        $complete = [];
 
         foreach (array_keys($items) as $id) {
-            $visit($id);
+            $path = [];
+            $current = $id;
+
+            while ($current !== null && !isset($complete[$current])) {
+                if (isset($path[$current])) {
+                    throw new \RuntimeException("Circular admin navigation detected at: {$current}");
+                }
+
+                $path[$current] = true;
+                $current = $items[$current]['parent'] ?? null;
+            }
+
+            $complete += $path;
         }
     }
 

@@ -14,6 +14,7 @@ use Codemonster\Cms\Support\Assets\AssetStore;
 use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
 use Codemonster\Cms\Support\Components\ComponentRows;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Themes\ThemeDeployment;
 use Codemonster\Cms\Support\Themes\ThemeReconciler;
@@ -42,6 +43,7 @@ final class OperatorLifecycle
         ) {
             throw new ModuleBootFailure('extension_transition_stage_unavailable');
         }
+        ParticipationContext::transition(base_path(), $transition);
         app(TransitionTarget::class)->staged($transition, $ca);
         if ($faqSource !== null) {
             $inventory = ReferenceFaqTransition::migration($transition, $faqSource, '')->inventory();
@@ -105,6 +107,7 @@ final class OperatorLifecycle
                 $attempt->observe($this->journal, 'theme_reconciled');
             },
             $id,
+            $attempt,
         );
     }
 

@@ -3,11 +3,14 @@
 namespace Codemonster\Cms\Tests\Integration;
 
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Tests\Support\IndependentParticipation;
 use PDO;
 use PHPUnit\Framework\TestCase;
 
 final class ModuleAdmissionMySqlTest extends TestCase
 {
+    private string $sandbox;
     private string $root;
     private string $database;
     private PDO $server;
@@ -21,10 +24,10 @@ final class ModuleAdmissionMySqlTest extends TestCase
             self::markTestSkipped('Set ANNABEL_S3_CANDIDATE to a built production CMS candidate.');
         }
 
-        $this->root = sys_get_temp_dir() . '/annabel-s3-test-' . bin2hex(random_bytes(6));
-        self::assertTrue(mkdir($this->root, 0700));
+        $this->sandbox = realpath(sys_get_temp_dir()) . '/annabel-s3-test-' . bin2hex(random_bytes(6));
+        $this->root = $this->sandbox . '/release';
+        self::assertTrue(mkdir($this->root, 0700, true));
         $this->copyTree($candidate, $this->root, ['tests', 'node_modules', 'extensions', 'storage', '.env']);
-        $this->root = realpath($this->root);
         $host = getenv('ANNABEL_S1_MYSQL_HOST') ?: '127.0.0.1';
         $port = getenv('ANNABEL_S1_MYSQL_PORT') ?: '3306';
         $user = getenv('ANNABEL_S1_MYSQL_USER') ?: 'root';
@@ -48,12 +51,12 @@ final class ModuleAdmissionMySqlTest extends TestCase
         if (isset($this->server, $this->database)) {
             $this->server->exec('DROP DATABASE ' . $this->database);
         }
-        if (!isset($this->root) || !is_dir($this->root)) {
+        if (!isset($this->sandbox) || !is_dir($this->sandbox)) {
             return;
         }
-        chmod($this->root, 0700);
+        chmod($this->sandbox, 0700);
         $walk = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($this->root, \FilesystemIterator::SKIP_DOTS),
+            new \RecursiveDirectoryIterator($this->sandbox, \FilesystemIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::SELF_FIRST,
         );
         $paths = [];
@@ -66,7 +69,7 @@ final class ModuleAdmissionMySqlTest extends TestCase
         foreach (array_reverse($paths) as $path) {
             is_dir($path) && !is_link($path) ? rmdir($path) : unlink($path);
         }
-        rmdir($this->root);
+        rmdir($this->sandbox);
     }
 
     public function testReferenceModuleAndClosedRuntimeUsingSeparateProcesses(): void
@@ -88,7 +91,7 @@ final class ModuleAdmissionMySqlTest extends TestCase
             $this->worker('setup', expected: 'unsafe_cms_bootstrap_cache');
             unlink($path);
         }
-        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $this->installFixture();
         self::assertSame([], $this->worker('runtime')['files']);
         foreach (['enable' => 'activation', 'disable' => 'deactivation', 'update' => 'update'] as $command => $reason) {
             $this->worker($command, 'Core', expected: 'module_' . $reason . '_unavailable');
@@ -201,6 +204,7 @@ final class ModuleAdmissionMySqlTest extends TestCase
 
     public function testSchemaTwoTableOwnershipDependenciesAndReinstall(): void
     {
+        $this->installFixture();
         foreach (['minimal', 'noticeboard', 'noticeboard-reader'] as $handle) {
             $target = $this->root . '/extensions/candidates/' . $handle;
             mkdir($target);
@@ -208,7 +212,6 @@ final class ModuleAdmissionMySqlTest extends TestCase
             $this->admit($handle);
         }
         self::assertSame([], $this->worker('setup')['files']);
-        $this->cli(['bin/setup', 'install', '--accept-license', 'moduleadmin', 'moduleadmin@example.test'], bin2hex(random_bytes(24)) . "\n");
         $this->worker('install', 'example/minimal');
         $this->worker('enable', 'example/minimal');
         self::assertSame([], $this->worker('runtime')['files']);
@@ -259,7 +262,7 @@ final class ModuleAdmissionMySqlTest extends TestCase
 
     public function testPartialDdlAndConcurrentControlFailClosed(): void
     {
-        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $this->installFixture();
         $this->stage('collision', static function (array $data, string $path): array {
             $data['id'] = 'example/collision';
             $data['namespace'] = 'AnnabelExtension\\Example\\Collision';
@@ -287,7 +290,7 @@ final class ModuleAdmissionMySqlTest extends TestCase
             return $manifest;
         });
         $digest = $this->admit('partial');
-        $lock = fopen($this->root . '/storage/app/module-operation.lock', 'c+b');
+        $lock = fopen($this->environment['CMS_EXTENSION_LIFECYCLE_DIR'] . '/operation.lock', 'rb');
         self::assertTrue(flock($lock, LOCK_SH));
         $this->worker('install', 'example/demo', expected: 'module_operation_busy');
         fclose($lock);
@@ -304,7 +307,7 @@ final class ModuleAdmissionMySqlTest extends TestCase
 
     public function testLockLossAfterDdlPreservesClaimsAndStopsTheRunner(): void
     {
-        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $this->installFixture();
         $path = $this->root . '/extensions/candidates/lock-loss';
         mkdir($path);
         $this->copyTree(dirname(__DIR__) . '/fixtures/modules-v2/noticeboard', $path);
@@ -347,7 +350,7 @@ final class ModuleAdmissionMySqlTest extends TestCase
 
     public function testLegacyAdoptionAndProviderFailure(): void
     {
-        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $this->installFixture();
         $this->stage('demo');
         $digest = $this->admit('demo');
         $this->worker('install', 'example/demo');
@@ -405,6 +408,62 @@ final class ModuleAdmissionMySqlTest extends TestCase
         self::assertSame($pending, $record['pending_digest']);
         self::assertSame(1, (int) $record['previous_enabled']);
         self::assertSame(0, (int) $record['is_enabled']);
+    }
+
+    private function installFixture(): void
+    {
+        $this->cli(['bin/setup', 'install', '--accept-license', 's3admin', 's3admin@example.test'], bin2hex(random_bytes(24)) . "\n");
+        $environment = IndependentParticipation::prepare($this->sandbox);
+        $this->environment = $environment + $this->environment;
+        IndependentParticipation::provision($this->root, $environment, function (ModuleOperationLock $fence, string $operation): void {
+            $backup = $this->verifyInstalledBackup();
+            $installation = hash_file('sha256', $this->root . '/storage/app/setup/installed.json');
+            self::assertIsString($installation);
+            $fence->bindRecovery($operation, $installation, hash('sha256', $operation . $backup), $backup);
+            $fence->reopenWriters($operation);
+        });
+    }
+
+    private function verifyInstalledBackup(): string
+    {
+        $schema = $this->database . '_restore';
+        $tables = [];
+        foreach ($this->server->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table) {
+            self::assertMatchesRegularExpression('/\A[a-z0-9_]+\z/', $table);
+            $tables[$table] = [
+                'definition' => $this->server->query("SHOW CREATE TABLE `$table`")->fetch(PDO::FETCH_NUM)[1],
+                'records' => $this->server->query("SELECT * FROM `$table`")->fetchAll(PDO::FETCH_ASSOC),
+            ];
+        }
+        self::assertSame('complete', $tables['annabel_installation']['records'][0]['phase']);
+        $file = $this->sandbox . '/installation-backup.json';
+        $bytes = json_encode($tables, JSON_THROW_ON_ERROR);
+        self::assertSame(strlen($bytes), file_put_contents($file, $bytes));
+        self::assertTrue(chmod($file, 0600));
+
+        $this->server->exec("CREATE DATABASE `$schema`");
+        try {
+            $this->server->exec("USE `$schema`");
+            $this->server->exec('SET FOREIGN_KEY_CHECKS = 0');
+            foreach ($tables as $table => $snapshot) {
+                $this->server->exec($snapshot['definition']);
+                foreach ($snapshot['records'] as $row) {
+                    $columns = implode(', ', array_map(static fn (string $column): string => "`$column`", array_keys($row)));
+                    $parameters = implode(', ', array_fill(0, count($row), '?'));
+                    $this->server->prepare("INSERT INTO `$table` ($columns) VALUES ($parameters)")->execute(array_values($row));
+                }
+                $restored = $this->server->query("SELECT * FROM `$table`")->fetchAll(PDO::FETCH_ASSOC);
+                self::assertEqualsCanonicalizing($snapshot['records'], $restored);
+            }
+        } finally {
+            $this->server->exec('SET FOREIGN_KEY_CHECKS = 1');
+            $this->server->exec("USE `{$this->database}`");
+            $this->server->exec("DROP DATABASE `$schema`");
+        }
+        $sha256 = hash_file('sha256', $file);
+        self::assertIsString($sha256);
+
+        return $sha256;
     }
 
     private function benchmarkAndCheckDependents(): void

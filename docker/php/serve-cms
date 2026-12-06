@@ -33,6 +33,20 @@ fi
 
 cd "$APP_DIR"
 
-mkdir -p storage/sessions
+umask 077
+install -d -m 0700 /var/lib/annabel-cms/sessions
+session_key=/var/lib/annabel-cms/session-key
+if [ ! -s "$session_key" ]; then
+    openssl rand -base64 32 > "$session_key.next"
+    mv "$session_key.next" "$session_key"
+fi
+export SESSION_ENCRYPTION_KEY
+SESSION_ENCRYPTION_KEY=$(cat "$session_key")
 
-exec php vendor/bin/annabel serve 0.0.0.0:8001
+if [ ! -s /run/annabel-cms-tls/key.pem ] || [ ! -s /run/annabel-cms-tls/cert.pem ]; then
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -sha256 -days 365 \
+        -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+        -keyout /run/annabel-cms-tls/key.pem -out /run/annabel-cms-tls/cert.pem
+fi
+
+exec php vendor/bin/annabel serve 127.0.0.1:8001

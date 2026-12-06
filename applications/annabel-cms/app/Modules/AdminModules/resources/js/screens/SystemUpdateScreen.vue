@@ -7,6 +7,8 @@ import { CmAlert } from '@codemonster-ru/ui-vue';
 import { CmCard } from '@codemonster-ru/ui-vue';
 import AppDataTable from '../../../../../resources/js/components/AppDataTable.vue';
 import ExtensionOperationStatus from '../../../../Admin/resources/js/components/ExtensionOperationStatus.vue';
+import DistributionInventory from '../../../../Admin/resources/js/components/DistributionInventory.vue';
+import { t as distributionText } from '../../../../Admin/resources/js/support/distributionI18n.js';
 import { CmTabs } from '@codemonster-ru/ui-vue';
 import { formatDateTime } from '../../../../Admin/resources/js/support/dateTime';
 
@@ -138,7 +140,7 @@ watch([page, pageSize], loadSystem);
                 </tr>
                 <tr>
                   <th scope="row">{{ t('ui.status') }}</th>
-                  <td><strong>{{ t('ui.update_service_not_configured') }}</strong></td>
+                  <td><strong>{{ distributionText('distribution.cms_core_manual') }}</strong></td>
                 </tr>
               </tbody>
             </table>
@@ -164,6 +166,8 @@ watch([page, pageSize], loadSystem);
             <template #cell-installed_version="{ value }">{{ value || '—' }}</template>
             <template #cell-available_version="{ value }">{{ value || '—' }}</template>
           </AppDataTable>
+          <DistributionInventory v-if="activeValue === 'updates'" scope="all" />
+          <DistributionInventory v-else-if="activeValue === 'components'" scope="component" />
         </div>
       </template>
     </CmTabs>
@@ -177,6 +181,8 @@ watch([page, pageSize], loadSystem);
 }
 
 .system-update-screen__panel {
+  display: grid;
+  gap: var(--cm-space-4);
   padding-block-start: var(--cm-space-6);
 }
 

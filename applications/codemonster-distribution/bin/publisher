@@ -1,0 +1,150 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Codemonster\Cms\Support\Distribution\Package\PackageBuilder;
+use Codemonster\Cms\Support\Distribution\Package\PackageExtractor;
+use Codemonster\Cms\Support\Distribution\Package\PackageKind;
+use Codemonster\Cms\Support\Distribution\Package\PackageTarget;
+use Codemonster\Cms\Support\Distribution\Protocol\DocumentType;
+use Codemonster\Cms\Support\Distribution\Protocol\Envelope;
+use Codemonster\Cms\Support\Distribution\Protocol\EnvelopeCodec;
+use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
+use Codemonster\Cms\Support\Distribution\Protocol\TrustVerifier;
+use Codemonster\Cms\Support\Distribution\Protocol\Wire;
+use Codemonster\Distribution\Config;
+use Codemonster\Distribution\Distribution\ArchiveStore;
+use Codemonster\Distribution\Licensing\IssuerCatalogue;
+
+if (PHP_SAPI !== 'cli') {
+    exit(2);
+}
+$usage = <<<'HELP'
+Usage:
+  publisher build <module|theme|component> <product> <author-tree> <private-workspace> [subtree]
+  publisher validate <canonical-target> <target-sha256> <archive> <private-workspace>
+  publisher sign <distribution-root|freshness|catalogue> <payload> <output> <offline-key-file> [...]
+  publisher verify <root> <pin> [<successor-root>] [<catalogue> <freshness>]
+  publisher publish-archive <canonical-target> <target-sha256> <author-tree> <private-workspace>
+  publisher stage-catalogue <root> <pin> <catalogue> <freshness>
+  publisher withdraw <root> <pin> <catalogue> <freshness> <target-sha256>
+  publisher refresh <freshness>
+HELP;
+$args = array_slice($argv ?? [], 1);
+$command = array_shift($args);
+if ($command === '--help') {
+    fwrite(STDOUT, $usage . "\n");
+    exit(0);
+}
+$arity = ['build' => [4, 5], 'validate' => [4], 'sign' => range(4, 19), 'verify' => [2, 3, 4, 5],
+    'publish-archive' => [4], 'stage-catalogue' => [4], 'withdraw' => [5], 'refresh' => [1]];
+if (!isset($arity[$command]) || !in_array(count($args), $arity[$command], true)) {
+    fwrite(STDERR, $usage . "\n");
+    exit(2);
+}
+ini_set('display_errors', '0');
+ini_set('zend.exception_ignore_args', '1');
+try {
+    require_once dirname(__DIR__) . '/vendor/autoload.php';
+    $codec = new EnvelopeCodec();
+    $build = new PackageBuilder();
+    switch ($command) {
+        case 'build':
+            $kind = PackageKind::from($args[0]);
+            if (($kind === PackageKind::Component) !== isset($args[4])) {
+                throw new ProtocolError('invalid_request');
+            }
+            $output = $build->build($args[2], $args[3], $kind, $args[1], $args[4] ?? null);
+            break;
+        case 'validate':
+            $target = new PackageTarget(Config::file($args[0], DocumentType::Catalogue->bytes()), $args[1]);
+            $validated = (new PackageExtractor())->extract($args[2], $target, $args[3]);
+            $output = ['targetRef' => $target->targetRef, 'archiveSha256' => $target->archiveSha256, 'staging' => $validated];
+            break;
+        case 'sign':
+            $type = DocumentType::from($args[0]);
+            Wire::includes($type, [DocumentType::DistributionRoot, DocumentType::Freshness, DocumentType::Catalogue]);
+            $payload = Config::object(Config::file($args[1], $type->bytes()));
+            $bytes = $codec->encode($payload);
+            $signatures = [];
+            foreach (array_slice($args, 3) as $keyFile) {
+                $encoded = rtrim(Config::file($keyFile, 130), "\r\n");
+                $key = preg_match('/\A[0-9a-f]{128}\z/D', $encoded) ? hex2bin($encoded) : false;
+                sodium_memzero($encoded);
+                if ($key === false) {
+                    throw new ProtocolError('invalid_request');
+                }
+                try {
+                    $kid = hash('sha256', sodium_crypto_sign_publickey_from_secretkey($key));
+                    $signatures[$kid] = (object) ['kid' => $kid, 'sig' => Wire::encode64(sodium_crypto_sign_detached(Envelope::CONTEXT . $bytes, $key))];
+                } finally {
+                    sodium_memzero($key);
+                }
+            }
+            ksort($signatures, SORT_STRING);
+            $result = $codec->decode($codec->encode((object) ['signed' => $payload, 'signatures' => array_values($signatures)]), $type);
+            Config::privateResult($args[2], $result->bytes);
+            $output = $result->reference();
+            break;
+        case 'verify':
+            $root = $codec->decode(Config::file($args[0], DocumentType::DistributionRoot->bytes()), DocumentType::DistributionRoot);
+            $now = time();
+            if (in_array(count($args), [3, 5], true)) {
+                // A pinned predecessor can authorize its successor after the predecessor expires.
+                if (!$root->matchesReference(Config::pin($args[1]))) {
+                    throw new ProtocolError('root_pin_mismatch');
+                }
+                $new = $codec->decode(Config::file($args[2], DocumentType::DistributionRoot->bytes()), DocumentType::DistributionRoot);
+                TrustVerifier::rotate($root, $new, $now);
+                $root = $new;
+            } else {
+                TrustVerifier::bootstrap($root, Config::pin($args[1]), $now);
+            }
+            if (count($args) >= 4) {
+                [$cataloguePath, $freshnessPath] = array_slice($args, -2);
+                $catalogue = $codec->decode(Config::file($cataloguePath, DocumentType::Catalogue->bytes()), DocumentType::Catalogue);
+                $fresh = $codec->decode(Config::file($freshnessPath, DocumentType::Freshness->bytes()), DocumentType::Freshness);
+                TrustVerifier::leaf($root, $catalogue, $now);
+                TrustVerifier::leaf($root, $fresh, $now);
+                $ref = $fresh->signed->catalogue;
+                if ($catalogue->signed->sequence !== $ref->sequence
+                    || !$catalogue->matchesReference(['bytes' => $ref->bytes, 'sha256' => $ref->sha256])
+                ) {
+                    throw new ProtocolError('conflict');
+                }
+            }
+            $output = ['verified' => true];
+            break;
+        case 'publish-archive':
+            $target = new PackageTarget(Config::file($args[0], DocumentType::Catalogue->bytes()), $args[1]);
+            $signed = Config::object($target->canonical);
+            $result = $build->build($args[2], $args[3], $target->kind, $signed->productId, $target->subtree);
+            if ($result['wrapper'] !== $target->wrapper || $codec->encode($result['package']) !== $codec->encode($signed->package)
+                || $codec->encode($result['compatibility']) !== $codec->encode($signed->compatibility)
+                || $codec->encode($result['requires']) !== $codec->encode($signed->requires)
+            ) {
+                throw new ProtocolError('archive_conflict');
+            }
+            $app = require dirname(__DIR__) . '/bootstrap/app.php';
+            $app->make(ArchiveStore::class)->publish($result['path'], $target);
+            $output = ['targetRef' => $target->targetRef, 'archiveSha256' => $target->archiveSha256, 'bytes' => $target->archiveBytes];
+            break;
+        case 'refresh':
+            $app = require dirname(__DIR__) . '/bootstrap/app.php';
+            $app->make(IssuerCatalogue::class)->refresh(Config::file($args[0], DocumentType::Freshness->bytes()));
+            $output = ['published' => true];
+            break;
+        default:
+            $app = require dirname(__DIR__) . '/bootstrap/app.php';
+            $app->make(IssuerCatalogue::class)->stage(Config::file($args[0], DocumentType::DistributionRoot->bytes()), Config::pin($args[1]),
+                Config::file($args[3], DocumentType::Freshness->bytes()), Config::file($args[2], DocumentType::Catalogue->bytes()),
+                isset($args[4]) ? Wire::digest($args[4]) : null);
+            $output = ['staged' => true];
+    }
+    fwrite(STDOUT, json_encode($output, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
+} catch (Throwable $error) {
+    $reason = $error instanceof ProtocolError || $error instanceof \Codemonster\Cms\Support\Distribution\Package\PackageError ? $error->getMessage() : 'unavailable';
+    fwrite(STDERR, (preg_match('/\A[a-z0-9_]{1,60}\z/D', $reason) ? $reason : 'unavailable') . "\n");
+    exit(1);
+}

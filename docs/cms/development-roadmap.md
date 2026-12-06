@@ -144,7 +144,8 @@ remain open.
 
 **CLOSED for the qualified local profile.** ANN-001 and ANN-006 are
 Accepted. The [acceptance record](module-acceptance.md) retains the scoped
-A16 owner exception, local conformance, and open external qualification.
+one-time A16 owner exception for the exact candidate and the measured failures.
+Expanded manual accessibility and commercial qualification remain open.
 
 - **Dependencies.** Stage 2 and the asset and Admin boundaries from stages 3
   and 5. A module that contributes content uses stages 6–7 as applicable.
@@ -180,6 +181,10 @@ additional recovery qualification remain open.
 
 ## 10. Extension Distribution & Licensing
 
+**OPEN.** The CMS and Distribution Server implementation is in the monorepo.
+[ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2. Development and
+qualification are paused. See the [Stage 10 checkpoint](stage-10-checkpoint.ru.md).
+
 - **Dependencies.** Stage 9, Release and Compatibility and Security evidence,
   and the owner's decision on publishers, channels, and commercial terms.
 - **Decisions.** Choose source and package format, provenance and admission,
@@ -191,6 +196,9 @@ additional recovery qualification remain open.
   is required for offering extension distribution or licensing.
 
 ## 11. Production Website
+
+**Paused.** Company owns the codemonster.net source and its local editing
+installation. Production deployment and qualification remain open.
 
 - **Dependencies.** Stages 2–5 and the portions of stages 6–9 required by the
   website's accepted feature set. Stage 10 is required only if that website
@@ -216,10 +224,11 @@ additional recovery qualification remain open.
   module updates require the lifecycle gate. Distribution or paid entitlements
   also require stage 10. A commercial website deployment requires stage 11.
 
-## Local public-site development
+## Local public-site review
 
-Local work on routes, server-rendered pages, the system theme, and reference
-components can start from the trusted development checkout. Use the existing
+The Company repository documents its existing editing installation. The local
+CMS checkout can demonstrate routes, server-rendered pages, the system theme,
+and reference components. Use the existing
 Razor server path and packaged assets within their audited compatibility scope.
 Experiments against future UI contracts need pinned artifacts and conformance
 checks. Marketplace, licensing, public release publication, multi-node

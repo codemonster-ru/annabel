@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Tests\Unit\Support\Components;
 
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManifest;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Support\Assets\AssetCatalogue;
 use Codemonster\Cms\Support\Assets\AssetScope;
 use Codemonster\Cms\Support\Components\ComponentDocument;
@@ -16,6 +18,8 @@ use Codemonster\Cms\Support\Components\ComponentSchema;
 use Codemonster\Cms\Support\Components\ComponentTransport;
 use Codemonster\Cms\Support\Components\ContentPreview;
 use Codemonster\Cms\Support\Components\RichText;
+use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Cms\Tests\Support\IndependentParticipation;
 use Codemonster\Razor\Components\RenderedHtml;
 use FilesystemIterator;
 use PHPUnit\Framework\TestCase;
@@ -24,6 +28,7 @@ use RecursiveIteratorIterator;
 
 final class ComponentContractsTest extends TestCase
 {
+    private string $sandbox;
     private string $temporary;
     private string $generation;
     private string $registryHash;
@@ -31,8 +36,9 @@ final class ComponentContractsTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->temporary = realpath(sys_get_temp_dir()) . '/annabel-components-' . bin2hex(random_bytes(8));
-        mkdir($this->temporary . '/resources/components', 0700, true);
+        $this->sandbox = realpath(sys_get_temp_dir()) . '/annabel-components-' . bin2hex(random_bytes(8));
+        $this->temporary = $this->sandbox . '/release';
+        self::assertTrue(mkdir($this->temporary . '/resources/components', 0700, true));
         $base = dirname(__DIR__, 4);
         $source = $base . '/resources/components';
         $tree = new RecursiveIteratorIterator(
@@ -62,7 +68,7 @@ final class ComponentContractsTest extends TestCase
             'version' => 1, 'components' => [['id' => 'example/faq', 'version' => '1.0.0', 'digest' => $componentDigest,
                 'owner' => $owner->name, 'ownerVersion' => $owner->version, 'ownerDigest' => $ownerDigest, 'root' => 'components/faq']],
         ]));
-        $index = ComponentRegistry::prepare($this->temporary, $catalogue, '1.1.0', [$ownerDigest => $owner]);
+        $index = $this->prepareRegistry($base, $catalogue, $ownerDigest, $owner);
         file_put_contents($this->temporary . '/component-registry.json', $index);
         $this->registryHash = hash('sha256', $index);
         $this->registry = ComponentRegistry::load($this->temporary, $this->generation, $this->registryHash, [$owner->name => $owner]);
@@ -71,13 +77,36 @@ final class ComponentContractsTest extends TestCase
     protected function tearDown(): void
     {
         $files = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($this->temporary, FilesystemIterator::SKIP_DOTS),
+            new RecursiveDirectoryIterator($this->sandbox, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::CHILD_FIRST,
         );
         foreach ($files as $entry) {
             $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
         }
-        rmdir($this->temporary);
+        rmdir($this->sandbox);
+    }
+
+    private function prepareRegistry(string $source, AssetCatalogue $catalogue, string $ownerDigest, ModuleDefinition $owner): string
+    {
+        foreach ([$this->temporary . '/config', $this->temporary . '/storage/app/setup'] as $directory) {
+            self::assertTrue(mkdir($directory, 0700, true));
+        }
+        foreach (['composer.lock', 'package-lock.json', 'config/cms.php'] as $file) {
+            self::assertTrue(copy($source . '/' . $file, $this->temporary . '/' . $file));
+        }
+        $installation = bin2hex(random_bytes(16));
+        (new InstallationState($this->temporary . '/storage/app/setup/installed.json'))->write([
+            'version' => 1,
+            'id' => $installation,
+            'target' => ['host' => 'localhost', 'port' => 3306, 'database' => 'component_fixture'],
+            'server' => '00000000-0000-4000-8000-000000000001',
+            'plan' => hash('sha256', 'component fixture'),
+            'revision' => 1,
+            'generation' => 1,
+            'phase' => 'installed',
+        ]);
+        return IndependentParticipation::provision($this->temporary, IndependentParticipation::prepare($this->sandbox),
+            fn (ModuleOperationLock $lock): string => ComponentRegistry::prepare($this->temporary, $catalogue, '1.1.0', [$ownerDigest => $owner], $lock));
     }
 
     public function testRegistryHasEightBuiltInsAndExactOptionalComponent(): void

@@ -7,6 +7,7 @@ import AppField from '../../../../../resources/js/components/AppField.vue';
 import AppConfirmDialog from '../../../../Admin/resources/js/components/AppConfirmDialog.vue';
 import ExtensionOperationPlan from '../../../../Admin/resources/js/components/ExtensionOperationPlan.vue';
 import ExtensionOperationStatus from '../../../../Admin/resources/js/components/ExtensionOperationStatus.vue';
+import DistributionInventory from '../../../../Admin/resources/js/components/DistributionInventory.vue';
 import { useExtensionOperation } from '../../../../Admin/resources/js/support/useExtensionOperation.js';
 import { requestAdmin } from '../../../../Admin/resources/js/support/adminApi.js';
 
@@ -83,11 +84,16 @@ function ask(operation, event) {
 async function previewActivation() {
   const theme = action.value === 'system' ? system.value : selected.value;
   if (!theme || pending.value) return;
+  const plannedAction = action.value;
+  const generation = status.value.generation;
+  const current = () => action.value === plannedAction && status.value?.generation === generation
+    && (plannedAction === 'system' ? system.value : selected.value) === theme;
   const params = new URLSearchParams({ id: theme.id, version: theme.version, digest: theme.digest, generation: status.value.generation });
   pending.value = true;
   error.value = '';
   try {
     const response = await requestAdmin(endpoint + '/activation-plan?' + params, { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+    if (!current()) return;
     if (response.code === 'recent_confirmation_required') {
       passwordOpen.value = true;
     } else if (response.ok) {
@@ -96,10 +102,18 @@ async function previewActivation() {
       error.value = response.payload.message;
     }
   } catch (failure) {
-    error.value = failure.message || t('theme.unavailable');
+    if (current()) error.value = failure.message || t('theme.unavailable');
   } finally {
     pending.value = false;
   }
+}
+
+function previewDistribution(row, event) {
+  if (!status.value?.activationPlan || row.action !== 'activate') return;
+  const theme = themes.value.find((value) => value.id === row.id && value.version === row.version && value.digest === row.treeSha256);
+  if (!theme || theme.status !== 'available') return;
+  select(theme);
+  ask('activate', event);
 }
 
 async function write(operation) {
@@ -183,6 +197,7 @@ onMounted(load);
 
 <template>
   <section class="theme-screen" :aria-busy="loading || pending">
+    <DistributionInventory scope="theme" local-actions @preview="previewDistribution" />
     <ExtensionOperationStatus v-if="status?.activationPlan && (!lifecycleOperation || lifecycleOperation.kind === 'theme')"
       :operation="lifecycleOperation" :unknown="lifecycleUnknown" :operation-id="operationId" @refresh="lifecycleStatus.refresh()" />
     <p v-if="loading" role="status">{{ t('theme.loading') }}</p>

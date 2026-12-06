@@ -6,6 +6,9 @@ namespace Codemonster\Cms\Support\Themes;
 
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
+use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
 
 final readonly class ThemeAdministration
 {
@@ -89,6 +92,18 @@ final readonly class ThemeAdministration
             $this->deployment->recheckGeneration($generation);
             if ($active && $activating && $restoreRevision === null && (int) $current['settings_revision'] === $revision) {
                 return;
+            }
+            if ($activating) {
+                if (!app(ModuleManager::class)->hasExclusiveLock()) {
+                    $this->conflict();
+                }
+                try {
+                    ParticipationContext::observe(base_path(), 'theme', $theme['id'], $theme['version'], $theme['digest'], right: 'activate');
+                } catch (ModuleBootFailure $error) {
+                    throw new HttpException(409, 'Reload the operation preview before continuing.', [
+                        'X-Annabel-Error-Code' => $error->getMessage(), 'Cache-Control' => 'private, no-store',
+                    ]);
+                }
             }
             if ($beforeTransition !== null) {
                 $beforeTransition();

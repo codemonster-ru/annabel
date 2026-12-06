@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue';
-import { translateLabel } from '../../../../resources/js/i18n.js';
+import { locale, translateLabel } from '../../../../resources/js/i18n.js';
 import { CmThemeProvider } from '@codemonster-ru/ui-vue';
 import LoginScreen from './screens/LoginScreen.vue';
 import ForgotPasswordScreen from './screens/ForgotPasswordScreen.vue';
@@ -23,19 +23,22 @@ const user = computed(() => props.boot.user || null);
 const builtInNavigation = new Set([
   'dashboard', 'admin.users', 'admin.users.list', 'admin.users.roles', 'admin.pages',
   'appearance', 'admin.appearance.themes', 'settings', 'admin.settings.general', 'admin.settings.modules', 'admin.settings.system-updates',
+  'admin.settings.licenses',
 ]);
 
 function localizeNavigation(items) {
   return items.map((item) => ({
     ...item,
-    label: builtInNavigation.has(item.value) ? translateLabel(item.label) : item.label,
+    label: item.value === 'admin.settings.licenses' && locale === 'ru'
+      ? 'Лицензии' : (builtInNavigation.has(item.value) ? translateLabel(item.label) : item.label),
     children: item.children ? localizeNavigation(item.children) : undefined,
   }));
 }
 
 const navigation = computed(() => localizeNavigation(props.boot.navigation || []));
 const navigationValue = computed(() => props.boot.navigationValue || '');
-const pageTitle = computed(() => props.boot.pageTitle || '');
+const pageTitle = computed(() => screen.value === 'admin.settings.licenses' && locale === 'ru'
+  ? 'Лицензии' : props.boot.pageTitle || '');
 const resetToken = computed(() => props.boot.resetToken || '');
 const screenComponent = computed(() => resolveAdminScreen(screen.value));
 const screenError = computed(() => (

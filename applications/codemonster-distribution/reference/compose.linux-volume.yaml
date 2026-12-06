@@ -1,0 +1,13 @@
+services:
+  runtime:
+    volumes:
+      - compose_private:/g5
+  https:
+    volumes:
+      - type: volume
+        source: compose_private
+        target: /g5-audit
+        volume:
+          subpath: audit
+volumes:
+  compose_private:

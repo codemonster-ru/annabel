@@ -167,7 +167,8 @@ final class ComponentContractsTest extends TestCase
             'previous' => null, 'next' => '/pages/blog/rubrics/latest?page=2',
             'cards' => [[
                 'title' => 'News <test>', 'url' => '/pages/news-test', 'kind' => 'news',
-                'author' => 'Author & editor', 'excerpt' => '<Summary>', 'date' => '2000-02-01',
+                'author' => 'Author & editor', 'excerpt' => '<Summary>', 'date' => '2000-02-01T20:45:00+00:00',
+                'dateLabel' => '02.02.2000 2:45 AM',
                 'cover' => ['url' => '/media/' . str_repeat('a', 32), 'alt' => 'A <cover>', 'width' => 80, 'height' => 40],
                 'rubrics' => [$rubric],
             ]],
@@ -177,6 +178,7 @@ final class ComponentContractsTest extends TestCase
         self::assertStringContainsString('cm-card', $html);
         self::assertStringContainsString('href="/pages/news-test">News &lt;test&gt;', $html);
         self::assertStringContainsString('Author &amp; editor', $html);
+        self::assertStringContainsString('<time datetime="2000-02-01T20:45:00+00:00">02.02.2000 2:45 AM</time>', $html);
         self::assertStringContainsString('&lt;Summary&gt;', $html);
         self::assertStringContainsString('alt="A &lt;cover&gt;"', $html);
         self::assertStringContainsString('href="/pages/blog/rubrics/latest" aria-current="true">Latest &lt;news&gt;', $html);
@@ -213,13 +215,19 @@ final class ComponentContractsTest extends TestCase
         $app->getContainer()->instance(DatabaseManager::class, $manager);
         Page::setConnectionResolver(static fn () => $manager->connection());
 
-        db()->statement('CREATE TABLE site_settings (id INTEGER PRIMARY KEY, site_name TEXT, locale TEXT)');
+        db()->statement('CREATE TABLE site_settings (id INTEGER PRIMARY KEY, site_name TEXT, locale TEXT, timezone TEXT, date_format TEXT, time_format TEXT)');
         db()->statement('CREATE TABLE pages (id INTEGER PRIMARY KEY, slug TEXT, title TEXT, content TEXT, content_document TEXT, meta_title TEXT, meta_description TEXT, is_active INTEGER, created_at TEXT, activated_at TEXT, active_from TEXT, active_until TEXT)');
         db()->statement('CREATE TABLE page_publications (page_id INTEGER PRIMARY KEY, kind TEXT, author TEXT, excerpt TEXT, cover_media_id TEXT)');
         db()->statement('CREATE TABLE theme_selection (id INTEGER PRIMARY KEY, theme_id TEXT, artifact_version TEXT, artifact_digest TEXT, asset_generation TEXT, settings_revision INTEGER, activation_revision INTEGER)');
         db()->statement('CREATE TABLE theme_setting_revisions (theme_id TEXT, artifact_digest TEXT, revision INTEGER, schema_digest TEXT, settings TEXT, created_at TEXT)');
-        db()->table('site_settings')->insert(['id' => 1, 'site_name' => 'Fixture', 'locale' => 'en']);
-        db()->table('pages')->insert(['id' => 1, 'slug' => 'article', 'title' => 'Article', 'content' => 'Article body', 'is_active' => 1]);
+        db()->table('site_settings')->insert([
+            'id' => 1, 'site_name' => 'Fixture', 'locale' => 'en',
+            'timezone' => 'Asia/Novosibirsk', 'date_format' => 'd.m.Y', 'time_format' => 'g:i A',
+        ]);
+        db()->table('pages')->insert([
+            'id' => 1, 'slug' => 'article', 'title' => 'Article', 'content' => 'Article body', 'is_active' => 1,
+            'activated_at' => '2000-02-01 20:45:00',
+        ]);
         db()->table('page_publications')->insert(['page_id' => 1, 'kind' => 'article', 'author' => 'Public byline', 'excerpt' => 'An excerpt']);
 
         $state = $app->make(ThemeState::class);
@@ -241,6 +249,7 @@ final class ComponentContractsTest extends TestCase
         self::assertSame(200, $response->getStatusCode());
         self::assertStringContainsString('annabel-publication-heading', (string) $response->getBody());
         self::assertStringContainsString('Public byline', (string) $response->getBody());
+        self::assertStringContainsString('<time datetime="2000-02-01T20:45:00+00:00">02.02.2000 2:45 AM</time>', (string) $response->getBody());
         self::assertStringContainsString('Article body', (string) $response->getBody());
 
         db()->table('theme_selection')->where('id', 1)->update($state->selection($legacy, $this->generation, 1, 2));

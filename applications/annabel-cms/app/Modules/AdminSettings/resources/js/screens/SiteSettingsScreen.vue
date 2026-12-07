@@ -9,7 +9,7 @@ import { CmButton } from '@codemonster-ru/ui-vue';
 import { CmCard } from '@codemonster-ru/ui-vue';
 import CmField from '../../../../../resources/js/components/AppField.vue';
 import AppFormLayout from '../../../../Admin/resources/js/components/AppFormLayout.vue';
-import { CmInput } from '@codemonster-ru/ui-vue';
+import { CmInput, CmSelect } from '@codemonster-ru/ui-vue';
 
 const props = defineProps({ user: { type: Object, default: null } });
 const canUpdate = () => props.user?.roles?.includes('admin') || props.user?.permissions?.includes('settings.update');
@@ -17,8 +17,26 @@ const canUpdate = () => props.user?.roles?.includes('admin') || props.user?.perm
 const settings = ref({
   site_name: '',
   locale: '',
+  timezone: '',
+  date_format: '',
+  time_format: '',
   revision: null,
 });
+const calendarOptions = ref({ timezones: [], date_formats: [], time_formats: [] });
+const formatFields = [
+  {
+    field: 'date_format',
+    options: 'date_formats',
+    label: t('ui.site_date_format'),
+    samples: { 'Y-m-d': '2026-12-31', 'd.m.Y': '31.12.2026', 'd/m/Y': '31/12/2026', 'm/d/Y': '12/31/2026' },
+  },
+  {
+    field: 'time_format',
+    options: 'time_formats',
+    label: t('ui.site_time_format'),
+    samples: { 'H:i': '17:30', 'g:i A': '5:30 PM' },
+  },
+];
 const csrfToken = ref('');
 const conflict = ref(false);
 const loading = ref(true);
@@ -48,6 +66,7 @@ async function loadSettings() {
     }
 
     settings.value = { ...settings.value, ...payload.settings };
+    calendarOptions.value = payload.calendar_options;
     csrfToken.value = payload.csrf_token || '';
     draft.markSaved();
   } catch (exception) {
@@ -71,7 +90,7 @@ async function saveSettings() {
   const body = new FormData();
   body.append('_token', csrfToken.value);
 
-  for (const field of ['site_name', 'locale', 'revision']) {
+  for (const field of ['site_name', 'locale', 'timezone', 'date_format', 'time_format', 'revision']) {
     body.append(field, String(settings.value[field]));
   }
 
@@ -151,6 +170,38 @@ onMounted(loadSettings);
             <CmInput
               :id="controlId"
               v-model="settings.locale"
+              :aria-describedby="describedBy"
+              :invalid="invalid"
+              :disabled="loading || !settings.revision || !canUpdate()"
+              required
+            />
+          </template>
+        </CmField>
+
+        <CmField :label="t('ui.site_timezone')" :error="firstError('timezone')" required>
+          <template #default="{ controlId, describedBy, invalid }">
+            <CmInput
+              :id="controlId"
+              v-model="settings.timezone"
+              :list="`${controlId}-timezones`"
+              :aria-describedby="describedBy"
+              :invalid="invalid"
+              :disabled="loading || !settings.revision || !canUpdate()"
+              required
+            />
+            <datalist :id="`${controlId}-timezones`">
+              <option v-for="timezone in calendarOptions.timezones" :key="timezone" :value="timezone" />
+            </datalist>
+          </template>
+        </CmField>
+
+        <CmField v-for="item in formatFields" :key="item.field" :label="item.label" :error="firstError(item.field)" required>
+          <template #default="{ controlId, describedBy, invalid }">
+            <CmSelect
+              v-if="calendarOptions[item.options].length"
+              :id="controlId"
+              v-model="settings[item.field]"
+              :options="calendarOptions[item.options].map((value) => ({ value, label: item.samples[value] || value }))"
               :aria-describedby="describedBy"
               :invalid="invalid"
               :disabled="loading || !settings.revision || !canUpdate()"

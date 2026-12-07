@@ -8,6 +8,9 @@ use Codemonster\Database\ORM\Model;
  * @property int|string $id
  * @property string $site_name
  * @property string $locale
+ * @property string|null $timezone
+ * @property string|null $date_format
+ * @property string|null $time_format
  * @property int $revision
  */
 class SiteSetting extends Model
@@ -22,5 +25,8 @@ class SiteSetting extends Model
         'id',
         'site_name',
         'locale',
+        'timezone',
+        'date_format',
+        'time_format',
     ];
 }

@@ -386,6 +386,70 @@ final class AccessControlMySqlTest extends TestCase
         self::assertSame('First setting', db()->table('site_settings')->where('id', 1)->first()['site_name']);
     }
 
+    public function testSiteCalendarChangesPresentationAndResolvesEditorSchedulesInUtc(): void
+    {
+        $this->login('first-admin', $this->firstAdminPassword);
+        $settingsPath = '/admin/settings/general/data';
+        $initial = json_decode($this->call('GET', $settingsPath)->getContent(), true);
+        $calendar = ['timezone' => 'America/New_York', 'date_format' => 'd.m.Y', 'time_format' => 'g:i A'];
+        $defaults = ['timezone' => 'UTC', 'date_format' => 'Y-m-d', 'time_format' => 'H:i'];
+        self::assertSame($defaults, array_intersect_key($initial['settings'], $defaults));
+        self::assertContains($calendar['timezone'], $initial['calendar_options']['timezones']);
+        $settingsForm = ['site_name' => 'Example calendar', 'locale' => 'en'];
+        $configured = $this->call('POST', $settingsPath, $settingsForm + $calendar + ['revision' => '1']);
+        self::assertSame(200, $configured->getStatusCode(), $configured->getContent());
+        self::assertSame(409, $this->call('POST', $settingsPath, $settingsForm + $defaults + ['revision' => '1'])->getStatusCode());
+
+        $legacy = $this->call('POST', $settingsPath, $settingsForm + ['revision' => '2']);
+        self::assertSame(200, $legacy->getStatusCode(), $legacy->getContent());
+        self::assertSame($calendar, array_intersect_key(json_decode($legacy->getContent(), true)['settings'], $calendar));
+
+        $path = '/admin/pages/data';
+        $form = [
+            'slug' => 'local-schedule', 'title' => 'Calendar example', 'content' => 'Body', 'is_active' => '0',
+            'schedule_timezone' => $calendar['timezone'], 'active_until' => '2026-12-01T00:00:53.400Z',
+        ];
+        foreach (['2026-03-08T02:30', '2026-11-01T01:30'] as $unclearMinute) {
+            $invalid = $this->call('POST', $path, $form + ['active_from' => $unclearMinute]);
+            self::assertSame(422, $invalid->getStatusCode(), $invalid->getContent());
+            self::assertArrayHasKey('active_from', json_decode($invalid->getContent(), true)['errors']);
+        }
+
+        $saved = $this->call('POST', $path, $form + ['active_from' => '2026-06-10T09:30']);
+        self::assertSame(200, $saved->getStatusCode(), $saved->getContent());
+        $payload = json_decode($saved->getContent(), true);
+        self::assertSame($calendar, $payload['calendar']);
+        $page = $payload['page'];
+        self::assertSame('2026-06-10T13:30:00+00:00', $page['active_from']);
+        self::assertSame('2026-12-01T00:00:53+00:00', $page['active_until']);
+        $stored = db()->table('pages')->where('id', $page['id'])->first();
+        self::assertSame('2026-06-10 13:30:00', $stored['active_from']);
+        self::assertSame('2026-12-01 00:00:53', $stored['active_until']);
+        foreach ([$path, $path . '/' . $page['id']] as $endpoint) {
+            $editor = $this->call('GET', $endpoint);
+            self::assertSame(200, $editor->getStatusCode(), $editor->getContent());
+            self::assertSame($calendar, json_decode($editor->getContent(), true)['calendar']);
+        }
+        ini_set('error_log', $this->directory . '/worker.log');
+        $components = $this->call('GET', '/admin/pages/components');
+        self::assertSame(503, $components->getStatusCode(), $components->getContent());
+        self::assertSame($calendar, json_decode($components->getContent(), true)['calendar']);
+
+        $changed = $this->call('POST', $settingsPath, $settingsForm + ['timezone' => 'UTC', 'revision' => '3']);
+        self::assertSame(200, $changed->getStatusCode(), $changed->getContent());
+        $pagePath = $path . '/' . $page['id'];
+        $staleForm = $form + ['revision' => $page['revision'], 'active_from' => '2026-11-01T03:30'];
+        $staleZone = $this->call('POST', $pagePath, $staleForm);
+        self::assertSame(422, $staleZone->getStatusCode(), $staleZone->getContent());
+        self::assertArrayHasKey('schedule_timezone', json_decode($staleZone->getContent(), true)['errors']);
+        self::assertSame($stored, db()->table('pages')->where('id', $page['id'])->first());
+
+        // An explicitly chosen UTC instant stays exact even if its local minute used to occur twice.
+        $absolute = $this->call('POST', $pagePath, array_replace($staleForm, ['active_from' => '2026-11-01T06:30:17.000Z']));
+        self::assertSame(200, $absolute->getStatusCode(), $absolute->getContent());
+        self::assertSame('2026-11-01T06:30:17+00:00', json_decode($absolute->getContent(), true)['page']['active_from']);
+    }
+
     public function testPublicationMetadataAndReferencesFollowPageRevisionAndPermissions(): void
     {
         $origin = 'https://cms.example.test';

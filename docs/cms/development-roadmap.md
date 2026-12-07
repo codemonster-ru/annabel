@@ -182,11 +182,13 @@ additional recovery qualification remain open.
 ## 10. Extension Distribution & Licensing
 
 **OPEN.** On 2026-12-07 the owner resumed Stage 10 engineering after closing
-Stage 11 and accepted PR #37. Engineering acceptance covers distribution,
+Stage 11 and accepted PRs #37 and #38. Engineering acceptance covers distribution,
 installation, updates, licensing, and recovery on exact CMS and Distribution
 Server artifacts in a reproducible isolated profile. C10.01–C10.05 remain
-NOT TESTED and are deferred to commercial launch. The owner decides changes
-to R06 and formal stage closure separately.
+NOT TESTED and are deferred to commercial launch. The owner authorized a
+journaled initial participation transition and phased resource qualification
+with a compact successor to R06 Revision 2. Formal stage closure remains an
+owner decision.
 [ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2.
 [Stage 10 checkpoint](stage-10-checkpoint.ru.md) · [Engineering acceptance and requalification](stage-10-completion.ru.md)
 

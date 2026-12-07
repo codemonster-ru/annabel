@@ -115,6 +115,23 @@ router()->post('/admin/pages/{id}/draft/{action}', [PageManagementController::cl
     ->where('id', '\d+')
     ->where('action', 'publish|schedule|discard');
 
+router()->get('/admin/pages/{id}/history', [PageManagementController::class, 'history'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'pages.update,pages.update.own')
+    ->where('id', '\d+');
+
+router()->get('/admin/pages/{id}/history/{entry}', [PageManagementController::class, 'history'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'pages.update,pages.update.own')
+    ->where('id', '\d+')
+    ->where('entry', '[1-9][0-9]{0,9}');
+
+router()->post('/admin/pages/{id}/history/{entry}/restore', [PageManagementController::class, 'restoreRevision'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'pages.update,pages.update.own')
+    ->where('id', '\d+')
+    ->where('entry', '[1-9][0-9]{0,9}');
+
 router()->post('/admin/pages/content-preview', [ContentPreviewController::class, 'show'])
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'pages.create');

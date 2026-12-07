@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, shallowRef } from 'vue';
 import { boot } from '../../../../../resources/js/boot.js';
 import ComponentEditor from '../components/ComponentEditor.vue';
+import PageHistoryDialog from '../components/PageHistoryDialog.vue';
 import PublicationFields from '../components/PublicationFields.vue';
 import { t } from '../../../../../resources/js/componentI18n.js';
 import { useUnsavedChanges } from '../../../../Admin/resources/js/support/useUnsavedChanges.js';
@@ -122,6 +123,7 @@ const editing = computed(() => editId.value !== null);
 const can = (permission) => props.user?.roles?.includes('admin') || props.user?.permissions?.includes(permission);
 const ownsPage = (value) => value?.owner_id != null && String(value.owner_id) === String(props.user?.id);
 const canUpdatePage = (value) => can('pages.update') || (can('pages.update.own') && ownsPage(value));
+const canReadHistory = computed(() => editing.value && Boolean(livePage.value?.id) && canUpdatePage(livePage.value));
 const canDeletePage = (value) => can('pages.delete') || (can('pages.delete.own') && ownsPage(value));
 const canPublishPage = (value) => can('pages.publish') || (can('pages.publish.own') && (value?.id ? ownsPage(value) : true));
 const canAssignOwner = computed(() => editing.value && can('pages.assign_owner') && ownerOptions.value.length > 0);
@@ -214,6 +216,19 @@ function applyEditorResponse(payload) {
   scheduleTimezone.value = payload.calendar?.timezone ?? '';
   csrfToken.value = payload.csrf_token || csrfToken.value;
   edits.markSaved();
+}
+
+function applyHistoryRestore(payload) {
+  applyEditorResponse(payload);
+  error.value = '';
+  errors.value = {};
+  success.value = t(savedDraft.value ? 'history.restored_draft' : 'history.restored');
+}
+
+function handleHistoryConflict() {
+  conflict.value = true;
+  success.value = '';
+  error.value = t('server.revision_conflict');
 }
 
 const beginListRead = useLatestAdminRead();
@@ -665,6 +680,11 @@ const dialogTrigger = shallowRef(null);
       <CmButton id="pages-save" type="submit" form="pages-page-form" :loading="saving" :disabled="saveDisabled">
         {{ t(saving ? 'ui.saving' : usesDraft ? 'publication.draft_save' : isPublication(page.publication.kind) ? 'publication.save' : 'ui.save_page') }}
       </CmButton>
+      <PageHistoryDialog v-if="canReadHistory" :page-id="livePage.id" :revision="livePage.revision" :csrf-token="csrfToken"
+        :timezone="scheduleTimezone" :restore-as-draft="usesDraft" :has-draft="Boolean(savedDraft)"
+        :draft-scheduled="Boolean(savedDraft?.scheduled_at)" :dirty="unsaved" :conflict="conflict"
+        :disabled="loading || saving || deleting || draftWorking || Boolean(draftAction)"
+        @restored="applyHistoryRestore" @conflict="handleHistoryConflict" @reload="reloadPage" />
       <CmButton variant="secondary" :disabled="saving || deleting" @click="backToPages">
         {{ t('ui.back') }}
       </CmButton>

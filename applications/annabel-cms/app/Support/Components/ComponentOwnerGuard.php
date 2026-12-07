@@ -10,7 +10,9 @@ final class ComponentOwnerGuard
 {
     public static function beforeRemoval(ModuleManager $modules, string $owner): void
     {
-        if (!db()->table('pages')->whereNotNull('content_document')->exists()) {
+        if (!db()->table('pages')->whereNotNull('content_document')->exists()
+            && !db()->table('page_drafts')->whereNotNull('content_document')->exists()
+        ) {
             return;
         }
         if (!$modules->hasExclusiveLock()) {
@@ -21,7 +23,7 @@ final class ComponentOwnerGuard
         if ($types === []) {
             return;
         }
-        foreach (ComponentRows::structured() as $row) {
+        foreach (ComponentRows::allStructured() as $row) {
             $document = ComponentDocument::decode($row['content_document']);
             foreach ($document->blocks as $block) {
                 if (!is_object($block) || !is_string($block->type ?? null)) {

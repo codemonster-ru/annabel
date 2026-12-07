@@ -89,7 +89,9 @@ final readonly class MediaLibrary
     public function delete(string $id, int $revision): void
     {
         $this->expectedFile($id, $revision);
-        if (db()->table('page_media')->where('media_id', $id)->exists()) {
+        if (db()->table('page_media')->where('media_id', $id)->exists()
+            || db()->table('page_draft_media')->where('media_id', $id)->exists()
+        ) {
             throw new MediaFailure('media_in_use', 409);
         }
         if (db()->table('media_files')->where('id', $id)->where('revision', $revision)->delete() !== 1) {

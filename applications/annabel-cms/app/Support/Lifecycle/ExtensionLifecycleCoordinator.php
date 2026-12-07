@@ -590,14 +590,17 @@ final class ExtensionLifecycleCoordinator
         $types = $registry->ownedTypes($owner);
         $count = 0;
         $hash = hash_init('sha256');
-        foreach (ComponentRows::structured() as $row) {
-            foreach (ComponentDocument::decode($row['content_document'])->blocks as $block) {
-                if (!is_object($block) || !is_string($block->type ?? null)) {
-                    throw new HttpException(503, 'The component reference inventory is unavailable.');
-                }
-                if (isset($types[$block->type])) {
-                    ++$count;
-                    hash_update($hash, json_encode([$row['id'], $row['revision'], $block->type], JSON_THROW_ON_ERROR));
+        foreach ([ComponentRows::structured(), ComponentRows::structuredDrafts()] as $draft => $rows) {
+            foreach ($rows as $row) {
+                foreach (ComponentDocument::decode($row['content_document'])->blocks as $block) {
+                    if (!is_object($block) || !is_string($block->type ?? null)) {
+                        throw new HttpException(503, 'The component reference inventory is unavailable.');
+                    }
+                    if (isset($types[$block->type])) {
+                        ++$count;
+                        $reference = [$row['id'], $row['revision'], $block->type];
+                        hash_update($hash, json_encode($draft ? ['draft', ...$reference] : $reference, JSON_THROW_ON_ERROR));
+                    }
                 }
             }
         }

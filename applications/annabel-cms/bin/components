@@ -70,7 +70,7 @@ try {
             $modules->eligible($records)->modules,
         );
         $count = 0;
-        foreach (ComponentRows::structured() as $row) {
+        foreach (ComponentRows::allStructured() as $row) {
             ComponentDocument::persisted($row['content_document'], $row['content'], $snapshot);
             $count++;
         }

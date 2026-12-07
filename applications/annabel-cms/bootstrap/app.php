@@ -8,10 +8,12 @@ use Codemonster\Cms\Modules\Core\ModuleProfile;
 use Codemonster\Cms\Modules\Core\ModuleServiceProvider;
 use Codemonster\Cms\Modules\Core\Services\NativeSchemaCommands;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
+use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Installation\SetupFailure;
 use Codemonster\Cms\Support\RuntimeDirectory;
 use Codemonster\Database\ExecutableStepAction;
 use Codemonster\Env\Env;
+use Codemonster\Scheduler\Schedule;
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
@@ -25,6 +27,7 @@ foreach (['packages.php', 'config.php', 'routes.php'] as $cache) {
 
 $cmsSchemaAction = null;
 $cmsSchemaStatus = false;
+$cmsScheduleRun = false;
 if ($cmsProfile === ModuleProfile::Maintenance && PHP_SAPI === 'cli') {
     $command = $_SERVER['argv'][1] ?? null;
     if (in_array($command, ['config:cache', 'route:cache', 'optimize'], true)) {
@@ -40,13 +43,21 @@ if ($cmsProfile === ModuleProfile::Maintenance && PHP_SAPI === 'cli') {
         default => null,
     };
     $cmsSchemaStatus = $command === 'migrate:status';
-    if ($cmsSchemaAction !== null || $cmsSchemaStatus) {
+    $cmsScheduleRun = $command === 'schedule:run';
+    if ($cmsSchemaAction !== null || $cmsSchemaStatus || $cmsScheduleRun) {
         $root = dirname(__DIR__);
         if (is_file($root . '/.env')) {
             Env::load($root . '/.env');
         }
-        $cmsOperationLock ??= new ModuleOperationLock($root, exclusive: true);
+        $cmsOperationLock ??= new ModuleOperationLock($root, exclusive: !$cmsScheduleRun);
         $cmsOperationLock->requireWritersOpen();
+        if ($cmsScheduleRun) {
+            $cmsInstalledState = (new InstallationState($root . '/storage/app/setup/installed.json'))->data();
+            if (($cmsInstalledState['phase'] ?? null) !== 'installed' || ($cmsInstalledState['legacy'] ?? false)) {
+                throw new SetupFailure('service_unavailable', 503);
+            }
+            $cmsProfile = ModuleProfile::Runtime;
+        }
     }
 }
 
@@ -61,9 +72,18 @@ if (isset($cmsInstalledState) && !($cmsInstalledState['legacy'] ?? false) && !In
     throw new SetupFailure('service_unavailable', 503);
 }
 
+if ($cmsScheduleRun && config('cms.module_schema_maintenance') === true) {
+    throw new SetupFailure('module_maintenance', 503);
+}
+
 $core = new ModuleServiceProvider($app);
 $core->register($cmsOperationLock ?? null);
 $core->boot(profile: $cmsProfile);
+
+if ($cmsScheduleRun) {
+    $schedule = $app->make(Schedule::class);
+    require $base . '/app/Modules/AdminPages/schedule.php';
+}
 
 if ($cmsSchemaAction !== null || $cmsSchemaStatus) {
     NativeSchemaCommands::register($app, $cmsSchemaAction, $cmsOperationLock ?? null);

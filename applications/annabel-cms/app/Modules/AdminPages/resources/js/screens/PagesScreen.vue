@@ -86,6 +86,8 @@ const currentPath = typeof window !== 'undefined' ? window.location.pathname : '
 const requestedKind = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('kind') : '';
 const listKind = ref(listKinds.some(({ value }) => value === requestedKind) ? requestedKind : '');
 const page = ref(emptyPage(currentPath === '/admin/pages/create' && isPublication(requestedKind) ? requestedKind : 'page'));
+const livePage = shallowRef(null);
+const savedDraft = shallowRef(null);
 const formMode = computed(() => currentPath === '/admin/pages/create' || /^\/admin\/pages\/\d+\/edit$/.test(currentPath));
 const editId = computed(() => currentPath.match(/^\/admin\/pages\/(\d+)\/edit$/)?.[1] || null);
 const csrfToken = ref(boot.csrfToken || '');
@@ -93,11 +95,11 @@ const definitions = ref([]);
 const componentOptionsError = ref('');
 const originalContent = ref('');
 const originallyStructured = ref(false);
-const originallyLive = ref(false);
 const originalPublication = ref(null);
 const previewAvailable = ref(false);
 const previewOpen = ref(false);
 const converting = computed(() => Boolean(editId.value && page.value.content_document && !originallyStructured.value));
+const conversionPending = computed(() => Boolean(savedDraft.value?.content_document && livePage.value?.content_mode === 'plain-text'));
 const conflict = ref(false);
 const visibleColumns = ref(columns.map((column) => column.key));
 const preferencesSaving = ref(false);
@@ -106,6 +108,10 @@ const pageSize = ref(10);
 const totalRows = ref(0);
 const loading = ref(true);
 const saving = ref(false);
+const draftAction = ref('');
+const draftWorking = ref(false);
+const draftTrigger = shallowRef(null);
+const publishAt = ref('');
 const deleting = ref(false);
 const deleteCandidate = ref(null);
 const error = ref('');
@@ -119,7 +125,11 @@ const canUpdatePage = (value) => can('pages.update') || (can('pages.update.own')
 const canDeletePage = (value) => can('pages.delete') || (can('pages.delete.own') && ownsPage(value));
 const canPublishPage = (value) => can('pages.publish') || (can('pages.publish.own') && (value?.id ? ownsPage(value) : true));
 const canAssignOwner = computed(() => editing.value && can('pages.assign_owner') && ownerOptions.value.length > 0);
-const classificationLocked = computed(() => page.value.is_active && !canPublishPage(page.value));
+const canPublishEditor = computed(() => canPublishPage(livePage.value ?? page.value));
+const classificationLocked = computed(() => page.value.is_active && !canPublishEditor.value);
+const usesDraft = computed(() => Boolean(livePage.value?.has_live_version || savedDraft.value));
+const mayEditDraft = computed(() => Boolean(savedDraft.value) && canUpdatePage(livePage.value));
+const textNeedsPublication = computed(() => usesDraft.value && originalContent.value !== livePage.value?.content);
 
 function firstError(field) {
   const messages = errors.value[field];
@@ -128,15 +138,16 @@ function firstError(field) {
 }
 
 function pageFromPayload(value) {
+  const editable = structuredClone(value);
   return {
     ...emptyPage(),
-    ...value,
+    ...editable,
     publication: {
       ...emptyPublication(),
-      ...value?.publication,
-      cover_media_id: value?.publication?.cover_media_id || '',
+      ...editable.publication,
+      cover_media_id: editable.publication?.cover_media_id || '',
     },
-    ...scheduleFields(value),
+    ...scheduleFields(editable),
   };
 }
 
@@ -159,14 +170,51 @@ function publicationForSave(value) {
 }
 
 function publicationStatus(value) {
-  if (!value.is_active) return 'draft';
+  if (!value?.is_active) return 'draft';
   const now = Date.now();
   if (Date.parse(value.stored_active_from ?? value.active_from) > now) return 'scheduled';
   if (Date.parse(value.stored_active_until ?? value.active_until) < now) return 'ended';
   return 'published';
 }
 
-const draft = useUnsavedChanges(() => page.value, () => formMode.value, () => t('ui.discard_unsaved_changes'));
+function pageFields() {
+  const value = page.value;
+  return {
+    slug: value.slug,
+    title: value.title,
+    meta_title: value.meta_title,
+    meta_description: value.meta_description,
+    ...(value.content_document ? { content_document: value.content_document } : { content: value.content }),
+    is_active: value.is_active ? '1' : '0',
+    sort_order: String(value.sort_order ?? 1),
+    active_from: scheduleValue(value.active_from, value.stored_active_from, value.schedule_wall?.active_from),
+    active_until: scheduleValue(value.active_until, value.stored_active_until, value.schedule_wall?.active_until),
+    ...(canAssignOwner.value ? { owner_id: String(value.owner_id ?? '') } : {}),
+    publication: publicationForSave(value.publication),
+  };
+}
+
+const edits = useUnsavedChanges(pageFields, () => formMode.value, () => t('ui.discard_unsaved_changes'));
+const { dirty: unsaved } = edits;
+const saveDisabled = computed(() => loading.value || saving.value || deleting.value || conflict.value || Boolean(draftAction.value)
+  || Boolean(page.value.component_error) || (editing.value && (!page.value.id || !canUpdatePage(livePage.value)))
+  || (usesDraft.value && !unsaved.value));
+const draftActionDisabled = computed(() => loading.value || saving.value || draftWorking.value
+  || unsaved.value || conflict.value);
+
+function applyEditorResponse(payload) {
+  const editable = pageFromPayload(payload.draft ?? payload.page);
+  livePage.value = payload.page;
+  savedDraft.value = payload.draft ?? null;
+  page.value = editable;
+  originalPublication.value = publicationForSave(editable.publication);
+  originalContent.value = editable.content;
+  originallyStructured.value = editable.content_mode === 'components-v1';
+  previewOpen.value = false;
+  scheduleTimezone.value = payload.calendar?.timezone ?? '';
+  csrfToken.value = payload.csrf_token || csrfToken.value;
+  edits.markSaved();
+}
 
 const beginListRead = useLatestAdminRead();
 const listFailed = ref(false);
@@ -263,17 +311,9 @@ async function loadPage() {
 
     if (!response.ok) throw new Error(payload.message || t('error.unable_to_load_page'));
 
-    scheduleTimezone.value = payload.calendar?.timezone ?? '';
-    page.value = pageFromPayload(payload.page);
-    originalPublication.value = publicationForSave(page.value.publication);
-    originalContent.value = page.value.content;
-    originallyStructured.value = page.value.content_mode === 'components-v1';
-    originallyLive.value = publicationStatus(page.value) === 'published';
-    previewOpen.value = false;
     ownerOptions.value = Array.isArray(payload.owner_options) ? payload.owner_options : [];
-    csrfToken.value = payload.csrf_token || boot.csrfToken || '';
+    applyEditorResponse(payload);
     errors.value = {};
-    draft.markSaved();
   } catch (exception) {
     error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_page');
   } finally {
@@ -296,16 +336,17 @@ async function loadComponentOptions() {
 }
 
 async function reloadSchedule() {
-  if (loading.value || saving.value) return;
+  if (loading.value || saving.value || draftWorking.value) return;
   loading.value = true;
   try {
     const response = await requestAdmin(editing.value ? `/admin/pages/data/${editId.value}` : '/admin/pages/components');
-    const { calendar, page: storedPage } = response.payload;
+    const { calendar, page: currentLive, draft: currentDraft } = response.payload;
+    const storedPage = currentDraft ?? currentLive;
     if (!calendar?.timezone || (editing.value && (!response.ok || !storedPage?.schedule_wall))) {
       error.value = t('publication.schedule_timezone_unavailable');
       return;
     }
-    if (editing.value && storedPage.revision !== page.value.revision) {
+    if (editing.value && currentLive?.revision !== livePage.value.revision) {
       conflict.value = true;
       delete errors.value.schedule_timezone;
       error.value = t('server.revision_conflict');
@@ -314,6 +355,8 @@ async function reloadSchedule() {
 
     scheduleTimezone.value = calendar.timezone;
     Object.assign(page.value, scheduleFields(storedPage), { display_times: storedPage?.display_times });
+    if (editing.value) savedDraft.value = currentDraft ?? null;
+    if (draftAction.value === 'schedule') publishAt.value = currentDraft?.scheduled_wall ?? '';
     errors.value = {};
     error.value = '';
   } catch {
@@ -325,6 +368,7 @@ async function reloadSchedule() {
 
 function startStructured() {
   if (editing.value) {
+    if (textNeedsPublication.value) return;
     if (page.value.content !== originalContent.value || new TextEncoder().encode(originalContent.value).length > 98304
         || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(originalContent.value)) {
       componentOptionsError.value = t('component.conversion_exact');
@@ -404,7 +448,7 @@ function backToPages() {
 }
 
 async function savePage() {
-  if (loading.value || saving.value || page.value.component_error || (editing.value && !page.value.id)) return;
+  if (saveDisabled.value) return;
 
   saving.value = true;
   error.value = '';
@@ -415,25 +459,14 @@ async function savePage() {
   const body = new FormData();
   body.append('_token', csrfToken.value);
   if (editing.value) body.append('revision', String(page.value.revision));
-  body.append('slug', page.value.slug);
-  body.append('title', page.value.title);
-  body.append('meta_title', page.value.meta_title);
-  body.append('meta_description', page.value.meta_description);
-  if (page.value.content_document) {
-    body.append('content_document', JSON.stringify(page.value.content_document));
-    if (converting.value) body.append('convert_legacy', '1');
-  } else {
-    body.append('content', page.value.content);
+  const { publication, ...fields } = pageFields();
+  for (const [name, value] of Object.entries(fields)) {
+    body.append(name, name === 'content_document' ? JSON.stringify(value) : value);
   }
-  body.append('is_active', page.value.is_active ? '1' : '0');
-  body.append('sort_order', String(page.value.sort_order ?? 1));
-  body.append('active_from', scheduleValue(page.value.active_from, page.value.stored_active_from, page.value.schedule_wall?.active_from));
-  body.append('active_until', scheduleValue(page.value.active_until, page.value.stored_active_until, page.value.schedule_wall?.active_until));
+  if (converting.value) body.append('convert_legacy', '1');
   if (scheduleTimezone.value) body.append('schedule_timezone', scheduleTimezone.value);
-  if (canAssignOwner.value) body.append('owner_id', String(page.value.owner_id ?? ''));
 
   const structured = Boolean(page.value.content_document);
-  const publication = publicationForSave(page.value.publication);
   const publicationChanged = JSON.stringify(publication) !== JSON.stringify(originalPublication.value);
   if (!structured && publicationChanged) body.append('publication', JSON.stringify(publication));
   const json = structured ? { ...Object.fromEntries(body), ...(publicationChanged ? { publication } : {}) } : null;
@@ -461,19 +494,11 @@ async function savePage() {
       throw new Error(payload.message || t('error.unable_to_save_page'));
     }
 
-    scheduleTimezone.value = payload.calendar?.timezone ?? '';
-    const saved = pageFromPayload(payload.page);
-    const index = pages.value.findIndex((item) => item.id === saved.id);
-
-    if (index === -1) pages.value.unshift(saved);
-    else pages.value[index] = saved;
-
-    page.value = saved;
-    originalPublication.value = publicationForSave(saved.publication);
-    originallyStructured.value = saved.content_mode === 'components-v1';
-    originallyLive.value = publicationStatus(saved) === 'published';
-    draft.markSaved();
-    success.value = payload.message || t('ui.page_saved_successfully');
+    const scheduleCleared = savedDraft.value?.scheduled_at && !payload.draft?.scheduled_at;
+    applyEditorResponse(payload);
+    success.value = savedDraft.value
+      ? t(scheduleCleared ? 'publication.draft_resaved' : 'publication.draft_saved')
+      : payload.message || t('ui.page_saved_successfully');
 
     if (!editing.value) {
       window.location.assign(pagesLocation('/admin/pages', publication?.kind || (listKind.value === 'page' ? 'page' : '')));
@@ -482,6 +507,62 @@ async function savePage() {
     error.value = exception instanceof Error ? exception.message : t('error.unable_to_save_page');
   } finally {
     saving.value = false;
+  }
+}
+
+function mayUseDraftAction(action) {
+  if (!mayEditDraft.value || draftActionDisabled.value) return false;
+  return action === 'discard' || (canPublishEditor.value && !page.value.component_error
+    && (action !== 'schedule' || Boolean(scheduleTimezone.value)));
+}
+
+function openDraftAction(action, event) {
+  if (draftAction.value || !mayUseDraftAction(action)) return;
+  draftTrigger.value = event.currentTarget;
+  draftAction.value = action;
+  publishAt.value = action === 'schedule' ? savedDraft.value.scheduled_wall ?? '' : '';
+  error.value = '';
+  errors.value = {};
+}
+
+function restoreDraftFocus() {
+  const trigger = draftTrigger.value;
+  return trigger?.isConnected && !trigger.disabled ? trigger
+    : document.getElementById('pages-form-title') ?? document.getElementById('pages-save');
+}
+
+async function writeDraft() {
+  const action = draftAction.value;
+  if (!action || !mayUseDraftAction(action) || (action === 'schedule' && !publishAt.value)) return;
+
+  draftWorking.value = true;
+  error.value = '';
+  errors.value = {};
+  success.value = '';
+  const body = new FormData();
+  body.append('_token', csrfToken.value);
+  body.append('revision', String(livePage.value.revision));
+  if (action === 'schedule') {
+    body.append('publish_at', scheduleValue(publishAt.value, savedDraft.value.scheduled_at, savedDraft.value.scheduled_wall));
+    body.append('schedule_timezone', scheduleTimezone.value);
+  }
+
+  try {
+    const response = await requestAdmin(`/admin/pages/${livePage.value.id}/draft/${action}`, { method: 'POST', body });
+    if (!response.ok) {
+      conflict.value = response.code === 'revision_conflict';
+      if (response.status === 422) errors.value = response.payload.errors || {};
+      throw new Error(conflict.value ? t('server.revision_conflict') : response.payload.message || t('publication.draft_action_failed'));
+    }
+
+    applyEditorResponse(response.payload);
+    success.value = t('publication.draft_' + action + '_done');
+    draftAction.value = '';
+  } catch (exception) {
+    error.value = exception instanceof Error ? exception.message : t('publication.draft_action_failed');
+  } finally {
+    draftWorking.value = false;
+    if (error.value) void focusFormError(document.getElementById('pages-draft-action'));
   }
 }
 
@@ -516,7 +597,8 @@ async function deletePage(value = page.value) {
 }
 
 function reloadPage() {
-  if (!draft.allowDiscard()) return;
+  if (!edits.allowDiscard()) return;
+  draftAction.value = '';
   conflict.value = false;
   if (editing.value) void loadPage();
   else void loadPages();
@@ -548,9 +630,40 @@ const dialogTrigger = shallowRef(null);
       @update:open="deleteCandidate = $event ? deleteCandidate : null"
       @confirm="deletePage(deleteCandidate)"
     />
+    <AppConfirmDialog
+      :open="Boolean(draftAction)" :return-focus="restoreDraftFocus"
+      :title="draftAction ? t('publication.draft_' + draftAction) : ''"
+      :description="draftAction ? t('publication.draft_' + draftAction + '_confirm') : ''"
+      :confirm-label="draftAction ? t('publication.draft_' + draftAction) : ''"
+      :confirm-variant="draftAction === 'discard' ? 'danger' : 'primary'"
+      :loading="draftWorking"
+      :disabled="!draftAction || !mayUseDraftAction(draftAction) || (draftAction === 'schedule' && (!publishAt || Boolean(errors.schedule_timezone)))"
+      :close-on-confirm="false"
+      wrap-content
+      @update:open="!$event && (draftAction = '')"
+      @confirm="writeDraft"
+    >
+      <div v-if="draftAction" id="pages-draft-action" class="pages-screen__draft-dialog">
+        <CmField v-if="draftAction === 'schedule'" :label="t('publication.draft_publish_at')"
+          :description="scheduleDescription" :error="firstError('publish_at')" required>
+          <template #default="{ controlId, describedBy, invalid }">
+            <AppInput :id="controlId" v-model="publishAt" type="datetime-local" :aria-describedby="describedBy"
+              :invalid="invalid" :disabled="loading || draftWorking" required />
+          </template>
+        </CmField>
+        <p v-if="error" role="alert" tabindex="-1">{{ error }}</p>
+        <template v-if="errors.schedule_timezone">
+          <p>{{ firstError('schedule_timezone') }}</p>
+          <CmButton variant="secondary" :disabled="loading || draftWorking" @click="reloadSchedule">{{ t('publication.reload_schedule') }}</CmButton>
+        </template>
+        <CmButton v-else-if="conflict" variant="secondary" :disabled="loading || draftWorking" @click="reloadPage">
+          {{ t('ui.reload_latest_version') }}
+        </CmButton>
+      </div>
+    </AppConfirmDialog>
     <Teleport v-if="formMode" to="#admin-page-actions">
-      <CmButton type="submit" form="pages-page-form" :loading="saving" :disabled="loading || deleting || Boolean(page.component_error) || (editing && !page.id)">
-        {{ t(saving ? 'ui.saving' : isPublication(page.publication.kind) ? 'publication.save' : 'ui.save_page') }}
+      <CmButton id="pages-save" type="submit" form="pages-page-form" :loading="saving" :disabled="saveDisabled">
+        {{ t(saving ? 'ui.saving' : usesDraft ? 'publication.draft_save' : isPublication(page.publication.kind) ? 'publication.save' : 'ui.save_page') }}
       </CmButton>
       <CmButton variant="secondary" :disabled="saving || deleting" @click="backToPages">
         {{ t('ui.back') }}
@@ -563,7 +676,7 @@ const dialogTrigger = shallowRef(null);
       </CmButton>
     </Teleport>
 
-    <CmAlert v-if="error" tone="danger" :title="t('ui.pages')">
+    <CmAlert v-if="error && !draftAction" tone="danger" :title="t('ui.pages')">
       {{ error }}
       <template v-if="errors.schedule_timezone">
         <p>{{ firstError('schedule_timezone') }}</p>
@@ -668,7 +781,33 @@ const dialogTrigger = shallowRef(null);
 
     <form id="pages-page-form" v-else class="pages-screen__form" novalidate @submit.prevent="savePage">
       <CmCard>
-          <p v-if="originallyLive" role="status">{{ t('component.live_warning') }}</p>
+          <section v-if="usesDraft" class="pages-screen__draft" aria-labelledby="pages-form-title">
+            <h2 id="pages-form-title" tabindex="-1">{{ t('publication.draft') }}</h2>
+            <p v-if="!savedDraft || unsaved" role="status">
+              {{ t(savedDraft?.scheduled_at ? 'publication.draft_resave_hint' : 'publication.draft_page_hint') }}
+            </p>
+            <a v-if="publicationStatus(livePage) === 'published'" :href="publicPageUrl(livePage)" target="_blank" rel="noopener">
+              {{ t('publication.draft_view_public') }}
+            </a>
+            <template v-if="savedDraft">
+              <p v-if="savedDraft.schedule_error" role="alert">{{ t('publication.draft_schedule_failed') }}</p>
+              <p v-else-if="savedDraft.scheduled_at && savedDraft.scheduled_display" role="status">
+                {{ t('publication.draft_scheduled_for') }}
+                <time :datetime="savedDraft.scheduled_at">{{ savedDraft.scheduled_display }}</time>
+              </p>
+              <div v-if="mayEditDraft" class="pages-screen__draft-actions">
+                <template v-if="canPublishEditor">
+                  <CmButton type="button" variant="secondary" :disabled="draftActionDisabled || Boolean(page.component_error)"
+                    @click="openDraftAction('publish', $event)">{{ t('publication.draft_publish') }}</CmButton>
+                  <CmButton type="button" variant="secondary" :disabled="draftActionDisabled || !scheduleTimezone || Boolean(page.component_error)"
+                    @click="openDraftAction('schedule', $event)">{{ t('publication.draft_schedule') }}</CmButton>
+                </template>
+                <CmButton type="button" variant="secondary" :disabled="draftActionDisabled" @click="openDraftAction('discard', $event)">
+                  {{ t('publication.draft_discard') }}
+                </CmButton>
+              </div>
+            </template>
+          </section>
           <p v-if="page.component_error" role="alert">{{ t('component.unavailable') }} {{ page.component_error.reference }}</p>
           <CmTabs id="page-form-tabs" v-model="activeTab" :items="formTabs" :scroll-controls="false">
             <template #panel="{ activeValue }">
@@ -686,7 +825,7 @@ const dialogTrigger = shallowRef(null);
                 <CmField class="pages-screen__active-field"
                   :label="t(isPublication(page.publication.kind) ? 'publication.enable' : 'ui.published')">
                   <template #default="{ controlId }">
-                    <CmCheckbox :id="controlId" v-model="page.is_active" :disabled="saving || !canPublishPage(page)" />
+                    <CmCheckbox :id="controlId" v-model="page.is_active" :disabled="saving || !canPublishEditor" />
                   </template>
                 </CmField>
 
@@ -698,7 +837,7 @@ const dialogTrigger = shallowRef(null);
                       type="datetime-local"
                       :aria-describedby="describedBy"
                       :invalid="invalid"
-                      :disabled="loading || saving || !scheduleTimezone || !canPublishPage(page)"
+                      :disabled="loading || saving || !scheduleTimezone || !canPublishEditor"
                     />
                   </template>
                 </CmField>
@@ -711,13 +850,13 @@ const dialogTrigger = shallowRef(null);
                       type="datetime-local"
                       :aria-describedby="describedBy"
                       :invalid="invalid"
-                      :disabled="loading || saving || !scheduleTimezone || !canPublishPage(page)"
+                      :disabled="loading || saving || !scheduleTimezone || !canPublishEditor"
                     />
                   </template>
                 </CmField>
 
-                <p v-if="editing && page.is_active && isPublication(page.publication.kind)" class="pages-screen__publication-detail">
-                  {{ t('publication.date', { date: page.display_times?.publication_date ?? '—' }) }}
+                <p v-if="livePage?.is_active && isPublication(livePage.publication?.kind)" class="pages-screen__publication-detail">
+                  {{ t('publication.date', { date: livePage.display_times?.publication_date ?? '—' }) }}
                 </p>
 
                 <CmField v-if="canAssignOwner" :label="t('ui.owner')" :error="firstError('owner_id')">
@@ -808,6 +947,7 @@ const dialogTrigger = shallowRef(null);
         <template v-if="page.content_document">
           <h2>{{ t('component.structured') }}</h2>
           <p v-if="converting">{{ t('component.conversion_save') }}</p>
+          <p v-else-if="conversionPending">{{ t('publication.draft_publish_conversion_first') }}</p>
           <ComponentEditor v-else v-model="page.content_document" :definitions="definitions" :errors="errors"
             :disabled="saving" :can-choose-media="Boolean(can('media.view'))" />
           <CmButton v-if="previewAvailable" type="button" variant="secondary" :disabled="saving || !page.title" @click="previewContent">
@@ -816,9 +956,12 @@ const dialogTrigger = shallowRef(null);
           <iframe v-if="previewOpen" name="annabel-content-preview" sandbox referrerpolicy="no-referrer"
             class="pages-screen__preview" :title="t('component.preview')" />
         </template>
-        <CmButton v-else-if="definitions.length" type="button" variant="secondary" :disabled="saving" @click="startStructured">
-          {{ t(editing ? 'component.convert' : 'component.structured') }}
-        </CmButton>
+        <template v-else-if="definitions.length">
+          <p v-if="textNeedsPublication">{{ t('publication.draft_publish_text_first') }}</p>
+          <CmButton type="button" variant="secondary" :disabled="saving || textNeedsPublication" @click="startStructured">
+            {{ t(editing ? 'component.convert' : 'component.structured') }}
+          </CmButton>
+        </template>
       </CmCard>
     </form>
   </div>
@@ -851,6 +994,18 @@ const dialogTrigger = shallowRef(null);
   min-inline-size: 0;
   max-inline-size: 100%;
 }
+
+.pages-screen__draft,
+.pages-screen__draft-dialog {
+  display: grid;
+  justify-items: start;
+  gap: var(--cm-space-2);
+}
+
+.pages-screen__draft { margin-block-end: var(--cm-space-4); }
+.pages-screen__draft > :is(h2, p) { margin: 0; }
+.pages-screen__draft-dialog > * { min-inline-size: 0; max-inline-size: 100%; }
+.pages-screen__draft-actions { display: flex; flex-wrap: wrap; gap: var(--cm-space-2); }
 
 .pages-screen__preview {
   display: block;

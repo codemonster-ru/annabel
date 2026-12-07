@@ -109,6 +109,12 @@ router()->post('/admin/pages/structured/{id}', [PageManagementController::class,
     ->middleware(RequirePermission::class, 'pages.update,pages.update.own')
     ->where('id', '\d+');
 
+router()->post('/admin/pages/{id}/draft/{action}', [PageManagementController::class, 'draftAction'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'pages.update,pages.update.own')
+    ->where('id', '\d+')
+    ->where('action', 'publish|schedule|discard');
+
 router()->post('/admin/pages/content-preview', [ContentPreviewController::class, 'show'])
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'pages.create');

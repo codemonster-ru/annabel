@@ -269,7 +269,7 @@ final class OperatorLifecycle
             $registryDigest,
             $this->modules->eligible($this->installations->snapshot())->modules,
         );
-        foreach (ComponentRows::structured() as $page) {
+        foreach (ComponentRows::allStructured() as $page) {
             ComponentDocument::persisted($page['content_document'], $page['content'], $registry);
         }
 

@@ -55,7 +55,10 @@
     "2026_12_07_000003_create_publication_categories_table": "136678b6b00cc38de7a471402e85ccab9a48869f797a37abc604cfe6c70bbe3f",
     "2026_12_07_000004_create_page_publications_table": "f3052fe5cb7bf3f3418159a2a4f4040bd0d70a9880e0b2392c6a6e1c5b0d2577",
     "2026_12_07_000005_create_page_publication_categories_table": "f650b5d5b0a284f43362af918f66ec2d4266930051439eaca67bcea3a5d54724",
-    "2026_12_07_000006_add_site_calendar_settings": "ee99202344a3b29beab8a57c1368749c225b24721044721742f69b6f0a7265b6"
+    "2026_12_07_000006_add_site_calendar_settings": "ee99202344a3b29beab8a57c1368749c225b24721044721742f69b6f0a7265b6",
+    "2026_12_07_000007_create_page_drafts_table": "7e148f9ab886a4121a5a3b9517b1096b148c839fb4fa7c2fcef05dc9b480c073",
+    "2026_12_07_000008_create_page_draft_media_table": "2eb3985b0a1a4aa985e2760316c3a18619bbfdcca19ba63ff2e4ba79bdc42346",
+    "2026_12_07_000009_create_page_draft_categories_table": "0d732423949e3a56269c5feae3225788825bf5f51cfc5cd7fdfcaeff4a92c6f0"
   },
   "seeds": {
     "2025_12_19_000010_groups_seeder": "ebfe0240cab238e97610e1f4e8bb856b2f56d2cc8996a04b201682494061bc03",

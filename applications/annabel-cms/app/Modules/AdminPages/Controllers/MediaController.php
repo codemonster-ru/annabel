@@ -117,15 +117,29 @@ final readonly class MediaController
 
     private static function failure(MediaFailure $error): Response
     {
-        $message = match ($error->getMessage()) {
+        $code = $error->getMessage();
+        $message = match ($code) {
             'media_forbidden' => 'You cannot make this change.',
             'media_not_found' => 'File not found.',
             'media_in_use' => 'Remove this file from all pages before deleting it.',
             'revision_conflict' => 'The file changed. Reload it before saving.',
             'media_unavailable' => 'The media library is unavailable.',
+            'media_invalid_alt' => 'Enter valid alternative text for an image.',
+            'media_invalid_search' => 'Enter a search term up to 255 bytes.',
+            'media_invalid_size' => 'Choose a file up to 2 MiB.',
+            'media_unsupported_type' => 'Choose a JPEG, PNG, WebP, PDF or plain text file.',
             default => 'Check the file or metadata.',
         };
+        $payload = ['code' => $code, 'message' => $message];
+        if ($error->status === 422) {
+            $field = match ($code) {
+                'media_invalid_alt' => 'alt',
+                'media_invalid_search' => 'q',
+                default => 'file',
+            };
+            $payload['errors'] = [$field => [$message]];
+        }
 
-        return Response::json(['code' => $error->getMessage(), 'message' => $message], $error->status, MediaLibrary::NO_STORE);
+        return Response::json($payload, $error->status, MediaLibrary::NO_STORE);
     }
 }

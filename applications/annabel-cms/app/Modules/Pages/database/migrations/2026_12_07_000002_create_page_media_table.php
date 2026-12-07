@@ -7,7 +7,7 @@ return new class () extends Migration {
     public function up(): void
     {
         schema()->create('page_media', function (Blueprint $table): void {
-            $table->bigInteger('page_id')->unsigned();
+            $table->integer('page_id')->unsigned();
             $table->string('media_id', 32);
             $table->primary(['page_id', 'media_id']);
             $table->index('media_id');

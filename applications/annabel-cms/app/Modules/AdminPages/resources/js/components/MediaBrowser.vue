@@ -4,6 +4,7 @@ import { CmAlert, CmButton, CmInput } from '@codemonster-ru/ui-vue';
 import { formatInstant, formatNumber, t } from '../../../../../resources/js/i18n.js';
 import AppField from '../../../../../resources/js/components/AppField.vue';
 import { useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
+import { firstError, focusFormError } from '../../../../Admin/resources/js/support/errors.js';
 
 defineProps({
   details: Boolean,
@@ -18,6 +19,8 @@ const total = ref(0);
 const perPage = ref(1);
 const loading = ref(true);
 const error = ref('');
+const queryError = ref('');
+const searchFields = ref(null);
 const pages = computed(() => Math.max(1, Math.ceil(total.value / perPage.value)));
 const beginRead = useLatestAdminRead();
 const image = (item) => item.mime.startsWith('image/');
@@ -27,11 +30,18 @@ async function load(target = page.value) {
   const read = beginRead();
   loading.value = true;
   error.value = '';
+  queryError.value = '';
   try {
     const parameters = new URLSearchParams({ q: query.value, page: String(target) });
     const response = await read.request(`/admin/media/data?${parameters}`);
     if (!read.current()) return;
-    if (!response.ok) throw new Error(response.payload.message || t('media.load_error'));
+    if (!response.ok) {
+      if (response.status === 422) {
+        queryError.value = firstError(response.payload.errors, 'q');
+        if (queryError.value) return;
+      }
+      throw new Error(response.payload.message || t('media.load_error'));
+    }
     const data = response.payload;
     if (!Array.isArray(data.items) || !data.items.every((item) => item && /^[0-9a-f]{32}$/.test(item.id)
       && typeof item.mime === 'string' && item.previewUrl === `/admin/media/${item.id}/preview`)
@@ -47,7 +57,10 @@ async function load(target = page.value) {
   } catch (exception) {
     if (read.current()) error.value = exception instanceof Error ? exception.message : t('media.load_error');
   } finally {
-    if (read.current()) loading.value = false;
+    if (read.current()) {
+      loading.value = false;
+      if (queryError.value) void focusFormError(searchFields.value);
+    }
   }
 }
 
@@ -67,10 +80,11 @@ onMounted(() => load());
 
 <template>
   <div class="media-browser">
-    <div class="media-browser__search">
-      <AppField :label="t('media.search')">
-        <template #default="{ controlId }">
+    <div ref="searchFields" class="media-browser__search">
+      <AppField :label="t('media.search')" :error="queryError">
+        <template #default="{ controlId, describedBy, invalid }">
           <CmInput :id="controlId" v-model="search" type="search" maxlength="120" :disabled="disabled"
+            :aria-describedby="describedBy" :invalid="invalid" @update:model-value="queryError = ''"
             @keydown.enter.prevent="!disabled && searchFiles()" />
         </template>
       </AppField>
@@ -82,7 +96,7 @@ onMounted(() => load());
     </CmAlert>
     <div :aria-busy="loading || undefined">
       <p v-if="loading" role="status">{{ t('ui.loading_2') }}</p>
-      <template v-else-if="!error">
+      <template v-else-if="!error && !queryError">
         <p v-if="items.length === 0" role="status">{{ t(query ? 'media.no_matches' : 'media.empty') }}</p>
         <ul v-else role="list" class="media-browser__files" :aria-label="t('media.library')">
           <li v-for="item in items" :key="item.id" class="media-browser__file">
@@ -107,7 +121,7 @@ onMounted(() => load());
         </ul>
       </template>
     </div>
-    <nav v-if="pages > 1 && !error" class="media-browser__pagination" :aria-label="t('ui.table_pagination')">
+    <nav v-if="pages > 1 && !error && !queryError" class="media-browser__pagination" :aria-label="t('ui.table_pagination')">
       <span aria-live="polite">{{ t('table.page_summary', { page: formatNumber(page), total: formatNumber(pages) }) }}</span>
       <CmButton type="button" size="sm" variant="secondary" :disabled="disabled || loading || page <= 1" @click="load(page - 1)">{{ t('ui.previous') }}</CmButton>
       <CmButton type="button" size="sm" variant="secondary" :disabled="disabled || loading || page >= pages" @click="load(page + 1)">{{ t('ui.next') }}</CmButton>

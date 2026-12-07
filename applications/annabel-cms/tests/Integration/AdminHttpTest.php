@@ -210,6 +210,12 @@ class AdminHttpTest extends TestCase
         self::assertSame(200, $screen->getStatusCode());
         self::assertStringContainsString('/admin/media', (string) $screen->getContent());
 
+        $invalidSearch = $app->handle(new Request('GET', '/admin/media/data', ['q' => str_repeat('x', 256)]));
+        self::assertSame(422, $invalidSearch->getStatusCode());
+        $error = json_decode((string) $invalidSearch->getContent(), true);
+        self::assertSame('media_invalid_search', $error['code']);
+        self::assertSame([$error['message']], $error['errors']['q']);
+
         $token = $app->make(CsrfTokenManager::class)->token();
         $denied = $app->handle(new Request('POST', '/admin/media/upload', [], ['_token' => $token], ['Accept' => 'application/json']));
         self::assertSame(403, $denied->getStatusCode());

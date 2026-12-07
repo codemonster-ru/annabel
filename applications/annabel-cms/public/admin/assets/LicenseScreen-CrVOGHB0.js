@@ -1,1 +1,0 @@
-import{V as e,Y as t}from"./admin-BkXlipFG.js";import{t as n}from"./DistributionInventory-CLWNECxg.js";var r={__name:`LicenseScreen`,setup(r){return(r,i)=>(t(),e(n,{scope:`licenses`}))}};export{r as default};

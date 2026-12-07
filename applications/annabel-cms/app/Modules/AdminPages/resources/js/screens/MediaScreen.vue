@@ -6,12 +6,15 @@ import { t } from '../../../../../resources/js/i18n.js';
 import AppField from '../../../../../resources/js/components/AppField.vue';
 import AppConfirmDialog from '../../../../Admin/resources/js/components/AppConfirmDialog.vue';
 import { requestAdmin } from '../../../../Admin/resources/js/support/adminApi.js';
+import { firstError, focusFormError } from '../../../../Admin/resources/js/support/errors.js';
 import MediaBrowser from '../components/MediaBrowser.vue';
 
 const props = defineProps({ user: { type: Object, default: null } });
 const can = (permission) => props.user?.roles?.includes('admin') || props.user?.permissions?.includes(permission);
 const browser = ref(null);
 const screen = ref(null);
+const uploadForm = ref(null);
+const metadataForm = ref(null);
 const file = shallowRef(null);
 const uploadAlt = ref('');
 const editAlt = ref('');
@@ -20,9 +23,11 @@ const deleting = ref(null);
 const csrfToken = ref(boot.csrfToken || '');
 const busy = ref(false);
 const error = ref('');
+const fieldErrors = ref({});
 const notice = ref('');
 let actionTrigger;
 const fileIsImage = computed(() => /\.(?:png|jpe?g|webp)$/i.test(file.value?.name || ''));
+const uploadFieldErrors = computed(() => editing.value || deleting.value ? {} : fieldErrors.value);
 const errors = {
   media_in_use: 'media.in_use',
   media_invalid_alt: 'media.invalid_alt',
@@ -34,10 +39,19 @@ const errors = {
   revision_conflict: 'media.revision_conflict',
 };
 
+function clearErrors() {
+  error.value = '';
+  fieldErrors.value = {};
+}
+
+function clearAltError() {
+  delete fieldErrors.value.alt;
+}
+
 function fileChanged(event) {
   file.value = event.target.files?.[0] ?? null;
   uploadAlt.value = '';
-  error.value = '';
+  clearErrors();
   notice.value = '';
 }
 
@@ -45,21 +59,21 @@ function chooseEdit(item, event) {
   actionTrigger = event.currentTarget;
   editing.value = item;
   editAlt.value = item.alt;
-  error.value = '';
+  clearErrors();
   notice.value = '';
 }
 
 function chooseDelete(item, event) {
   actionTrigger = event.currentTarget;
   deleting.value = item;
-  error.value = '';
+  clearErrors();
   notice.value = '';
 }
 
 function closeDialog(kind, focus = true) {
   const target = kind === 'edit' ? editing : deleting;
   target.value = null;
-  error.value = '';
+  clearErrors();
   if (focus) restoreFocus();
 }
 
@@ -68,10 +82,10 @@ function restoreFocus() {
   void nextTick(() => (id && document.getElementById(id) || screen.value)?.focus());
 }
 
-async function submit(path, body, done) {
+async function submit(path, body, done, form = null) {
   if (busy.value) return;
   busy.value = true;
-  error.value = '';
+  clearErrors();
   notice.value = '';
   body.set('_token', csrfToken.value);
   const returnToFile = Boolean(editing.value || deleting.value);
@@ -80,8 +94,16 @@ async function submit(path, body, done) {
   try {
     const response = await requestAdmin(path, { method: 'POST', body });
     if (!response.ok) {
+      if (form && response.status === 422) {
+        fieldErrors.value = response.payload.errors ?? {};
+        if (firstError(fieldErrors, 'alt') || (form === uploadForm.value && firstError(fieldErrors, 'file'))) return;
+      }
+      if (form && form === uploadForm.value && response.status === 413) {
+        fieldErrors.value = { file: [t('media.invalid_size')] };
+        return;
+      }
       if (response.code === 'revision_conflict' || response.status === 404) await browser.value.load();
-      const key = errors[response.code] ?? (response.status === 413 ? 'media.invalid_size' : null);
+      const key = errors[response.code];
       throw new Error(key ? t(key) : response.payload.message || t('media.action_failed'));
     }
 
@@ -91,18 +113,22 @@ async function submit(path, body, done) {
     error.value = exception instanceof Error ? exception.message : t('media.action_failed');
   } finally {
     busy.value = false;
+    if (!saved && form) void focusFormError(form);
     if (saved && returnToFile) restoreFocus();
   }
 }
 
 function upload(event) {
   if (!file.value || !can('media.upload')) return;
+  const form = event.currentTarget;
   if (file.value.size > 2 * 1024 * 1024) {
-    error.value = t('media.invalid_size');
+    clearErrors();
+    notice.value = '';
+    fieldErrors.value = { file: [t('media.invalid_size')] };
+    void focusFormError(form);
     return;
   }
 
-  const form = event.currentTarget;
   const body = new FormData();
   body.set('file', file.value);
   if (fileIsImage.value) body.set('alt', uploadAlt.value);
@@ -112,7 +138,7 @@ function upload(event) {
     uploadAlt.value = '';
     notice.value = t('media.uploaded');
     await browser.value.resetSearch();
-  });
+  }, form);
 }
 
 function saveMetadata() {
@@ -125,7 +151,7 @@ function saveMetadata() {
     closeDialog('edit', false);
     notice.value = t('media.saved');
     await browser.value.load();
-  });
+  }, metadataForm.value);
 }
 
 function removeFile() {
@@ -145,20 +171,22 @@ function removeFile() {
   <div ref="screen" class="media-screen" tabindex="-1">
     <CmAlert v-if="notice" tone="success" role="status">{{ notice }}</CmAlert>
     <CmCard v-if="can('media.upload')">
-      <form class="media-screen__form" @submit.prevent="upload">
+      <form ref="uploadForm" class="media-screen__form" @submit.prevent="upload">
         <h2>{{ t('media.upload') }}</h2>
-        <AppField :label="t('media.file')" :description="t('media.allowed_files')" required>
-          <template #default="{ controlId, describedBy }">
-            <input :id="controlId" type="file" required :disabled="busy" :aria-describedby="describedBy"
+        <AppField :label="t('media.file')" :description="t('media.allowed_files')"
+          :error="firstError(uploadFieldErrors, 'file')" required>
+          <template #default="{ controlId, describedBy, invalid }">
+            <input :id="controlId" type="file" required :disabled="busy" :aria-describedby="describedBy" :aria-invalid="invalid"
               accept=".jpg,.jpeg,.png,.webp,.pdf,.txt" @change="fileChanged">
           </template>
         </AppField>
-        <AppField v-if="fileIsImage" :label="t('media.alt')" :description="t('media.alt_hint')">
-          <template #default="{ controlId, describedBy }">
-            <CmInput :id="controlId" v-model="uploadAlt" maxlength="255" :aria-describedby="describedBy" :disabled="busy" />
+        <AppField v-if="fileIsImage" :label="t('media.alt')" :description="t('media.alt_hint')" :error="firstError(uploadFieldErrors, 'alt')">
+          <template #default="{ controlId, describedBy, invalid }">
+            <CmInput :id="controlId" v-model="uploadAlt" maxlength="255" :aria-describedby="describedBy" :invalid="invalid"
+              :disabled="busy" @update:model-value="clearAltError" />
           </template>
         </AppField>
-        <p v-if="error && !editing && !deleting" class="media-screen__error" role="alert">{{ error }}</p>
+        <p v-if="error && !editing && !deleting" class="media-screen__error" role="alert" tabindex="-1">{{ error }}</p>
         <CmButton type="submit" :loading="busy && !editing && !deleting" :disabled="busy || !file">{{ t('media.upload_submit') }}</CmButton>
       </form>
     </CmCard>
@@ -182,13 +210,14 @@ function removeFile() {
 
     <CmDialog id="media-edit-alt-dialog" :open="Boolean(editing)" :title="t('media.edit_alt')" :description="editing?.name || ''"
       :close-label="t('ui.close')" :dismissible="!busy" @update:open="!$event && !busy && closeDialog('edit')">
-      <form v-if="editing" class="media-screen__form" @submit.prevent="saveMetadata">
-        <AppField :label="t('media.alt')" :description="t('media.alt_hint')">
-          <template #default="{ controlId, describedBy }">
-            <CmInput :id="controlId" v-model="editAlt" maxlength="255" :aria-describedby="describedBy" :disabled="busy" />
+      <form v-if="editing" ref="metadataForm" class="media-screen__form" @submit.prevent="saveMetadata">
+        <AppField :label="t('media.alt')" :description="t('media.alt_hint')" :error="firstError(fieldErrors, 'alt')">
+          <template #default="{ controlId, describedBy, invalid }">
+            <CmInput :id="controlId" v-model="editAlt" maxlength="255" :aria-describedby="describedBy" :invalid="invalid"
+              :disabled="busy" @update:model-value="clearAltError" />
           </template>
         </AppField>
-        <p v-if="error" class="media-screen__error" role="alert">{{ error }}</p>
+        <p v-if="error" class="media-screen__error" role="alert" tabindex="-1">{{ error }}</p>
         <div class="media-screen__actions">
           <CmButton type="button" variant="secondary" :disabled="busy" @click="closeDialog('edit')">{{ t('ui.cancel') }}</CmButton>
           <CmButton type="submit" :loading="busy" :disabled="busy || editAlt === editing.alt">{{ t('media.save') }}</CmButton>

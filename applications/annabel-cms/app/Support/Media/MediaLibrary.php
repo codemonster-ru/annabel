@@ -22,7 +22,7 @@ final readonly class MediaLibrary
     /** @return array{items: list<array<string, mixed>>, total: int, page: int, perPage: int} */
     public function browse(string $search, int $page, bool $images): array
     {
-        $perPage = 20;
+        $perPage = 25;
         $query = db()->table('media_files');
         if ($search !== '') {
             $query->where('name', 'like', '%' . $search . '%');

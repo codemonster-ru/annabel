@@ -8,12 +8,15 @@ const props = defineProps({
   label: { type: String, default: '' },
   error: { type: String, default: '' },
   disabled: Boolean,
+  images: Boolean,
 });
 const value = defineModel({ type: String, required: true });
 const open = ref(false);
 const selected = ref(null);
 const fieldId = `media-picker-${useId().replaceAll(':', '')}`;
 const fieldLabel = computed(() => props.label || t('media.file'));
+const chooseLabel = computed(() => t(props.images ? 'publication.choose_image' : 'media.choose_file'));
+const changeLabel = computed(() => t(props.images ? 'publication.change_image' : 'media.change_file'));
 const selectedName = computed(() => selected.value?.id === value.value ? selected.value.name : '');
 
 function close() {
@@ -37,11 +40,11 @@ function choose(item) {
     <CmButton :id="fieldId" type="button" variant="secondary" :disabled="disabled"
       :aria-describedby="`${fieldId}-label ${error ? `${fieldId}-error` : value ? `${fieldId}-selected` : ''}`.trim()"
       :aria-invalid="error ? true : undefined" aria-haspopup="dialog" @click="open = true">
-      {{ t(value ? 'media.change_file' : 'media.choose_file') }}
+      {{ value ? changeLabel : chooseLabel }}
     </CmButton>
-    <CmDialog :id="`${fieldId}-dialog`" :open="open" :title="t('media.choose_file')" :close-label="t('ui.close')"
+    <CmDialog :id="`${fieldId}-dialog`" :open="open" :title="chooseLabel" :close-label="t('ui.close')"
       @update:open="$event ? open = true : close()">
-      <MediaBrowser v-if="open" :disabled="disabled">
+      <MediaBrowser v-if="open" :disabled="disabled" :images="images">
         <template #actions="{ item }">
           <span v-if="item.id === value">{{ t('media.selected') }}</span>
           <CmButton v-else type="button" size="sm" variant="secondary" :disabled="disabled"

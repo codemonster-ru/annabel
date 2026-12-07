@@ -4,25 +4,40 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Tests\Unit\Support\Components;
 
+use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
+use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Core\ModuleManifest;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Modules\Pages\Controllers\PageController;
+use Codemonster\Cms\Modules\Pages\Models\Page;
 use Codemonster\Cms\Support\Assets\AssetCatalogue;
+use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\Assets\AssetScope;
 use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentFailure;
 use Codemonster\Cms\Support\Components\ComponentLocator;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
+use Codemonster\Cms\Support\Components\ComponentRenderer;
 use Codemonster\Cms\Support\Components\ComponentSchema;
 use Codemonster\Cms\Support\Components\ComponentTransport;
 use Codemonster\Cms\Support\Components\ContentPreview;
 use Codemonster\Cms\Support\Components\RichText;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Media\MediaLibrary;
+use Codemonster\Cms\Support\Publications\PublishedPublications;
+use Codemonster\Cms\Support\Themes\ThemeArtifact;
+use Codemonster\Cms\Support\Themes\ThemeMetadata;
+use Codemonster\Cms\Support\Themes\ThemeState;
 use Codemonster\Cms\Tests\Support\IndependentParticipation;
+use Codemonster\Database\DatabaseManager;
+use Codemonster\Env\Env;
+use Codemonster\Http\Request;
 use Codemonster\Razor\Components\RenderedHtml;
 use FilesystemIterator;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -110,16 +125,18 @@ final class ComponentContractsTest extends TestCase
             fn (ModuleOperationLock $lock): string => ComponentRegistry::prepare($this->temporary, $catalogue, '1.1.0', [$ownerDigest => $owner], $lock));
     }
 
-    public function testRegistryIncludesMediaAndExactOptionalComponent(): void
+    public function testRegistryIncludesMediaFeedAndExactOptionalComponent(): void
     {
         $definition = $this->registry->get('example/faq');
         self::assertSame(['core/pages:components', 'core/pages:disclosure'], $definition->requirements);
-        self::assertCount(10, $this->registry->editor('ru'));
-        self::assertSame('Частые вопросы', $this->registry->editor('ru')[9]['name']);
-        self::assertSame('Медиафайл', $this->registry->editor('ru')[6]['name']);
+        $names = array_column($this->registry->editor('ru'), 'name', 'id');
+        self::assertCount(11, $names);
+        self::assertSame('Частые вопросы', $names['example/faq']);
+        self::assertSame('Медиафайл', $names['annabel/media']);
+        self::assertSame('Лента публикаций', $names['annabel/publications-feed']);
 
         $disabled = ComponentRegistry::load($this->temporary, $this->generation, $this->registryHash, []);
-        self::assertCount(9, $disabled->editor('en'));
+        self::assertCount(10, $disabled->editor('en'));
         $this->expectExceptionMessage('component_definition_unavailable');
         $disabled->get('example/faq');
     }
@@ -133,6 +150,150 @@ final class ComponentContractsTest extends TestCase
         $projection = ComponentDocument::projection($document, $this->registry);
         self::assertStringContainsString('Home' . "\n" . '/', $projection);
         self::assertStringContainsString('Read more' . "\n" . '/pages/docs', $projection);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testPublicationFeedUsesAnEscapedUiCardAndRestrictsPreview(): void
+    {
+        /** @var Application $app */
+        $app = require dirname(__DIR__, 4) . '/bootstrap/app.php';
+        $renderer = $app->make(ComponentRenderer::class);
+        $document = ComponentDocument::validate($this->document(PublishedPublications::FEED, []), $this->registry);
+        $rubric = ['name' => 'Latest <news>', 'url' => '/pages/blog/rubrics/latest'];
+        $listing = [
+            'allUrl' => '/pages/blog', 'canonicalPath' => '/pages/blog/rubrics/latest',
+            'rubric' => $rubric, 'rubrics' => [$rubric], 'page' => 1,
+            'previous' => null, 'next' => '/pages/blog/rubrics/latest?page=2',
+            'cards' => [[
+                'title' => 'News <test>', 'url' => '/pages/news-test', 'kind' => 'news',
+                'author' => 'Author & editor', 'excerpt' => '<Summary>', 'date' => '2000-02-01',
+                'cover' => ['url' => '/media/' . str_repeat('a', 32), 'alt' => 'A <cover>', 'width' => 80, 'height' => 40],
+                'rubrics' => [$rubric],
+            ]],
+        ];
+
+        $html = $renderer->render($document, $this->registry, 'en', null, publications: $listing)->value();
+        self::assertStringContainsString('cm-card', $html);
+        self::assertStringContainsString('href="/pages/news-test">News &lt;test&gt;', $html);
+        self::assertStringContainsString('Author &amp; editor', $html);
+        self::assertStringContainsString('&lt;Summary&gt;', $html);
+        self::assertStringContainsString('alt="A &lt;cover&gt;"', $html);
+        self::assertStringContainsString('href="/pages/blog/rubrics/latest" aria-current="true">Latest &lt;news&gt;', $html);
+        self::assertStringContainsString('rel="next" href="/pages/blog/rubrics/latest?page=2"', $html);
+        self::assertStringNotContainsString('<cm-card>', $html);
+
+        $preview = $renderer->render($document, $this->registry, 'en', null, 'content-preview', publications: $listing)->value();
+        self::assertSame('<p>Published articles and news appear here.</p>', trim($preview));
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testPublicationDetailPreservesThemeContentContractAndProjectionLimit(): void
+    {
+        $modern = $this->renderThemeFixture(ThemeMetadata::SYSTEM, ['content.components-v1']);
+        $legacy = $this->renderThemeFixture('example/legacy', []);
+        $directory = $this->sandbox . '/generations/' . $this->generation;
+        self::assertTrue(mkdir($directory, 0700, true));
+        $themes = AssetRules::encode(['schemaVersion' => 1, 'themes' => [$modern['id'] => $modern, $legacy['id'] => $legacy]]);
+        $records = [
+            $this->asset('core/pages', 'icon', 'core/icon.svg', 'icon'),
+            $this->asset('core/pages', 'components', 'core/components.css'),
+        ];
+        $catalogue = AssetCatalogue::slice($this->generation, AssetScope::Public, $records, hash('sha256', $themes));
+        file_put_contents($directory . '/themes.json', $themes);
+        file_put_contents($directory . '/public.json', AssetRules::encode($catalogue));
+        file_put_contents($directory . '/ready', '');
+        Env::loadString("CMS_ASSET_STORE={$this->sandbox}\nCMS_ASSET_GENERATION={$this->generation}\nCMS_COMPONENT_REGISTRY_SHA256={$this->registryHash}\n");
+
+        $app = new Application($this->temporary);
+        $app->getView()->addNamespace('pages', dirname(__DIR__, 4) . '/app/Modules/Pages/views');
+        $app->getContainer()->instance(ModuleManager::class, new ModuleManager($app));
+        $manager = new DatabaseManager(['default' => 'sqlite', 'connections' => ['sqlite' => ['driver' => 'sqlite', 'database' => ':memory:']]]);
+        $app->getContainer()->instance(DatabaseManager::class, $manager);
+        Page::setConnectionResolver(static fn () => $manager->connection());
+
+        db()->statement('CREATE TABLE site_settings (id INTEGER PRIMARY KEY, site_name TEXT, locale TEXT)');
+        db()->statement('CREATE TABLE pages (id INTEGER PRIMARY KEY, slug TEXT, title TEXT, content TEXT, content_document TEXT, meta_title TEXT, meta_description TEXT, is_active INTEGER, created_at TEXT, activated_at TEXT, active_from TEXT, active_until TEXT)');
+        db()->statement('CREATE TABLE page_publications (page_id INTEGER PRIMARY KEY, kind TEXT, author TEXT, excerpt TEXT, cover_media_id TEXT)');
+        db()->statement('CREATE TABLE theme_selection (id INTEGER PRIMARY KEY, theme_id TEXT, artifact_version TEXT, artifact_digest TEXT, asset_generation TEXT, settings_revision INTEGER, activation_revision INTEGER)');
+        db()->statement('CREATE TABLE theme_setting_revisions (theme_id TEXT, artifact_digest TEXT, revision INTEGER, schema_digest TEXT, settings TEXT, created_at TEXT)');
+        db()->table('site_settings')->insert(['id' => 1, 'site_name' => 'Fixture', 'locale' => 'en']);
+        db()->table('pages')->insert(['id' => 1, 'slug' => 'article', 'title' => 'Article', 'content' => 'Article body', 'is_active' => 1]);
+        db()->table('page_publications')->insert(['page_id' => 1, 'kind' => 'article', 'author' => 'Public byline', 'excerpt' => 'An excerpt']);
+
+        $state = $app->make(ThemeState::class);
+        foreach ([$modern, $legacy] as $theme) {
+            $state->save(db(), $theme, 1, []);
+        }
+        db()->table('theme_selection')->insert(['id' => 1] + $state->selection($modern, $this->generation, 1, 1));
+        $controller = $app->make(PageController::class);
+        $request = new Request('GET', '/pages/article');
+
+        $response = $controller->show($request, 'article');
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('<p data-content="plain-text">Article body</p>', (string) $response->getBody());
+        self::assertStringNotContainsString('Public byline', (string) $response->getBody());
+
+        $document = $this->document('annabel/plain-text', ['text' => 'Article body']);
+        db()->table('pages')->where('id', 1)->update(['content_document' => $document]);
+        $response = $controller->show($request, 'article');
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('annabel-publication-heading', (string) $response->getBody());
+        self::assertStringContainsString('Public byline', (string) $response->getBody());
+        self::assertStringContainsString('Article body', (string) $response->getBody());
+
+        db()->table('theme_selection')->where('id', 1)->update($state->selection($legacy, $this->generation, 1, 2));
+        $response = $controller->show($request, 'article');
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('<p data-content="plain-text">Article body</p>', (string) $response->getBody());
+        self::assertStringNotContainsString('Public byline', (string) $response->getBody());
+
+        db()->table('pages')->where('id', 1)->update(['slug' => 'projection-limit']);
+        ini_set('error_log', $this->sandbox . '/render.log');
+        $response = $controller->show(new Request('GET', '/pages/projection-limit'), 'projection-limit');
+        self::assertSame(500, $response->getStatusCode());
+        self::assertSame('The page could not be rendered.', (string) $response->getBody());
+        self::assertSame('theme_render_failed', $response->getHeaderLine('X-Annabel-Error-Code'));
+    }
+
+    /**
+     * @param list<string> $requires
+     * @return array<string,mixed>
+     */
+    private function renderThemeFixture(string $id, array $requires): array
+    {
+        $system = $id === ThemeMetadata::SYSTEM;
+        $root = $this->temporary . ($system ? '/resources/themes/system' : '/legacy-theme');
+        self::assertTrue(mkdir($root . '/views', 0700, true));
+        file_put_contents($root . '/theme.json', AssetRules::encode([
+            'schemaVersion' => 1, 'id' => $id, 'name' => 'Publication fixture', 'version' => '1.0.0', 'requires' => $requires,
+            'compatibility' => ['cmsThemeApi' => 1, 'uiRazor' => '2.0.0'],
+            'templates' => ['root' => 'views', 'layout' => 'layout.razor.php', 'page' => 'page.razor.php', 'notFound' => 'not-found.razor.php'],
+        ]));
+        file_put_contents($root . '/views/layout.razor.php', "{{ \$assets->head() }}\n@yield('content')");
+        file_put_contents($root . '/views/not-found.razor.php', '<p>Page not found</p>');
+        file_put_contents($root . '/views/page.razor.php', <<<'RAZOR'
+@extends('layout.default')
+@section('content')
+    @if ($page->content->kind === 'components-v1')
+        {{ $page->content->html }}
+    @else
+        <p data-content="plain-text">{{ $page->content->text }}</p>
+        @if ($page->slug === 'projection-limit')
+            {{ str_repeat('x', 1048576) }}
+        @endif
+    @endif
+@endsection
+RAZOR);
+        $definition = ThemeArtifact::prepare($root, $system);
+        if (!$system) {
+            $admitted = $this->temporary . '/theme-artifacts/admitted';
+            self::assertTrue(mkdir($admitted, 0700, true));
+            self::assertTrue(rename($root, $admitted . '/' . $definition['digest']));
+        }
+
+        return $definition;
     }
 
     public function testBuiltInMediaValidatesOpaqueReferenceWithTheExistingSchema(): void
@@ -302,6 +463,6 @@ final class ComponentContractsTest extends TestCase
     {
         return ['id' => $owner . ':' . $name, 'owner' => $owner, 'path' => $path,
             'scope' => 'public', 'version' => '1', 'artifact' => $this->generation, 'sha256' => $this->generation,
-            'mime' => $kind === 'stylesheet' ? 'text/css' : 'text/javascript', 'kind' => $kind, 'requires' => []];
+            'mime' => AssetRules::mime($path), 'kind' => $kind, 'requires' => []];
     }
 }

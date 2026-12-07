@@ -6,6 +6,7 @@ namespace Codemonster\Cms\Support\Components;
 
 use Codemonster\Cms\Support\Assets\AssetCollector;
 use Codemonster\Cms\Support\Media\MediaLibrary;
+use Codemonster\Cms\Support\Publications\PublishedPublications;
 use Codemonster\Cms\Support\RuntimeDirectory;
 use Codemonster\Http\Response;
 use Codemonster\Razor\Components\ComponentRegistry as UiRegistry;
@@ -16,12 +17,14 @@ use Composer\InstalledVersions;
 use stdClass;
 use Throwable;
 
+/** @phpstan-import-type Listing from PublishedPublications */
 final readonly class ComponentRenderer
 {
     public function __construct(private UiRegistry $ui)
     {
     }
 
+    /** @param Listing|null $publications */
     public function render(
         stdClass $document,
         ComponentRegistry $registry,
@@ -29,6 +32,7 @@ final readonly class ComponentRenderer
         ?AssetCollector $collector,
         string $role = 'public',
         int $maxBytes = ComponentDocument::HTML_BYTES,
+        ?array $publications = null,
     ): RenderedHtml {
         $definitions = [];
         foreach ($document->blocks as $block) {
@@ -57,6 +61,9 @@ final readonly class ComponentRenderer
                 $data = $this->data($block, $definition, $locale, $role, $texts, $remaining);
                 if ($block->type === MediaLibrary::COMPONENT) {
                     $data['media'] = $media[$block->data->mediaId ?? ''] ?? null;
+                }
+                if ($block->type === PublishedPublications::FEED) {
+                    $data['listing'] = $publications;
                 }
                 $fragment = $engine->renderBounded(
                     'component.main',

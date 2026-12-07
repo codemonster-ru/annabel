@@ -246,6 +246,43 @@ class AdminHttpTest extends TestCase
         self::assertSame(401, $response->getStatusCode());
     }
 
+    public function testPublicationCategoryManagementAndMetadataWritesHonorTheirOwnGuards(): void
+    {
+        $app = $this->app();
+        $session = new InMemoryUserSession();
+        $app->getContainer()->instance(UserSessionInterface::class, $session);
+        config(['cms.origin' => 'https://cms.example.test']);
+        $session->login(new AuthenticatedUser(
+            2,
+            'editor',
+            'editor@example.test',
+            ['editor'],
+            ['admin.access', 'pages.create'],
+        ));
+        $invalidSearch = $app->handle(new Request('GET', '/admin/publication-categories/data', ['q' => str_repeat('x', 121)]));
+        self::assertSame(422, $invalidSearch->getStatusCode());
+        self::assertArrayHasKey('q', json_decode($invalidSearch->getContent(), true)['errors']);
+
+        $token = $app->make(CsrfTokenManager::class)->token();
+        $headers = ['Accept' => 'application/json', 'Origin' => 'https://other.example.test'];
+        $body = ['_token' => $token, 'publication' => json_encode(['kind' => 'news'], JSON_THROW_ON_ERROR)];
+        $publication = $app->handle(new Request('POST', '/admin/pages/data', [], $body, $headers));
+        self::assertSame(403, $publication->getStatusCode());
+        $headers['Origin'] = 'https://cms.example.test';
+        $category = '/admin/publication-categories/create';
+        self::assertSame(403, $app->handle(new Request('POST', $category, [], ['_token' => $token], $headers))->getStatusCode());
+
+        $session->login(new AuthenticatedUser(
+            2,
+            'editor',
+            'editor@example.test',
+            ['editor'],
+            ['admin.access', 'publications.categories.manage'],
+        ));
+        self::assertSame(419, $app->handle(new Request('POST', $category, [], [], $headers))->getStatusCode());
+        self::assertSame(200, $app->handle(new Request('GET', '/admin/publication-categories'))->getStatusCode());
+    }
+
     public function testAdminCanOpenUserList(): void
     {
         $app = $this->app();

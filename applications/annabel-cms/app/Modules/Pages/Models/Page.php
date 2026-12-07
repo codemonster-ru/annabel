@@ -69,9 +69,9 @@ class Page extends Model
     }
 
     /** @return ModelQuery<static> */
-    public static function published(): ModelQuery
+    public static function published(?string $atUtc = null): ModelQuery
     {
-        $now = gmdate('Y-m-d H:i:s');
+        $now = $atUtc ?? gmdate('Y-m-d H:i:s');
 
         return static::query()
             ->where('pages.is_active', 1)

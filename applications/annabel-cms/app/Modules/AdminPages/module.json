@@ -74,6 +74,13 @@
             "sort_order": 250
         },
         {
+            "code": "publications.categories.manage",
+            "name": "Manage publication categories",
+            "category": "Pages",
+            "sort_order": 260,
+            "delegation": "delegable"
+        },
+        {
             "code": "media.view",
             "name": "View media library",
             "category": "Media",
@@ -111,6 +118,14 @@
                 "href": "/admin/pages",
                 "permission": "pages.view",
                 "order": 300
+            },
+            {
+                "id": "admin.publication-categories",
+                "label": "Publication categories",
+                "icon": "folder",
+                "href": "/admin/publication-categories",
+                "permission": "publications.categories.manage",
+                "order": 305
             },
             {
                 "id": "admin.media",

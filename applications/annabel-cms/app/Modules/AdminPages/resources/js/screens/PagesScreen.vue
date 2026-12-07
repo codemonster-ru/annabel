@@ -1,12 +1,12 @@
 <script setup>
-import { nextTick, shallowRef } from 'vue';
+import { computed, nextTick, onMounted, ref, shallowRef } from 'vue';
 import { boot } from '../../../../../resources/js/boot.js';
 import ComponentEditor from '../components/ComponentEditor.vue';
+import PublicationFields from '../components/PublicationFields.vue';
 import { t } from '../../../../../resources/js/componentI18n.js';
 import { useUnsavedChanges } from '../../../../Admin/resources/js/support/useUnsavedChanges.js';
 import { focusFormError } from '../../../../Admin/resources/js/support/errors.js';
 import { requestAdmin, applyAdminPagination, useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
-import { computed, onMounted, ref, watch } from 'vue';
 import { CmAlert } from '@codemonster-ru/ui-vue';
 import { CmButton } from '@codemonster-ru/ui-vue';
 import { CmCard } from '@codemonster-ru/ui-vue';
@@ -47,7 +47,22 @@ const formTabs = [
   { value: 'seo', label: 'SEO' },
 ];
 
-const emptyPage = () => ({
+const publicationKinds = ['article', 'news'];
+const listKinds = [
+  { value: '', label: t('publication.all_types') },
+  { value: 'page', label: t('ui.pages') },
+  { value: 'publications', label: t('publication.publications') },
+  { value: 'article', label: t('publication.articles') },
+  { value: 'news', label: t('publication.news') },
+];
+const formKinds = [
+  { value: 'page', label: t('publication.page') },
+  { value: 'article', label: t('publication.article') },
+  { value: 'news', label: t('publication.news_item') },
+];
+const isPublication = (kind) => publicationKinds.includes(kind);
+const emptyPublication = (kind = 'page') => ({ kind, excerpt: '', author: '', cover_media_id: '', categories: [] });
+const emptyPage = (kind = 'page') => ({
   id: null,
   created_by: null,
   owner_id: null,
@@ -61,12 +76,16 @@ const emptyPage = () => ({
   sort_order: 1,
   active_from: '',
   active_until: '',
+  publication: emptyPublication(kind),
+  ...(isPublication(kind) ? { content_document: { version: 1, blocks: [] } } : {}),
 });
 
 const pages = ref([]);
 const ownerOptions = ref([]);
-const page = ref(emptyPage());
 const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/admin/pages';
+const requestedKind = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('kind') : '';
+const listKind = ref(listKinds.some(({ value }) => value === requestedKind) ? requestedKind : '');
+const page = ref(emptyPage(currentPath === '/admin/pages/create' && isPublication(requestedKind) ? requestedKind : 'page'));
 const formMode = computed(() => currentPath === '/admin/pages/create' || /^\/admin\/pages\/\d+\/edit$/.test(currentPath));
 const editId = computed(() => currentPath.match(/^\/admin\/pages\/(\d+)\/edit$/)?.[1] || null);
 const csrfToken = ref(boot.csrfToken || '');
@@ -75,6 +94,7 @@ const componentOptionsError = ref('');
 const originalContent = ref('');
 const originallyStructured = ref(false);
 const originallyLive = ref(false);
+const originalPublication = ref(null);
 const previewAvailable = ref(false);
 const previewOpen = ref(false);
 const converting = computed(() => Boolean(editId.value && page.value.content_document && !originallyStructured.value));
@@ -99,6 +119,7 @@ const canUpdatePage = (value) => can('pages.update') || (can('pages.update.own')
 const canDeletePage = (value) => can('pages.delete') || (can('pages.delete.own') && ownsPage(value));
 const canPublishPage = (value) => can('pages.publish') || (can('pages.publish.own') && (value?.id ? ownsPage(value) : true));
 const canAssignOwner = computed(() => editing.value && can('pages.assign_owner') && ownerOptions.value.length > 0);
+const classificationLocked = computed(() => page.value.is_active && !canPublishPage(page.value));
 
 function firstError(field) {
   const messages = errors.value[field];
@@ -110,11 +131,37 @@ function pageFromPayload(value) {
   return {
     ...emptyPage(),
     ...value,
+    publication: {
+      ...emptyPublication(),
+      ...value?.publication,
+      cover_media_id: value?.publication?.cover_media_id || '',
+    },
     stored_active_from: value?.active_from,
     stored_active_until: value?.active_until,
     active_from: toLocalDateTimeValue(value?.active_from),
     active_until: toLocalDateTimeValue(value?.active_until),
   };
+}
+
+function publicationForSave(value) {
+  if (!isPublication(value.kind)) return null;
+  return {
+    kind: value.kind, author: value.author, excerpt: value.excerpt, cover_media_id: value.cover_media_id || null,
+    category_ids: value.categories.map(({ id }) => id).sort((first, second) => first - second),
+  };
+}
+
+function publicationStatus(value) {
+  if (!value.is_active) return 'draft';
+  const now = Date.now();
+  if (Date.parse(value.stored_active_from ?? value.active_from) > now) return 'scheduled';
+  if (Date.parse(value.stored_active_until ?? value.active_until) < now) return 'ended';
+  return 'published';
+}
+
+function publicationDate(value) {
+  const dates = [value.activated_at, value.stored_active_from ?? value.active_from].map(Date.parse).filter(Number.isFinite);
+  return formatDateTime(dates.length ? new Date(Math.max(...dates)).toISOString() : value.created_at);
 }
 
 const draft = useUnsavedChanges(() => page.value, () => formMode.value, () => t('ui.discard_unsaved_changes'));
@@ -131,6 +178,7 @@ async function loadPages() {
     page: String(tablePage.value),
     per_page: String(pageSize.value),
   });
+  if (listKind.value) query.set('kind', listKind.value);
 
   try {
     const response = await read.request(`/admin/pages/data?${query}`);
@@ -155,6 +203,26 @@ async function loadPages() {
   } finally {
     if (read.current()) loading.value = false;
   }
+}
+
+function changeListKind(kind) {
+  listKind.value = kind;
+  tablePage.value = 1;
+  window.history.replaceState(window.history.state, '', pagesLocation());
+  void loadPages();
+}
+
+function changePage(target) {
+  if (tablePage.value === target) return;
+  tablePage.value = target;
+  void loadPages();
+}
+
+function changePageSize(target) {
+  if (pageSize.value === target) return;
+  pageSize.value = target;
+  tablePage.value = 1;
+  void loadPages();
 }
 
 async function saveColumnPreferences(next) {
@@ -194,12 +262,10 @@ async function loadPage() {
     if (!response.ok) throw new Error(payload.message || t('error.unable_to_load_page'));
 
     page.value = pageFromPayload(payload.page);
+    originalPublication.value = publicationForSave(page.value.publication);
     originalContent.value = page.value.content;
     originallyStructured.value = page.value.content_mode === 'components-v1';
-    const now = Date.now();
-    originallyLive.value = page.value.is_active
-      && (!page.value.stored_active_from || Date.parse(page.value.stored_active_from) <= now)
-      && (!page.value.stored_active_until || Date.parse(page.value.stored_active_until) >= now);
+    originallyLive.value = publicationStatus(page.value) === 'published';
     previewOpen.value = false;
     ownerOptions.value = Array.isArray(payload.owner_options) ? payload.owner_options : [];
     csrfToken.value = payload.csrf_token || boot.csrfToken || '';
@@ -242,6 +308,12 @@ function startStructured() {
   componentOptionsError.value = '';
 }
 
+function changeFormKind(kind) {
+  if (classificationLocked.value) return;
+  page.value.publication.kind = kind;
+  if (!editing.value && isPublication(kind) && !page.value.content_document && !page.value.content) startStructured();
+}
+
 async function previewContent() {
   if (!previewAvailable.value || !page.value.content_document || !page.value.title || saving.value) return;
   previewOpen.value = true;
@@ -273,19 +345,27 @@ async function previewContent() {
 
 function editPage(value) {
   if (!canUpdatePage(value)) return;
-  window.location.assign(`/admin/pages/${value.id}/edit`);
+  window.location.assign(pagesLocation('/admin/pages/' + value.id + '/edit'));
 }
 
 function publicPageUrl(value) {
   return value.slug === 'home' ? '/' : `/pages/${value.slug}`;
 }
 
-function newPage() {
-  window.location.assign('/admin/pages/create');
+function canViewPublicPage(value) {
+  return value.publication ? publicationStatus(value) === 'published' : value.is_active;
+}
+
+function pagesLocation(path = '/admin/pages', kind = listKind.value) {
+  return kind ? path + '?' + new URLSearchParams({ kind }) : path;
+}
+
+function newPage(kind = '') {
+  window.location.assign(pagesLocation('/admin/pages/create', kind));
 }
 
 function backToPages() {
-  window.location.assign('/admin/pages');
+  window.location.assign(pagesLocation());
 }
 
 async function savePage() {
@@ -317,6 +397,10 @@ async function savePage() {
   if (canAssignOwner.value) body.append('owner_id', String(page.value.owner_id ?? ''));
 
   const structured = Boolean(page.value.content_document);
+  const publication = publicationForSave(page.value.publication);
+  const publicationChanged = JSON.stringify(publication) !== JSON.stringify(originalPublication.value);
+  if (!structured && publicationChanged) body.append('publication', JSON.stringify(publication));
+  const json = structured ? { ...Object.fromEntries(body), ...(publicationChanged ? { publication } : {}) } : null;
   const collection = structured ? '/admin/pages/structured' : '/admin/pages/data';
   const endpoint = editing.value ? collection + '/' + page.value.id : collection;
 
@@ -324,7 +408,7 @@ async function savePage() {
     const response = await requestAdmin(endpoint, {
       method: 'POST',
       ...(structured
-        ? { body: JSON.stringify(Object.fromEntries(body)), headers: { 'Content-Type': 'application/json' } }
+        ? { body: JSON.stringify(json), headers: { 'Content-Type': 'application/json' } }
         : { body }),
     });
     const payload = response.payload;
@@ -348,13 +432,14 @@ async function savePage() {
     else pages.value[index] = saved;
 
     page.value = saved;
+    originalPublication.value = publicationForSave(saved.publication);
     originallyStructured.value = saved.content_mode === 'components-v1';
-    originallyLive.value ||= saved.is_active;
+    originallyLive.value = publicationStatus(saved) === 'published';
     draft.markSaved();
     success.value = payload.message || t('ui.page_saved_successfully');
 
     if (!editing.value) {
-      window.location.assign('/admin/pages');
+      window.location.assign(pagesLocation('/admin/pages', publication?.kind || (listKind.value === 'page' ? 'page' : '')));
     }
   } catch (exception) {
     error.value = exception instanceof Error ? exception.message : t('error.unable_to_save_page');
@@ -385,7 +470,7 @@ async function deletePage(value = page.value) {
       throw new Error(payload.message || t('error.unable_to_delete_page'));
     }
 
-    window.location.assign('/admin/pages');
+    window.location.assign(pagesLocation());
   } catch (exception) {
     error.value = exception instanceof Error ? exception.message : t('error.unable_to_delete_page');
   } finally {
@@ -400,7 +485,6 @@ function reloadPage() {
   else void loadPages();
 }
 
-watch([tablePage, pageSize], loadPages);
 onMounted(() => {
   if (!formMode.value) {
     void loadPages();
@@ -429,14 +513,17 @@ const dialogTrigger = shallowRef(null);
     />
     <Teleport v-if="formMode" to="#admin-page-actions">
       <CmButton type="submit" form="pages-page-form" :loading="saving" :disabled="loading || deleting || Boolean(page.component_error) || (editing && !page.id)">
-        {{ saving ? t('ui.saving') : t('ui.save_page') }}
+        {{ t(saving ? 'ui.saving' : isPublication(page.publication.kind) ? 'publication.save' : 'ui.save_page') }}
       </CmButton>
       <CmButton variant="secondary" :disabled="saving || deleting" @click="backToPages">
         {{ t('ui.back') }}
       </CmButton>
     </Teleport>
     <Teleport v-else-if="can('pages.create')" to="#admin-page-actions">
-      <CmButton variant="primary" :disabled="loading || saving" @click="newPage">{{ t('ui.new_page') }}</CmButton>
+      <CmButton type="button" variant="secondary" :disabled="loading" @click="newPage()">{{ t('ui.new_page') }}</CmButton>
+      <CmButton type="button" :disabled="loading" @click="newPage(listKind === 'news' ? 'news' : 'article')">
+        {{ t('publication.new') }}
+      </CmButton>
     </Teleport>
 
     <CmAlert v-if="error" tone="danger" :title="t('ui.pages')">
@@ -448,6 +535,13 @@ const dialogTrigger = shallowRef(null);
     </CmAlert>
 
     <div v-if="!formMode" class="pages-screen__list">
+      <CmField class="pages-screen__kind-filter" :label="t('publication.filter')">
+        <template #default="{ controlId }">
+          <select :id="controlId" :value="listKind" class="pages-screen__select" @change="changeListKind($event.target.value)">
+            <option v-for="kind in listKinds" :key="kind.value" :value="kind.value">{{ kind.label }}</option>
+          </select>
+        </template>
+      </CmField>
       <AppDataTable
         :columns="columns"
         :visible-column-keys="visibleColumns"
@@ -460,9 +554,9 @@ const dialogTrigger = shallowRef(null);
         :page="tablePage"
         :page-size="pageSize"
         :total-rows="totalRows"
-        :empty-text="t('ui.no_pages_found')"
-        @update:page="tablePage = $event"
-        @update:page-size="pageSize = $event"
+        :empty-text="t(listKind && listKind !== 'page' ? 'publication.none' : 'ui.no_pages_found')"
+        @update:page="changePage"
+        @update:page-size="changePageSize"
       >
         <template #header-actions>
           <AppDataTableColumnChooser
@@ -474,7 +568,7 @@ const dialogTrigger = shallowRef(null);
           />
         </template>
         <template #cell-actions="{ row }">
-          <AppDropdown :label="t('ui.actions')" v-if="canUpdatePage(row) || canDeletePage(row) || row.is_active" placement="bottom-start">
+          <AppDropdown :label="t('ui.actions')" v-if="canUpdatePage(row) || canDeletePage(row) || canViewPublicPage(row)" placement="bottom-start">
             <template #trigger>
               <AppIconButton
                 :icon="bars"
@@ -487,7 +581,7 @@ const dialogTrigger = shallowRef(null);
 
               <AppMenuItem v-if="canUpdatePage(row)" :label="t('ui.edit')" :icon="pencil" @select="editPage(row)" />
               <AppMenuItem
-                v-if="row.is_active"
+                v-if="canViewPublicPage(row)"
                 :label="t('ui.view_page')"
                 :icon="externalLink"
                 :href="publicPageUrl(row)"
@@ -499,16 +593,25 @@ const dialogTrigger = shallowRef(null);
           </AppDropdown>
         </template>
         <template #cell-title="{ row }">
-          <a v-if="canUpdatePage(row)" class="pages-screen__title-link" :href="`/admin/pages/${row.id}/edit`">
+          <a v-if="canUpdatePage(row)" class="pages-screen__title-link" :href="pagesLocation('/admin/pages/' + row.id + '/edit')">
             {{ row.title }}
           </a>
           <span v-else>{{ row.title }}</span>
+          <span v-if="row.publication" class="pages-screen__publication-detail">
+            {{ t(row.publication.kind === 'news' ? 'publication.news_item' : 'publication.article') }}
+          </span>
         </template>
         <template #cell-slug="{ value }">
           /pages/{{ value }}
         </template>
-        <template #cell-is_active="{ value }">
-          <span :class="['pages-screen__status', { 'pages-screen__status--active': value }]">
+        <template #cell-is_active="{ row, value }">
+          <template v-if="row.publication">
+            <span :class="['pages-screen__status', { 'pages-screen__status--active': canViewPublicPage(row) }]">
+              {{ t('publication.' + publicationStatus(row)) }}
+            </span>
+            <span v-if="value" class="pages-screen__publication-detail">{{ publicationDate(row) }}</span>
+          </template>
+          <span v-else :class="['pages-screen__status', { 'pages-screen__status--active': value }]">
             {{ value ? t('ui.yes') : t('ui.no') }}
           </span>
         </template>
@@ -529,7 +632,18 @@ const dialogTrigger = shallowRef(null);
           <CmTabs id="page-form-tabs" v-model="activeTab" :items="formTabs" :scroll-controls="false">
             <template #panel="{ activeValue }">
               <AppFormLayout v-if="activeValue === 'general'" mode="responsive" label-width="minmax(14rem, 25%)">
-                <CmField class="pages-screen__active-field" :label="t('ui.published')">
+                <CmField :label="t('publication.type')" :error="firstError('publication.kind') || firstError('publication')">
+                  <template #default="{ controlId, describedBy, invalid }">
+                    <select :id="controlId" :value="page.publication.kind" class="pages-screen__select"
+                      :aria-describedby="describedBy" :aria-invalid="invalid || undefined"
+                      :disabled="loading || saving || classificationLocked" @change="changeFormKind($event.target.value)">
+                      <option v-for="kind in formKinds" :key="kind.value" :value="kind.value">{{ kind.label }}</option>
+                    </select>
+                  </template>
+                </CmField>
+
+                <CmField class="pages-screen__active-field"
+                  :label="t(isPublication(page.publication.kind) ? 'publication.enable' : 'ui.published')">
                   <template #default="{ controlId }">
                     <CmCheckbox :id="controlId" v-model="page.is_active" :disabled="saving || !canPublishPage(page)" />
                   </template>
@@ -561,12 +675,16 @@ const dialogTrigger = shallowRef(null);
                   </template>
                 </CmField>
 
+                <p v-if="editing && page.is_active && isPublication(page.publication.kind)" class="pages-screen__publication-detail">
+                  {{ t('publication.date', { date: publicationDate(page) }) }}
+                </p>
+
                 <CmField v-if="canAssignOwner" :label="t('ui.owner')" :error="firstError('owner_id')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <select
                       :id="controlId"
                       v-model="page.owner_id"
-                      class="pages-screen__owner-select"
+                      class="pages-screen__select"
                       :aria-describedby="describedBy"
                       :aria-invalid="invalid"
                       :disabled="saving"
@@ -595,6 +713,9 @@ const dialogTrigger = shallowRef(null);
                     <AppInput :id="controlId" v-model="page.sort_order" type="number" min="1" max="1000000" :aria-describedby="describedBy" :invalid="invalid" :disabled="saving" />
                   </template>
                 </CmField>
+
+                <PublicationFields v-if="isPublication(page.publication.kind)" v-model="page.publication" :errors="errors"
+                  :disabled="saving" :classification-locked="classificationLocked" :can-view-media="Boolean(can('media.view'))" />
 
                 <CmField v-if="!page.content_document && !page.component_error" :label="t('ui.content')" :error="firstError('content')" required>
                   <template #default="{ controlId, describedBy, invalid }">
@@ -697,7 +818,10 @@ const dialogTrigger = shallowRef(null);
   margin-block-start: 1rem;
 }
 
-.pages-screen__owner-select {
+.pages-screen__list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cm-space-3); min-inline-size: 0; }
+.pages-screen__kind-filter { inline-size: min(100%, 16rem); }
+
+.pages-screen__select {
   width: 100%;
   min-height: var(--cm-control-height-md);
   padding-inline: var(--cm-space-3);
@@ -717,6 +841,8 @@ const dialogTrigger = shallowRef(null);
 .pages-screen__status {
   color: var(--cm-color-text-muted);
 }
+
+.pages-screen__publication-detail { display: block; color: var(--cm-color-text-muted); }
 
 .pages-screen__status--active {
   color: var(--cm-color-status-success-subtle-foreground);

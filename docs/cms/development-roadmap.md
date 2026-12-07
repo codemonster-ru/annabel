@@ -228,6 +228,15 @@ operate through Annabel. Production deployment requires separate authority.
   profile, locale checks where applicable, and the agreed response and asset
   budgets. Deployment and rollback instructions have been exercised.
 
+### Editorial backlog
+
+- **P0.** Reproducible CMS distribution and a supported core upgrade with
+  recovery verified on an isolated copy of the site. Then add the CMS media
+  library, image and file uploads, and image selection from the block editor.
+- **P1.** Automatic feed of published articles and news, categories, dynamic
+  `sitemap.xml`, footer navigation, and a published-page picker for menu items.
+- **P2.** Revision history, drafts for published pages, and extended SEO settings.
+
 ## Commercial release conditions
 
 - [ ] Qualify a traceable production artifact and its published dependency

@@ -181,10 +181,14 @@ additional recovery qualification remain open.
 
 ## 10. Extension Distribution & Licensing
 
-**OPEN.** The CMS and Distribution Server implementation is in the monorepo.
-Development resumed on 2026-12-07 under the approved roadmap.
-[ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2. Formal
-qualification remains open. See the [Stage 10 checkpoint](stage-10-checkpoint.ru.md).
+**PAUSED.** On 2026-12-07 the owner prioritized running codemonster.net on
+Annabel CMS and paused the qualification campaigns, R06 and commercial work.
+The implementation, acceptance matrix and evidence are retained. The owner
+decides when to resume this stage for commercial extension delivery,
+licensing or support for external customers. Before resumption, work in this
+area is limited to specific defects that block safe use of the core CMS.
+[ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2. See the
+[Stage 10 checkpoint](stage-10-checkpoint.ru.md).
 
 - **Dependencies.** Stage 9, Release and Compatibility and Security evidence,
   and the owner's decision on publishers, channels, and commercial terms.
@@ -198,12 +202,24 @@ qualification remains open. See the [Stage 10 checkpoint](stage-10-checkpoint.ru
 
 ## 11. Production Website
 
-**Paused.** Company owns the codemonster.net source and its local editing
-installation. Production deployment and qualification remain open.
+**ACTIVE.** Company owns the codemonster.net source and its local editing
+installation. The priority is a simple company site that the owner can
+operate through Annabel. Production deployment requires separate authority.
 
-- **Dependencies.** Stages 2–5 and the portions of stages 6–9 required by the
-  website's accepted feature set. Stage 10 is required only if that website
-  offers extension distribution or licensing.
+- **Functional dependencies.** Use the accepted CMS capabilities from stages
+  2–9 that the site needs. Pages, the Admin and the first-party theme can run
+  independently of Distribution Server.
+- **Architecture.** Keep the Company site separate from CMS, render with
+  Razor and use trusted release artifacts and the existing operator workflow
+  for independent extensions.
+- **Security.** Keep S1–S6, protected deployment paths, admission and the
+  applicable writer fence, backup and recovery controls in force. Demonstrate
+  them for the site's exact build and target environment.
+- **Commercial dependencies.** Commercial extension delivery and licensing
+  require the applicable Stage 10 qualification and an owner decision.
+- **Roadmap sequence.** The first-party site and subsequent core CMS work can
+  proceed while Stage 10 is paused. Use actual feature and safety dependencies
+  to sequence the work.
 - **Decisions.** Choose site scope, theme, content workflow and locales, ingress
   and storage topology, performance budgets, operation and support ownership,
   and the release and recovery objective.

@@ -65,7 +65,7 @@ final class ParticipationAuthorityTest extends TestCase
         $this->trust = new ProtectedTrustStore($this->area . '/state', $this->area . '/anchor');
         $this->committed = $this->policy(1);
         $this->authority = $this->authorityFor($this->committed);
-        $this->authority->publish($this->committed, 0, $this->lock, $this->trust);
+        $this->authority->provisionInitial($this->committed, $this->lock, $this->trust);
     }
 
     protected function tearDown(): void
@@ -86,6 +86,39 @@ final class ParticipationAuthorityTest extends TestCase
             }
         }
         rmdir($this->area);
+    }
+
+    public function testInitialPublicationResumesItsExactMode(): void
+    {
+        self::assertTrue(unlink($this->area . '/local/mode.json'));
+        $this->authority->provisionInitial($this->committed, $this->lock, $this->trust);
+        self::assertSame($this->committed->bytes, $this->authority->current()->bytes);
+        self::assertSame(1, $this->trust->load()->revision);
+    }
+
+    public function testInitialConfirmationRequiresIndependentlyRetainedPolicy(): void
+    {
+        $file = $this->area . '/independent/' . hash('sha256', $this->committed->bytes) . '.json';
+        self::assertTrue(unlink($file));
+
+        $this->expectException(ModuleBootFailure::class);
+        $this->expectExceptionMessage('participation_unavailable');
+        $this->authority->confirmInitial($this->committed, $this->trust);
+    }
+
+    public function testInitialFenceCannotCloseAgainAfterAuthorizedOpening(): void
+    {
+        $digest = hash('sha256', 'fixture participation proof');
+        $this->lock->bindRecovery(self::OPERATION, $digest, $digest, $digest);
+        $this->lock->writeRestoreRecord(self::OPERATION, 'participation-authorized', ['proof' => $digest]);
+        $this->lock->closeWriters(self::OPERATION);
+        self::assertSame(self::OPERATION, $this->lock->writersClosedFor());
+        $this->lock->reopenWriters(self::OPERATION);
+        self::assertNull($this->lock->writersClosedFor());
+
+        $this->expectException(ModuleBootFailure::class);
+        $this->expectExceptionMessage('extension_writer_fence_conflict');
+        $this->lock->closeWriters(self::OPERATION);
     }
 
     public function testReconcileRestoresOnlyTheMarkerAndRetryCommitsOnce(): void

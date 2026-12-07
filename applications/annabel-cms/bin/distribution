@@ -21,6 +21,8 @@ use Codemonster\Cms\Support\Distribution\Protocol\EnvelopeCodec;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtectedTrustStore;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtocolFoundation;
+use Codemonster\Cms\Support\Lifecycle\InitialParticipation;
+use Codemonster\Cms\Support\Lifecycle\OperationJournal;
 use Codemonster\DateTime\SystemClock;
 use Codemonster\Env\Env;
 
@@ -46,7 +48,9 @@ Usage: distribution COMMAND PROFILE [ARGUMENTS]
   license-deactivate-online PROFILE PRODUCT_ID LICENSE_ID ACTIVATION_ID GENERATION EXPECTED_SERIAL
   download-paid | handoff-paid PROFILE PRODUCT_ID TARGET_REF
   import-paid PROFILE BUNDLE PRODUCT_ID TARGET_REF
-  participation-provision PROFILE
+  participation-plan PROFILE OPERATION_ID
+  participation-provision PROFILE OPERATION_ID PRIVATE_CHECKPOINT PRIVATE_BACKUP
+  participation-finish PROFILE OPERATION_ID PRIVATE_READINESS_RECEIPT [CA]
   participation-publish PROFILE EXPECTED_GENERATION
   participation-requalify PROFILE EXPECTED_GENERATION PREVIOUS_RELEASE_SHA256
   participation-reconcile PROFILE
@@ -60,11 +64,12 @@ if ($arguments === ['--help']) {
 }
 $command = $arguments[0] ?? '';
 $count = match ($command) {
-    'trust-status', 'refresh', 'available', 'candidate-status', 'participation-provision', 'participation-reconcile' => 2,
-    'accept-bundle', 'participation-publish', 'license-online' => 3,
+    'trust-status', 'refresh', 'available', 'candidate-status', 'participation-reconcile' => 2,
+    'accept-bundle', 'participation-plan', 'participation-publish', 'license-online' => 3,
     'trust-provision', 'inspect', 'download', 'handoff', 'download-paid', 'handoff-paid', 'license-import',
     'license-trust-provision', 'license-root-rotate', 'participation-requalify' => 4,
-    'import-free', 'import-paid', 'license-status-import' => 5,
+    'import-free', 'import-paid', 'license-status-import', 'participation-provision' => 5,
+    'participation-finish' => count($arguments) === 5 ? 5 : 4,
     'license-status-online' => 6,
     'license-deactivate-online' => 7,
     'license-request' => count($arguments) === 7 ? 7 : 5,
@@ -171,7 +176,31 @@ try {
         $cmsProfile = ModuleProfile::Management;
         require $root . '/bootstrap/app.php';
 
-        if (str_starts_with($command, 'license-')) {
+        $initial = in_array($command, ['participation-plan', 'participation-provision', 'participation-finish'], true);
+        $closed = $cmsOperationLock?->writersClosedFor();
+        if (!$initial && $cmsOperationLock !== null && (
+            ($closed !== null && $cmsOperationLock->restoreRecord($closed, 'participation-source') !== null)
+            || (app(OperationJournal::class)->active($context->site['id'])['extension_kind'] ?? null) === 'participation'
+        )) {
+            throw new ProtocolError('participation_initial_lifecycle_required');
+        }
+        if ($initial) {
+            $policy = PolicySnapshot::issue($context->site['id'], $context->profile, 1,
+                $context->scope($profile->scope->publisherId, $profile->scope->repositoryId), $settings->aliases, null);
+            $lifecycle = app(InitialParticipation::class);
+            $id = $arguments[2];
+            $policyTrust = new ProtectedTrustStore($settings->state, $settings->anchor);
+            if ($command !== 'participation-finish') {
+                $trust->load();
+            }
+            $result = match ($command) {
+                'participation-plan' => $lifecycle->plan($cmsOperationLock, $context, $profile, $policy, $id),
+                'participation-provision' => $lifecycle->provision($cmsOperationLock, $context, $profile, $policy, $policyTrust,
+                    $id, $arguments[3], $arguments[4]),
+                'participation-finish' => $lifecycle->finish($cmsOperationLock, $context, $profile, $policy, $policyTrust,
+                    $id, $arguments[3], $arguments[4] ?? null),
+            };
+        } elseif (str_starts_with($command, 'license-')) {
             $result = (new LicenseCommands($profile, $context, $clock))->execute($command, array_slice($arguments, 2),
                 $cmsOperationLock ?? throw new ProtocolError('participation_operator_required'));
         } elseif ($command === 'download-paid') {
@@ -180,26 +209,23 @@ try {
         } elseif ($command === 'participation-reconcile') {
             $policy = $context->authority->reconcile($cmsOperationLock, new ProtectedTrustStore($settings->state, $settings->anchor));
             $result = ['policyGeneration' => $policy->body->generation, 'policySha256' => hash('sha256', $policy->bytes)];
-        } elseif (in_array($command, ['participation-provision', 'participation-publish', 'participation-requalify'], true)) {
-            $provision = $command === 'participation-provision';
-            if (!$provision && preg_match('/\A[1-9][0-9]{0,14}\z/D', $arguments[2]) !== 1) {
+        } elseif (in_array($command, ['participation-publish', 'participation-requalify'], true)) {
+            if (preg_match('/\A[1-9][0-9]{0,14}\z/D', $arguments[2]) !== 1) {
                 throw new ProtocolError('participation_generation_invalid');
             }
             $trust->load();
-            $expected = $provision ? 0 : (int) $arguments[2];
-            $current = $provision ? null : $session->current(clockConfirmed: true);
+            $expected = (int) $arguments[2];
+            $current = $session->current(clockConfirmed: true);
             $policy = PolicySnapshot::issue(
                 $context->site['id'], $context->profile, $expected + 1,
                 $context->scope($profile->scope->publisherId, $profile->scope->repositoryId), $settings->aliases, $current,
             );
             $context->authority->publish($policy, $expected, $cmsOperationLock, new ProtectedTrustStore($settings->state, $settings->anchor),
                 $command === 'participation-requalify' ? $arguments[3] : null);
-            if ($current !== null) {
-                try {
-                    $context->authority->adminEvidence()->rememberCatalogue($policy, $current['catalogue']);
-                } catch (RuntimeException | JsonException) {
-                    fwrite(STDERR, "{\"code\":\"distribution_admin_evidence_unavailable\"}\n");
-                }
+            try {
+                $context->authority->adminEvidence()->rememberCatalogue($policy, $current['catalogue']);
+            } catch (RuntimeException | JsonException) {
+                fwrite(STDERR, "{\"code\":\"distribution_admin_evidence_unavailable\"}\n");
             }
             $result = ['policyGeneration' => $policy->body->generation, 'policySha256' => hash('sha256', $policy->bytes)];
         } else {

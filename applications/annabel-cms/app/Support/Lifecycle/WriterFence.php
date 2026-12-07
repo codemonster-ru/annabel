@@ -60,6 +60,9 @@ final class WriterFence
         if ($current !== null) {
             throw new ModuleBootFailure('extension_operation_busy');
         }
+        if ($this->restoreRecord($operationId, 'participation-authorized') !== null) {
+            throw new ModuleBootFailure('extension_writer_fence_conflict');
+        }
         $this->publish('writers', "closed $operationId\n");
     }
 
@@ -247,6 +250,7 @@ final class WriterFence
     {
         if (!DeploymentTransition::validOperationId($id) || !in_array($step, [
             'source', 'incident', 'authorized', 'observed', 'current', 'roll-forward-authorized', 'roll-forward-observed',
+            'participation-source', 'participation-authorized',
         ], true)) {
             throw new ModuleBootFailure('extension_restore_record_invalid');
         }

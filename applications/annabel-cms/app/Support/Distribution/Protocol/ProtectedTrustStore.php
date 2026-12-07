@@ -30,15 +30,78 @@ final readonly class ProtectedTrustStore implements TrustStore
     public function provision(array $state): TrustSnapshot
     {
         return $this->locked(function () use ($state): TrustSnapshot {
-            foreach ([$this->stateDirectory, $this->anchorDirectory] as $directory) {
-                $entries = @scandir($directory);
-                if ($entries === false || array_diff($entries, ['.', '..', 'lock'])) {
-                    throw new ProtocolError('trust_state_already_present');
-                }
+            $this->requireEmpty();
+
+            return $this->publish(1, $state);
+        }, provision: true);
+    }
+
+    /** @internal For initial participation before publishing its independent intent. */
+    public function requireUnprovisioned(): void
+    {
+        $this->locked($this->requireEmpty(...), provision: true);
+    }
+
+    /**
+     * Resume only the revision-one state already fixed by a protected lifecycle intent.
+     * @internal
+     * @param array<string,mixed> $state
+     */
+    public function provisionExact(array $state): TrustSnapshot
+    {
+        return $this->locked(function () use ($state): TrustSnapshot {
+            $bytes = self::encode(['revision' => 1, 'state' => $state]);
+            if (strlen($bytes) > self::MAX_SNAPSHOT) {
+                throw new ProtocolError('trust_state_capacity');
+            }
+            $digest = hash('sha256', $bytes);
+            $pointer = self::encode(['revision' => 1, 'sha256' => $digest]);
+            self::requireExactEntries($this->stateDirectory, [$digest . '.json' => $bytes]);
+            self::requireExactEntries($this->anchorDirectory, ['anchor' => $pointer, 'pending' => $pointer], allowLock: true);
+            $anchor = $this->anchor('anchor');
+            if ($anchor !== null) {
+                return $this->read();
+            }
+            if ($this->anchor('pending') !== null) {
+                // A pending pointer is meaningful only if its exact snapshot is present.
+                $this->snapshot(['revision' => 1, 'sha256' => $digest]);
             }
 
             return $this->publish(1, $state);
         }, provision: true);
+    }
+
+    private function requireEmpty(): void
+    {
+        foreach ([$this->stateDirectory, $this->anchorDirectory] as $directory) {
+            $entries = @scandir($directory);
+            if ($entries === false || array_diff($entries, ['.', '..', 'lock'])) {
+                throw new ProtocolError('trust_state_already_present');
+            }
+        }
+    }
+
+    /** @param non-empty-array<string,string> $expected */
+    private static function requireExactEntries(string $directory, array $expected, bool $allowLock = false): void
+    {
+        $entries = @scandir($directory);
+        if ($entries === false) {
+            throw new ProtocolError('trust_state_unavailable');
+        }
+        foreach (array_diff($entries, $allowLock ? ['.', '..', 'lock'] : ['.', '..']) as $name) {
+            $file = $directory . '/' . $name;
+            $value = $expected[$name] ?? null;
+            if ($value !== null && self::file($file, strlen($value)) === $value) {
+                continue;
+            }
+            if (preg_match('/\A\.pending-[a-f0-9]{32}\z/D', $name) === 1
+                && in_array(self::file($file, self::MAX_SNAPSHOT), $expected, true)
+            ) {
+                continue;
+            }
+
+            throw new ProtocolError('trust_state_recovery_mismatch');
+        }
     }
 
     public function load(): TrustSnapshot

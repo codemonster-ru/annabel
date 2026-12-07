@@ -9,6 +9,24 @@ use ReflectionClass;
 
 final class ProtectedTrustStoreTest extends ProtocolTestCase
 {
+    public function testExactInitialIntentCanResumeItsWrittenSnapshot(): void
+    {
+        $state = ['policyGeneration' => 1, 'policySha256' => hash('sha256', 'fixture policy')];
+        $bytes = json_encode(['revision' => 1, 'state' => $state], JSON_THROW_ON_ERROR);
+        $digest = hash('sha256', $bytes);
+        $this->store->requireUnprovisioned();
+        $file = $this->area . '/state/' . $digest . '.json';
+        self::assertSame(strlen($bytes), file_put_contents($file, $bytes));
+        self::assertTrue(chmod($file, 0600));
+
+        $this->refused('trust_state_already_present', fn () => $this->store->provision($state));
+        $this->refused('trust_state_recovery_mismatch', fn () => $this->store->provisionExact(['policyGeneration' => 2]));
+        $snapshot = $this->store->provisionExact($state);
+        self::assertSame($digest, $snapshot->sha256);
+        self::assertSame($state, $snapshot->state);
+        self::assertSame($digest, $this->store->provisionExact($state)->sha256);
+    }
+
     public function testStateRestoreCannotLowerExistingProtectedAnchor(): void
     {
         $foundation = $this->provision();

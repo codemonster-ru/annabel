@@ -14,8 +14,11 @@ final class RecoveryDatabaseState
      * Compare full logical MySQL state while the operator holds the writer
      * fence. Keep only a digest outside the encrypted backup.
      */
-    public static function fingerprint(PDO $pdo): string
+    public static function fingerprint(PDO $pdo, ?string $participationOperation = null): string
     {
+        if ($participationOperation !== null && !DeploymentTransition::validOperationId($participationOperation)) {
+            throw new ModuleBootFailure('extension_restore_operation_invalid');
+        }
         if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') {
             throw new ModuleBootFailure('extension_restore_database_unsupported');
         }
@@ -53,10 +56,16 @@ final class RecoveryDatabaseState
                 throw new ModuleBootFailure('extension_restore_database_unavailable');
             }
             $schema->closeCursor();
-            hash_update($hash, AssetRules::encode($shape) . "\n");
             $order = implode(', ', array_map(self::identifier(...), $columns));
-            $rows = $pdo->query("SELECT * FROM $name ORDER BY $order");
-            if ($rows === false) {
+            $ownJournal = $participationOperation !== null && $table['TABLE_NAME'] === 'extension_operations';
+            // Only our journal row and its sequence allocation may change while this fence is closed.
+            if ($ownJournal) {
+                $shape[1] = preg_replace('/(\n\) ENGINE=[A-Za-z0-9_]+) AUTO_INCREMENT=[0-9]+(?= |\z)/D', '$1', $shape[1]);
+            }
+            hash_update($hash, AssetRules::encode($shape) . "\n");
+            $rows = $ownJournal ? $pdo->prepare("SELECT * FROM $name WHERE operation_id <> ? ORDER BY $order")
+                : $pdo->query("SELECT * FROM $name ORDER BY $order");
+            if ($rows === false || ($ownJournal && !$rows->execute([$participationOperation]))) {
                 throw new ModuleBootFailure('extension_restore_database_unavailable');
             }
             while (($row = $rows->fetch(PDO::FETCH_NUM)) !== false) {

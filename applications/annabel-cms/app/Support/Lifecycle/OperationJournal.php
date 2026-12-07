@@ -47,8 +47,10 @@ final class OperationJournal
         ?string $recoveryPoint = null,
         ?string $backupReference = null,
     ): void {
+        $participation = $plan->kind === 'participation';
+        $actorPattern = $participation ? '/\Auid:(?:0|[1-9][0-9]{0,8})\z/D' : '/\A[1-9][0-9]{0,19}\z/D';
         if ($plan->blockers !== [] || !preg_match('/\A[a-f0-9]{32}\z/D', $operationId)
-            || !preg_match('/\A[1-9][0-9]{0,19}\z/D', $actor)
+            || !preg_match($actorPattern, $actor)
             || ($recoveryPoint !== null && !AssetRules::validDigest($recoveryPoint))
             || ($backupReference !== null && !AssetRules::validDigest($backupReference))
         ) {
@@ -60,7 +62,7 @@ final class OperationJournal
             'installation_id' => $plan->installation,
             'active_installation_id' => $plan->installation,
             'actor_id' => $actor,
-            'actor_authority' => 'superadministrator',
+            'actor_authority' => $participation ? 'deployment_operator' : 'superadministrator',
             'extension_kind' => $plan->kind,
             'extension_id' => $plan->extension,
             'operation' => $plan->action,

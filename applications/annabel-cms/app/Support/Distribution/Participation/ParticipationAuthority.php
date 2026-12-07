@@ -10,6 +10,7 @@ use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Support\Distribution\Licensing\LicenseProjection;
 use Codemonster\Cms\Support\Distribution\Protocol\BoundedJson;
 use Codemonster\Cms\Support\Distribution\Protocol\EnvelopeCodec;
+use Codemonster\Cms\Support\Distribution\Protocol\ProtectedTrustStore;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\TrustStore;
 use Codemonster\Cms\Support\Distribution\Protocol\Wire;
@@ -89,8 +90,14 @@ final readonly class ParticipationAuthority
     public function requireDownload(stdClass $tuple, string $targetRef, int $now): stdClass
     {
         $policy = $this->current();
-        $target = $policy->target($tuple->extension->kind, $tuple->extension->id, $tuple->extension->version,
-            $tuple->package->treeSha256, $now, $tuple->owner->subtreeSha256 ?? null);
+        $target = $policy->target(
+            $tuple->extension->kind,
+            $tuple->extension->id,
+            $tuple->extension->version,
+            $tuple->package->treeSha256,
+            $now,
+            $tuple->owner->subtreeSha256 ?? null,
+        );
         if ($target === null || $target->access !== 'entitlement' || $target->targetRef !== $targetRef
             || $this->independent->bytes('metadata.json', 1_024) !== $this->metadata($policy->body->scope->freshnessRef)
         ) {
@@ -142,6 +149,74 @@ final readonly class ParticipationAuthority
         return $this->policy($this->independent, $this->record($latest), forRecovery: true);
     }
 
+    /** @internal Begin only from an empty authority under the lifecycle writer fence. */
+    public function requireUnprovisioned(ProtectedTrustStore $trust): void
+    {
+        if ($this->independent->bytes('publication.json', 1_024) !== null
+            || $this->independent->bytes('latest.json', 1_024) !== null
+            || $this->independent->bytes('metadata.json', 1_024) !== null
+            || $this->local->bytes('mode.json', 1_024) !== null
+        ) {
+            throw new ModuleBootFailure('participation_stale');
+        }
+        $trust->requireUnprovisioned();
+    }
+
+    /** @internal The lifecycle journal already commits the exact revision-one intent. */
+    public function provisionInitial(PolicySnapshot $snapshot, ModuleOperationLock $lock, ProtectedTrustStore $trust): void
+    {
+        $this->requireOperatorLock($lock);
+        $lock->requireWritersClosed();
+        $this->checkBinding($snapshot);
+        if ($snapshot->body->generation !== 1 || $snapshot->body->scope->freshnessRef !== null || $snapshot->body->targets !== []) {
+            throw new ModuleBootFailure('participation_stale');
+        }
+        $record = $this->snapshotRecord($snapshot);
+        $bytes = (new EnvelopeCodec())->encode((object) $record);
+        $pending = $this->independent->bytes('publication.json', 1_024);
+        $latest = $this->independent->bytes('latest.json', 1_024);
+        $mode = $this->local->bytes('mode.json', 1_024);
+        if ($pending === null) {
+            $this->requireUnprovisioned($trust);
+            $this->independent->publish('publication.json', $bytes);
+        } elseif ($pending !== $bytes || ($latest !== null && $latest !== $bytes) || ($mode !== null && $mode !== $latest)) {
+            throw new ModuleBootFailure('participation_stale');
+        }
+        if ($latest !== null) {
+            // A visible authority cannot be provisioned again if its committed anchor was lost.
+            $this->requireInitialAnchor($record, $trust);
+            $this->policyWithLocalCopy($record);
+        } else {
+            $this->storeSnapshot($record['policySha256'] . '.json', $snapshot);
+            $trust->provisionExact($record);
+            $this->independent->publish('latest.json', $bytes);
+        }
+        if ($mode === null) {
+            $this->local->publish('mode.json', $bytes);
+        }
+        $this->confirmInitial($snapshot, $trust);
+    }
+
+    /** @internal Verify both the runtime projection and the exact durable initial anchor. */
+    public function confirmInitial(PolicySnapshot $snapshot, ProtectedTrustStore $trust): void
+    {
+        if ($this->current()->bytes !== $snapshot->bytes) {
+            throw new ModuleBootFailure('participation_stale');
+        }
+        $record = $this->snapshotRecord($snapshot);
+        $this->requireInitialAnchor($record, $trust);
+        $this->policyWithLocalCopy($record);
+    }
+
+    /** @param array{format: int, installationId: string, profileId: string, policyGeneration: int, policySha256: string} $record */
+    private function requireInitialAnchor(array $record, ProtectedTrustStore $trust): void
+    {
+        $anchored = $trust->load();
+        if ($anchored->revision !== 1 || $anchored->state !== $record) {
+            throw new ModuleBootFailure('participation_stale');
+        }
+    }
+
     public function publish(
         PolicySnapshot $snapshot,
         int $expectedGeneration,
@@ -156,51 +231,43 @@ final readonly class ParticipationAuthority
         ) {
             throw new ModuleBootFailure('participation_stale');
         }
-        $sha256 = hash('sha256', $snapshot->bytes);
-        $record = [
+        $record = $this->snapshotRecord($snapshot);
+        $bytes = (new EnvelopeCodec())->encode((object) $record);
+        $latest = $this->independent->bytes('latest.json', 1_024);
+        if ($latest === null) {
+            throw new ModuleBootFailure('participation_initial_lifecycle_required');
+        }
+        $current = $previousRelease === null ? $this->current() : $this->precedingDeployment($latest, $previousRelease, $lock);
+        $anchored = $trust->load();
+        if ($this->record($latest) !== $anchored->state || $current->body->generation !== $expectedGeneration) {
+            throw new ModuleBootFailure('participation_stale');
+        }
+        if ($bytes === $latest) {
+            return;
+        }
+        if ($snapshot->body->generation !== $expectedGeneration + 1) {
+            throw new ModuleBootFailure('participation_stale');
+        }
+
+        self::requireContinuity($current, $snapshot);
+        $this->storeSnapshot($record['policySha256'] . '.json', $snapshot);
+        $this->independent->publish('publication.json', $bytes);
+        $trust->advance($anchored, $record);
+
+        $this->independent->publish('latest.json', $bytes);
+        $this->local->publish('mode.json', $bytes);
+    }
+
+    /** @return array{format: int, installationId: string, profileId: string, policyGeneration: int, policySha256: string} */
+    private function snapshotRecord(PolicySnapshot $snapshot): array
+    {
+        return [
             'format' => 1,
             'installationId' => $this->installationId,
             'profileId' => $this->profileId,
             'policyGeneration' => $snapshot->body->generation,
-            'policySha256' => $sha256,
+            'policySha256' => hash('sha256', $snapshot->bytes),
         ];
-        $bytes = (new EnvelopeCodec())->encode((object) $record);
-        $name = $sha256 . '.json';
-        $latest = $this->independent->bytes('latest.json', 1_024);
-        if ($latest === null) {
-            $lock->requireWritersClosed();
-            if ($previousRelease !== null || $expectedGeneration !== 0 || $snapshot->body->generation !== 1
-                || $this->local->bytes('mode.json', 1_024) !== null || $this->independent->bytes('publication.json', 1_024) !== null
-            ) {
-                throw new ModuleBootFailure('participation_stale');
-            }
-
-            // Provision the independent store first. Until mode.json is
-            // published there is no participation authority for new mutations.
-            $this->independent->publish('publication.json', $bytes);
-            $this->storeSnapshot($name, $snapshot);
-            $trust->provision($record);
-        } else {
-            $current = $previousRelease === null ? $this->current() : $this->precedingDeployment($latest, $previousRelease, $lock);
-            $anchored = $trust->load();
-            if ($this->record($latest) !== $anchored->state || $current->body->generation !== $expectedGeneration) {
-                throw new ModuleBootFailure('participation_stale');
-            }
-            if ($bytes === $latest) {
-                return;
-            }
-            if ($snapshot->body->generation !== $expectedGeneration + 1) {
-                throw new ModuleBootFailure('participation_stale');
-            }
-
-            self::requireContinuity($current, $snapshot);
-            $this->storeSnapshot($name, $snapshot);
-            $this->independent->publish('publication.json', $bytes);
-            $trust->advance($anchored, $record);
-        }
-
-        $this->independent->publish('latest.json', $bytes);
-        $this->local->publish('mode.json', $bytes);
     }
 
     private function precedingDeployment(string $latest, string $release, ModuleOperationLock $lock): PolicySnapshot
@@ -216,8 +283,11 @@ final readonly class ParticipationAuthority
             || $qualification->composerLockSha256 !== $this->qualification['composerLockSha256']
             || $qualification->packageLockSha256 !== $this->qualification['packageLockSha256']
             || $qualification->siteProfileId !== $this->profileId
-            || !in_array($qualification->protocolCapabilities,
-                [['ann-007', 'ann-008-free', 'participation-v1'], $this->qualification['protocolCapabilities']], true)
+            || !in_array(
+                $qualification->protocolCapabilities,
+                [['ann-007', 'ann-008-free', 'participation-v1'], $this->qualification['protocolCapabilities']],
+                true,
+            )
         ) {
             throw new ModuleBootFailure('participation_release_mismatch');
         }

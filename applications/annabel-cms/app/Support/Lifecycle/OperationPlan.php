@@ -38,6 +38,8 @@ final class OperationPlan
             'module' => ModuleManifest::validId($extension)
                 && in_array($action, ['install', 'update', 'enable', 'disable', 'uninstall'], true),
             'theme' => ThemeMetadata::id($extension) && $action === 'activate',
+            'participation' => preg_match('/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/D', $extension) === 1
+                && strlen($extension) <= 32 && $action === 'provision' && $source === null && $target === null,
             default => false,
         };
         if (preg_match('/\A[a-f0-9]{32}\z/D', $installation) !== 1

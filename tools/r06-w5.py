@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check W5 resources for fresh Module/Theme publication on the Linux trace profile.
+"""Check W5 resources for fresh Module, Theme and Carrier publication on Linux.
 
 The study directory contains fixtures/<case>/{archive.tar,target.json} and
 runs/<case>-{trace,clean-1,clean-2}/ from the existing isolated W5 runner.
@@ -19,7 +19,7 @@ TREE_CHUNK = 8192
 RESERVATION_BLOCK = 4096
 MIB = 1024 * 1024
 # Retain the useful R06 limits on this controlled one-vCPU profile.
-CLEAN_LIMITS = {'module': (3, 128, 40), 'theme': (8, 192, 144)}
+CLEAN_LIMITS = {'module': (3, 128, 40), 'theme': (8, 192, 144), 'carrier': (3, 128, 40)}
 PHASES = ('intake', 'verifyIntake', 'unpack', 'seal', 'verifyTree', 'publish')
 PATH_CALLS = set("""
     access faccessat faccessat2 open openat openat2 creat stat stat64 lstat lstat64 statx
@@ -54,6 +54,24 @@ CASES = {
     'theme-compact-32', 'theme-compact-64', 'theme-wide-64', 'theme-deep-64',
     'theme-files-64', 'theme-retained',
 }
+G1_PINS = {
+    'module-g1-max': (
+        'bdd3b791f550da6aecaee733e35360ed6285018d5fc039c6922d4721a2c5479d',
+        '5d09dcd9fa352028f3d5fd2d605d073a584d4fe35dfdeeb51f93f45fa889b69a',
+    ),
+    'theme-g1-max': (
+        'eb460d89d78e8bd16e189a9c6f4b839d09a20b61d28d29ea88124302b4b58714',
+        'd42850c9b2d1bf534a2ed706f4332e5bd3726bb7065093d2b0e84d7739050de6',
+    ),
+    'carrier-g1-max': (
+        '4bb79d61dfbf97ab68e86b25201caacb14d3cb90454d565765dfdd823385e52b',
+        '5b4aa67b2f98f782c174120c6e10f2f207518bd049740c0a3e8d5a46cb86f3b4',
+    ),
+    'carrier-component-peak': (
+        'da0bd32ad437560f45aa9643b8fb99b8cdd1bf537fc8a1e776f4522e2b71ad1b',
+        '164f395d69425517ac391c0b663809132e9defe098c40c04b13533f401378d81',
+    ),
+}
 
 
 def require(condition, reason):
@@ -77,9 +95,16 @@ def read_json(archive, path):
     return json.load(archive.extractfile(path))
 
 
-def geometry(path):
+def shape(files, dirs):
+    return {'files': len(files), 'directories': len(dirs),
+            'maxDepth': max(len(p.parts) for p in files.keys() | dirs),
+            'payloadBytes': sum(files.values())}
+
+
+def geometry(path, subtree):
     files = {}
     dirs = set()
+    component = None
     with tarfile.open(path, 'r:') as archive:
         wrapper = archive.getmember('package.json').size
         for member in archive:
@@ -102,6 +127,18 @@ def geometry(path):
             require(not ({'assets', 'localization', 'admin'} & manifest.keys()),
                     f'{path}: distinguish the optional Module validators in a separate case')
             extra = [files[PurePosixPath('module.json')]] * 2
+            if subtree is not None:
+                subfiles = {p.relative_to(subtree): size for p, size in files.items() if subtree in p.parents}
+                subdirs = {p.relative_to(subtree) for p in dirs if subtree in p.parents}
+                component = subfiles, subdirs
+                manifest_path = subtree / 'component.json'
+                manifest = read_json(archive, 'artifact/' + str(manifest_path))
+                # The native component preparation hashes its own inventory.
+                extra.extend(subfiles.values())
+                extra.extend([files[manifest_path]] * 2)
+                extra.extend(subfiles[PurePosixPath(view)] for view in manifest['renderer']['views'].values())
+                extra.extend(subfiles[PurePosixPath(locale)]
+                             for locale in manifest.get('localization', {}).get('catalogues', {}).values())
         else:
             manifest = read_json(archive, 'artifact/theme.json')
             require('previewImage' not in manifest, f'{path}: distinguish preview image reads')
@@ -121,7 +158,7 @@ def geometry(path):
                     extra.extend([size, min(size, 1024)] * 2)
     require(files and all(file.parent in dirs or not file.parent.parts for file in files),
             f'{path}: missing parents or empty tree')
-    return files, dirs, wrapper, extra
+    return files, dirs, wrapper, extra, component
 
 
 def next_phase(phase, call, line):
@@ -193,7 +230,7 @@ def trace(path):
     return phases
 
 
-def limits(files, dirs, sizes, semantic_reads):
+def limits(files, dirs, sizes, semantic_reads, subtree, component):
     a, target, wrapper = sizes
     metadata = target + wrapper
     payload = sum(files.values())
@@ -234,6 +271,14 @@ def limits(files, dirs, sizes, semantic_reads):
     scan += sum(1 + 3 * validation(depth) + handle(depth) + 2 for depth in file_depths)
     domain = 2 * dir_stream + 2 * validation(5)
     domain += sum(2 * validation(depth) + depth + 12 for depth in file_depths + dir_depths)
+    if component is not None:
+        subfiles, subdirs = component
+        root_depth = 5 + len(subtree.parts)
+        subfile_depths = [root_depth + len(path.parts) for path in subfiles]
+        subdir_depths = [root_depth] + [root_depth + len(path.parts) for path in subdirs]
+        # Scoped inventory uses one walker, in addition to the whole carrier.
+        domain += validation(root_depth) + sum(handle(depth) + 4 for depth in subdir_depths) + len(subfiles)
+        domain += sum(2 * validation(depth) + depth + 12 for depth in subfile_depths + subdir_depths)
     # Get a protected path, plus the semantic helper's own path/open checks.
     domain += len(semantic_reads) * (3 * validation(max(file_depths)) + handle(max(file_depths)) + 6)
 
@@ -285,9 +330,23 @@ def assess(folder, label):
     }
     require(target['package']['archiveSha256'] == identity['archiveSha256']
             and target['package']['archiveBytes'] == identity['archiveBytes'], 'fixture pin differs')
-    files, dirs, wrapper, semantic_reads = geometry(archive)
+    subtree = PurePosixPath(target['owner']['subtreePath']) if target['extension']['kind'] == 'component' else None
+    files, dirs, wrapper, semantic_reads, component = geometry(archive, subtree)
+    tree = shape(files, dirs)
+    component_tree = None if component is None else shape(*component) | {
+        'path': str(subtree), 'sha256': target['owner']['subtreeSha256'],
+    }
+    if label in G1_PINS:
+        require((identity['archiveSha256'], identity['targetRef']) == G1_PINS[label], f'{label}: G1 pin differs')
+        entries, payload = (1024, 64 * MIB) if label.startswith('theme') else (512, 16 * MIB)
+        require((len(files) + len(dirs), tree['payloadBytes'], tree['maxDepth']) == (entries, payload, 12),
+                f'{label}: G1 combined input geometry differs')
+    if label == 'carrier-component-peak':
+        require(component is not None and (len(component[0]) + len(component[1]),
+                 component_tree['payloadBytes'], component_tree['maxDepth']) == (125, 2 * MIB, 8),
+                f'{label}: native component peak differs')
     sizes = identity['archiveBytes'], len(target_bytes), wrapper
-    control, transfers, exact = limits(files, dirs, sizes, semantic_reads)
+    control, transfers, exact = limits(files, dirs, sizes, semantic_reads, subtree, component)
     profiles = []
     clean = []
     for mode in ('clean-1', 'clean-2', 'trace'):
@@ -296,6 +355,8 @@ def assess(folder, label):
         require(all(report[k] == v for k, v in identity.items()), f'{run}: extracted receipt differs')
         require((run / 'markers.log').read_text().splitlines() == list(MARKERS), f'{run}: boundary differs')
         profiles.append((run / 'profile.txt').read_text())
+        if label in G1_PINS:
+            require(' - ext4 ' in (run / 'ext4.txt').read_text(), f'{run}: expected ext4 mount evidence')
         if mode != 'trace':
             clean.append(report)
     require(len(set(profiles)) == 1, f'{label}: trace and clean profile differ')
@@ -351,9 +412,8 @@ def assess(folder, label):
         actual = sum(calls[name] for name in names)
         if actual != expected:
             failures.append(f'{sorted(names)}: {actual} instead of {expected}')
-    return identity | {
-        'files': len(files), 'directories': len(dirs), 'maxDepth': max(len(p.parts) for p in files.keys() | dirs),
-        'payloadBytes': sum(files.values()), 'metadataBytes': sizes[1] + sizes[2], 'nativeProfile': profiles[0],
+    return identity | tree | {
+        'metadataBytes': sizes[1] + sizes[2], 'nativeProfile': profiles[0], 'componentSubtree': component_tree,
         'rawQfs': sum(item['rawQfs'] for item in phases.values()), 'phases': phases,
         'clean': clean, 'violations': failures,
         'logicalChargedStagingBytes': reserved,
@@ -366,12 +426,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('study', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--case', action='append', choices=sorted(CASES), help='run an explicit subset for diagnostics')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--case', action='append', choices=sorted(CASES | G1_PINS.keys()),
+                           help='run an explicit subset for diagnostics')
+    selection.add_argument('--g1-maxima', action='store_true', help='check the four combined upper-bound inputs')
     args = parser.parse_args()
-    selected = set(args.case) if args.case else CASES
+    selected = set(args.case or (G1_PINS if args.g1_maxima else CASES))
     results = {label: assess(args.study, label) for label in sorted(selected)}
     with args.output.open('x') as stream:
-        json.dump({'fullStructuralSet': selected == CASES, 'oldOfficialCredit': 0, 'cases': results},
+        json.dump({'fullStructuralSet': selected == CASES, 'fullG1MaximaSet': selected == G1_PINS.keys(),
+                   'oldOfficialCredit': 0, 'cases': results},
                   stream, sort_keys=True, indent=2)
         stream.write('\n')
     for label, result in results.items():

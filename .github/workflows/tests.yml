@@ -157,6 +157,20 @@ jobs:
             matrix:
                 php: [8.2, 8.3, 8.4]
 
+        services:
+            mysql:
+                image: ${{ matrix.php == '8.4' && 'mysql:8.4' || '' }}
+                env:
+                    MYSQL_ROOT_HOST: '%'
+                    MYSQL_ROOT_PASSWORD: annabel-ci
+                ports:
+                    - 127.0.0.1::3306
+                options: >-
+                    --health-cmd="MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql --protocol=TCP -h 127.0.0.1 -u root -e 'SELECT 1'"
+                    --health-interval=5s
+                    --health-timeout=5s
+                    --health-retries=20
+
         steps:
             - name: Checkout code
               uses: actions/checkout@v5
@@ -166,7 +180,7 @@ jobs:
               with:
                   php-version: ${{ matrix.php }}
                   coverage: none
-                  extensions: pdo_sqlite
+                  extensions: ${{ matrix.php == '8.4' && 'pdo_sqlite, pdo_mysql, posix' || 'pdo_sqlite' }}
                   tools: composer:v2
 
             - name: Setup Node.js
@@ -185,7 +199,18 @@ jobs:
               env:
                   # Lifecycle fixtures require a temporary path with protected ancestors.
                   TMPDIR: ${{ runner.temp }}
-              run: composer test:cms
+                  ANNABEL_S1_MYSQL_TEST: ${{ matrix.php == '8.4' && '1' || '0' }}
+                  ANNABEL_S2_MYSQL_TEST: ${{ matrix.php == '8.4' && '1' || '0' }}
+                  ANNABEL_S1_MYSQL_HOST: 127.0.0.1
+                  ANNABEL_S1_MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
+                  ANNABEL_S1_MYSQL_USER: root
+                  ANNABEL_S1_MYSQL_PASSWORD: annabel-ci
+              run: |
+                  if [ "$ANNABEL_S1_MYSQL_TEST" = 1 ]; then
+                      : "${ANNABEL_S1_MYSQL_PORT:?MySQL fixture port is missing}"
+                      php -r 'if (!function_exists("posix_kill")) { throw new RuntimeException("MySQL recovery tests require POSIX process signals"); }'
+                  fi
+                  composer test:cms
 
             - name: Verify Admin and Setup asset graphs
               run: |

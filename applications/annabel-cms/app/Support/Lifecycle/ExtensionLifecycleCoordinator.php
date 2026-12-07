@@ -22,6 +22,7 @@ use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\Assets\AssetScope;
 use Codemonster\Cms\Support\Components\ComponentDocument;
+use Codemonster\Cms\Support\Components\ComponentFailure;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
 use Codemonster\Cms\Support\Components\ComponentRows;
 use Codemonster\Cms\Support\Installation\InstallationState;
@@ -461,7 +462,14 @@ final class ExtensionLifecycleCoordinator
         }
         $assets = app(AssetRuntime::class)->catalogue(AssetScope::Public);
         $componentDigest = env('CMS_COMPONENT_REGISTRY_SHA256');
-        $registry = ComponentRegistry::active($this->modules, $assets->generation);
+        try {
+            $registry = ComponentRegistry::active($this->modules, $assets->generation);
+        } catch (ComponentFailure $error) {
+            throw new HttpException(503, 'The component registry is unavailable.', [
+                'Cache-Control' => 'private, no-store',
+                'X-Annabel-Error-Code' => 'component_registry_unavailable',
+            ], $error);
+        }
         $references = $this->references($registry, $name);
         $schema = null;
         if (!$short && $module !== null) {

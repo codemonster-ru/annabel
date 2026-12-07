@@ -23,8 +23,8 @@ $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
 
 $operation = $argv[1] ?? '';
-if (!in_array($operation, ['digest', 'admit', 'status', 'adopt-legacy'], true)) {
-    fwrite(STDERR, "Usage:\n  php bin/modules digest CANDIDATE_DIRECTORY\n  php bin/modules admit CANDIDATE_DIRECTORY SHA256\n  php bin/modules status\n  php bin/modules adopt-legacy ID SHA256\n");
+if (!in_array($operation, ['digest', 'admit', 'prepare-ownership', 'status', 'adopt-legacy'], true)) {
+    fwrite(STDERR, "Usage:\n  php bin/modules digest CANDIDATE_DIRECTORY\n  php bin/modules admit CANDIDATE_DIRECTORY SHA256\n  php bin/modules prepare-ownership\n  php bin/modules status\n  php bin/modules adopt-legacy ID SHA256\n");
     exit(2);
 }
 
@@ -33,7 +33,7 @@ try {
     if (is_file($root . '/.env')) {
         Env::load($root . '/.env');
     }
-    $mutates = in_array($operation, ['admit', 'adopt-legacy'], true);
+    $mutates = in_array($operation, ['admit', 'prepare-ownership', 'adopt-legacy'], true);
     $cmsOperationLock = new ModuleOperationLock($root, exclusive: $mutates);
     if ($mutates) {
         $cmsOperationLock->requireWritersOpen();
@@ -56,6 +56,12 @@ try {
     if (($cmsInstalledState['phase'] ?? null) !== 'installed' || ($cmsInstalledState['legacy'] ?? false)) {
         throw new ModuleBootFailure('confirmed_installation_required');
     }
+    if ($operation === 'prepare-ownership' && $argc === 2) {
+        $catalog->prepareOwnership($cmsOperationLock);
+        echo "{\"state\":\"prepared\"}\n";
+        exit(0);
+    }
+
     $cmsProfile = ModuleProfile::Management;
     require $root . '/bootstrap/app.php';
     $registry = app(ModuleInstallationRegistry::class);

@@ -202,6 +202,17 @@ final class HolderDirectoryTest extends TestCase
         $directory->rotate($holder, 0, $active, 60);
         self::assertSame($head->sha256, $witness->load()->sha256);
         self::assertSame($credential, $directory->inspect($holder));
+        $terminalRef = (new HolderPrincipal($holder, 1))->expiryRef();
+        $terminalAudit = new DecisionAudit('credential_verifier', 'holder_expire');
+        $terminalAudit->credential($holder, 1);
+        $terminal = new TerminalDecision($terminalRef, $terminalAudit, $clock->timestamp, true);
+        $this->reject('continuity_unavailable', static fn () => $journal->change(
+            'authorization',
+            $terminalRef,
+            null,
+            static fn () => new Publication(terminal: $terminal),
+        ));
+        self::assertSame($head->sha256, $witness->load()->sha256);
         $this->reject('conflict', static fn () => $directory->register($other, $legacy));
         $this->reject('invalid_document_integer', static fn () => $directory->register($other, $recovered, HolderDirectory::MAX_VALIDITY + 1));
         $this->reject('clock_discrepancy', static fn () => (new HolderDirectory($journal, $clock, false))->identify($active));

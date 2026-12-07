@@ -106,12 +106,10 @@ final readonly class Journal
         $audit?->operation($operationId, $requestDigest);
         try {
             [$publication, $witness, $next] = $this->transaction(function () use ($stream, $operationId, $requestDigest, $operation, $audit): array {
-                [$witness, $state, $checkpoint] = $this->confirmed();
-                $before = $this->state($this->codec->encode($state));
+                [$witness, $state, $checkpoint, $confirmedBytes] = $this->confirmed();
                 $publication = $operation($state);
-                $delta = $this->delta($before, $state);
                 $terminal = $publication->terminal;
-                if ($delta->changes === []) {
+                if ($this->codec->encode($state) === $confirmedBytes) {
                     if ($terminal !== null) {
                         throw new ProtocolError('continuity_unavailable');
                     }
@@ -119,6 +117,7 @@ final readonly class Journal
                     return [$publication, $witness, null];
                 }
 
+                $delta = $this->delta($this->state($confirmedBytes), $state);
                 $eventAudit = $terminal?->audit ?? $audit;
                 $decisionTime = $terminal?->decidedAt ?? $this->clock->now()->getTimestamp();
                 $deltaBytes = $this->bounded($this->codec->encode($delta));
@@ -210,7 +209,7 @@ final readonly class Journal
         return $checkpoint['journalSeq'];
     }
 
-    /** @return array{TrustSnapshot,stdClass,stdClass} */
+    /** @return array{TrustSnapshot,stdClass,stdClass,string} */
     private function confirmed(bool $write = true): array
     {
         $row = $this->row($write);
@@ -230,7 +229,7 @@ final readonly class Journal
             }
         }
 
-        return [$witness, $this->state($row['projection']), $point];
+        return [$witness, $this->state($row['projection']), $point, $row['projection']];
     }
 
     private function witnessPoint(TrustSnapshot $witness): stdClass

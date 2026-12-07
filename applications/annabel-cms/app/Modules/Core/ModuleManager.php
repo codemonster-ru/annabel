@@ -32,6 +32,7 @@ class ModuleManager
     private ?\Closure $managementInventory = null;
     /** @var array<string, array{id:string, version:string, digest:string}>|null */
     private ?array $managementAdmissions = null;
+    private ?AdmissionCatalog $managementCatalogue = null;
     private int $planningNanoseconds = 0;
     private int $artifactVerificationNanoseconds = 0;
 
@@ -72,6 +73,7 @@ class ModuleManager
             $entries = $catalog->entries();
             if ($profile === ModuleProfile::Management) {
                 $this->managementAdmissions = $entries;
+                $this->managementCatalogue = $catalog;
                 $this->managementInventory = function () use ($catalog, $entries, $records): void {
                     $this->verifyAdmitted($catalog, $entries);
                     $this->discoverManagementInventory($catalog);
@@ -158,6 +160,30 @@ class ModuleManager
         }
 
         return $this->verified($name, $digest);
+    }
+
+    /**
+     * @internal Distribution read model only. Preview and lifecycle mutations use the full inventory.
+     * @param array<string,true> $owners
+     */
+    public function distributionInventory(array $owners): self
+    {
+        $catalog = $this->managementCatalogue;
+        if ($catalog === null || $this->managementAdmissions === null || $this->operationLock?->hasInstallationFence() !== true) {
+            return $this;
+        }
+        $entries = $catalog->ownership()->scope($this->managementAdmissions, $owners);
+        if ($entries === null) {
+            return $this;
+        }
+
+        $view = clone $this;
+        $view->managementAdmissions = null;
+        $view->managementCatalogue = null;
+        $view->managementInventory = null;
+        $view->verifyAdmitted($catalog, $entries);
+
+        return $view;
     }
 
     /** @return list<ModuleDefinition> */
@@ -299,6 +325,7 @@ class ModuleManager
         }
         // The loader computes initial eligibility using the inventory it just verified.
         $this->managementAdmissions = null;
+        $this->managementCatalogue = null;
         $this->managementInventory = null;
         try {
             $load();

@@ -108,11 +108,14 @@ final readonly class AdminDistributionProjection
                 }
             }
             ksort($products, SORT_STRING);
-            return $this->result($header, $products, $page, fn (string $product): array => [
+            $result = $this->result($header, $products, $page);
+            $result['rows'] = array_map(fn (string $product): array => [
                 'productId' => $product,
                 'binding' => $binding,
                 ...$this->license($licenses, $product),
-            ]);
+            ], $result['rows']);
+
+            return $result;
         }
 
         $records = $access['module'] ? $this->installations->records() : null;
@@ -137,12 +140,14 @@ final readonly class AdminDistributionProjection
                 }
             }
         }
+        $result = $this->result($header, $items, $page);
+        $modules = $records === null ? $this->modules : $this->modulesFor($result['rows'], $records);
         $observedLicenses = [];
         $components = null;
         $componentChecked = false;
 
-        return $this->result($header, $items, $page, function (stdClass $row) use (
-            $base, $context, $policy, $status, $now, $details, $domain, $access, $records, $themeRows, $licenses, $binding,
+        $result['rows'] = array_map(function (stdClass $row) use (
+            $base, $context, $policy, $status, $now, $details, $domain, $access, $records, $themeRows, $licenses, $binding, $modules,
             &$observedLicenses, &$components, &$componentChecked,
         ): array {
             $ref = $row->targetRef;
@@ -156,7 +161,7 @@ final readonly class AdminDistributionProjection
                 $theme = $themeRows[$row->id] ?? null;
                 $admitted = $theme !== null && $theme['digest'] === $row->treeSha256 && $theme['version'] === $version;
             } elseif ($ref !== null && $records !== null) {
-                $candidate = $this->modules->verifiedAdmission($owner, $row->treeSha256);
+                $candidate = $modules->verifiedAdmission($owner, $row->treeSha256);
                 $admitted = $candidate !== null && $candidate->version === $version;
                 if ($carrier !== null) {
                     $installed = null;
@@ -169,7 +174,7 @@ final readonly class AdminDistributionProjection
                                     $base,
                                     (string) env('CMS_ASSET_GENERATION'),
                                     (string) env('CMS_COMPONENT_REGISTRY_SHA256'),
-                                    $this->modules->eligible($records)->modules,
+                                    $modules->eligible($records)->modules,
                                 );
                             } catch (RuntimeException|JsonException) {
                                 // Component enrollment must come from the active registry.
@@ -252,7 +257,38 @@ final readonly class AdminDistributionProjection
                 'operator' => $operator,
                 'action' => $operator !== 'preview' ? null : ($row->kind === 'theme' ? 'activate' : ($currentVersion === null ? 'install' : 'update')),
             ];
-        });
+        }, $result['rows']);
+
+        return $result;
+    }
+
+    /**
+     * @param list<stdClass> $rows
+     * @param array<string,array<string,mixed>> $records
+     */
+    private function modulesFor(array $rows, array $records): ModuleManager
+    {
+        $owners = [];
+        $needsRegistry = false;
+        foreach ($rows as $row) {
+            if ($row->targetRef === null || $row->kind === 'theme') {
+                continue;
+            }
+            $owner = $row->ownerPin->id ?? $row->id;
+            $owners[$owner] = true;
+            if ($row->ownerPin !== null && (($records[$owner]['is_enabled'] ?? false) || $this->modules->isReleaseModule($owner))) {
+                $needsRegistry = true;
+            }
+        }
+        if ($needsRegistry) {
+            foreach ($records as $id => $record) {
+                if ($record['is_enabled'] && !$this->modules->isReleaseModule($id)) {
+                    $owners[$id] = true;
+                }
+            }
+        }
+
+        return $owners === [] ? $this->modules : $this->modules->distributionInventory($owners);
     }
 
     /** @return array<string,mixed> */
@@ -366,20 +402,20 @@ final readonly class AdminDistributionProjection
         return $items;
     }
 
-    /** @template T
+    /**
+     * @template T
      * @param array<string,mixed> $header
      * @param array<array-key,T> $items
-     * @param callable(T):array<string,mixed> $map
-     * @return array<string,mixed>
+     * @return array{projection:array<string,mixed>,page:int,pageSize:int,total:int,rows:list<T>}
      */
-    private function result(array $header, array $items, int $page, callable $map): array
+    private function result(array $header, array $items, int $page): array
     {
         $total = count($items);
         $page = max(1, min($page, (int) ceil($total / self::PAGE_SIZE)));
 
         return [
             'projection' => $header, 'page' => $page, 'pageSize' => self::PAGE_SIZE, 'total' => $total,
-            'rows' => array_values(array_map($map, array_slice($items, ($page - 1) * self::PAGE_SIZE, self::PAGE_SIZE))),
+            'rows' => array_values(array_slice($items, ($page - 1) * self::PAGE_SIZE, self::PAGE_SIZE)),
         ];
     }
 

@@ -1,6 +1,6 @@
 # ANN-009 — Лицензирование расширений Annabel CMS
 
-**Draft 0.2 · 3 декабря 2026 года.** Положения MUST, SHOULD и MAY применяются к wire profile `format:1`. Инженерная приёмка проводится в воспроизводимом изолированном профиле, коммерческий ввод принят как отдельная отложенная задача. [ANN‑008 Draft 0.2](ANN-008-Extension-Distribution-Standard-Draft-0.2.ru.md) · [Решения владельца](stage-10-completion.ru.md#решения-владельца)
+**Draft 0.2 · редакция от 7 декабря 2026 года.** Положения MUST, SHOULD и MAY применяются к wire profile `format:1`. Инженерная приёмка проводится в воспроизводимом изолированном профиле. Коммерческий ввод принят как отдельная отложенная задача. [ANN‑008 Draft 0.2](ANN-008-Extension-Distribution-Standard-Draft-0.2.ru.md) · [Решения владельца](stage-10-completion.ru.md#решения-владельца)
 
 ## 1. Область и разделение полномочий
 
@@ -52,7 +52,7 @@ CMS MUST читать существующий confirmed S2 ID после его
 | `license-status` | `{grantSerial,statusSequence,state,revocationScope}`. State — `active,expired,deactivated,transferred,revoked`. При `revoked` scope `activation` или `license`. Во всех остальных состояниях null. Active связывает exact `grantSerial`, slot и generation. `expired` означает прекращение operational validity и может потребовать renewal. `transferred`, `deactivated` и `revoked/activation` закрывают прежнюю generation. `revoked/license` terminal для всего license ID. |
 | `license-activation-response` | `{requestDigest,nonce,action,grant,status}`. Action `activate,renew,transfer`. `grant` и `status` — exact refs `{sha256,bytes}` к сопровождающим canonical envelopes. Response binding отражает результирующую generation, requestDigest — SHA-256 полной canonical request envelope из §5. |
 
-Proposed reference maxima: licensing root 365 дней, grant 90 дней, status 7 дней, request и activation authorization 24 часа, download grant 15 минут. Issuer response живёт до более раннего из исходных request expiry и 24 ч с момента ответа. Любая выдача привязана к действующему trust и signed expiry. Операционное время выбирается из локального PSR Clock. Max 5 минут future skew не дают активировать grant до начала интервала и не продлевают expiry. Действие оценивается по самому раннему применимому deadline. Профиль допускает перевыпуск при продлении ключа или срока grant без изменения ранее выданного коммерческого окна.
+В reference profile пределы составляют 365 дней для licensing root, 90 дней для grant, семь дней для status, 24 часа для request и activation authorization, 15 минут для download grant. Issuer response живёт до более раннего из исходных request expiry и 24 ч с момента ответа. Любая выдача привязана к действующему trust и signed expiry. Операционное время выбирается из локального PSR Clock. Max 5 минут future skew не дают активировать grant до начала интервала и не продлевают expiry. Действие оценивается по самому раннему применимому deadline. Профиль допускает перевыпуск при продлении ключа или срока grant без изменения ранее выданного коммерческого окна.
 
 ## 5. Подписанный request и offline round-trip
 
@@ -94,6 +94,8 @@ Download bearer MUST покрывать точные product/targetRef/archiveSh
 
 Клиент MUST проверить authority roots, epoch/key/type/scope/signature, protected local floors, trusted clock, installation binding, activation generation, serial и статус. Active decision для нового права требует fresh grant и fresh status того же serial, compatible exact target и applicable прав. Зафиксированное terminal состояние MUST быть доступно для защиты даже после expiry envelope. При приёме нового terminal status проверяются scope, актуальная подпись/expiry и binding независимо от наличия unexpired grant. License-level terminal кодируется для license ID без возможности открыть новую generation. Восстановление прав после окончательного отзыва требует нового лицензионного ID и явного issuer решения.
 
+При `license-status-online` CMS берёт защищённый снимок полномочий в короткой исключительной секции. Чтение credential и HTTPS-запрос выполняются после освобождения module lock. Перед локальным приёмом CMS MUST под новой исключительной блокировкой сверить того же оператора и S2, deployment и fence, состояние lifecycle первого подключения, participation, trust и текущую привязку лицензии. При изменении контекста ответ не обновляет локальные права. Проверка подписи, scope, срока, монотонности и terminal facts выполняется при применении ответа.
+
 Клиент хранит highest root/epoch, generation, grantSerial и statusSequence с hash соответствующей полной оболочки, обработанные terminal facts и independently retained floor. Clock discrepancy, отсутствующий или более старый anchor при restore блокируют дальнейшие новые права. Expiration не стирает prior accepted denial. Обновлённый trust после issuer-key compromise требует reissue проверенных прав. Ни root epoch, ни renewal не сбрасывают terminal.
 
 - **Renewal** увеличивает serial и подтверждает прежнюю binding. Окно обновлений меняется только по отдельному праву holder/issuer. Изменение generation оформляется отдельным activation/transfer.
@@ -126,7 +128,7 @@ Download bearer MUST покрывать точные product/targetRef/archiveSh
 
 До коммерческого ввода применяются C10.01–C10.05. Владелец отдельно утверждает production custody и ротацию, условия holder/support/retention, SLO, восстановление площадки и итоговый коммерческий выпуск. Wire evolution сохраняет known IDs, floors и terminal records, а несовместимые changes получают явный format bump. Статус **Draft 0.2** сохраняется до отдельной нормативной приёмки.
 
-Точные испытанные сценарии референсного Distribution Server приняты владельцем в изолированной области. В связанном синтетическом профиле CMS также проверены подписанная офлайн-активация с привязкой к S2, права по трём действиям, онлайн-продление, перенос и отзыв. Подписанный отзыв закрывал новые права при сохранении проверенного действующего Runtime и данных. Коммерческие критерии C10.01–C10.05 остаются открытыми.
+Владелец принял результаты связанного синтетического профиля с двумя S2, включая конкурентную выдачу одного слота, отдельную деактивацию, сквозные офлайн-продление и перенос и восстановление проекции с независимым witness. Подписанный отзыв закрывал новые права при сохранении проверенного Runtime и данных. C10.01–C10.05 отложены до коммерческого ввода с фактическим статусом NOT TESTED. [Принятые результаты](stage-10-acceptance-matrix.ru.md#дополнительные-инженерные-результаты-7-декабря-2026-года)
 
 Состояние квалификации и область подтверждённых сценариев отражены в [контрольной точке Stage 10](stage-10-checkpoint.ru.md) и [матрице критериев](stage-10-acceptance-matrix.ru.md).
 

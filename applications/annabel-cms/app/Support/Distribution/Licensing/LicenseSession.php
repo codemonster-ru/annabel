@@ -88,11 +88,25 @@ final readonly class LicenseSession
         return $this->project($state, $documents['grant'], $documents['status']);
     }
 
-    /** @return array{activationId:string,activationGeneration:int,grantSerial:int,statusSequence:int,state:string} */
-    public function acceptStatus(string $product, string $license, string $bytes): array
+    /** @return array{trust:string,projection:string} */
+    public function statusCheckpoint(string $product): array
+    {
+        return ['trust' => $this->trust->load()->sha256, 'projection' => $this->projection->publicationMarker($product)];
+    }
+
+    /**
+     * @param array{activationId:string,activationGeneration:int}|null $expectedActivation
+     * @return array{activationId:string,activationGeneration:int,grantSerial:int,statusSequence:int,state:string}
+     */
+    public function acceptStatus(string $product, string $license, string $bytes, ?array $expectedActivation = null): array
     {
         $binding = new LicenseBinding($product, $license, $this->site);
         $status = $this->codec->decode($bytes, DocumentType::Status);
+        if ($expectedActivation !== null && ($status->signed->activationId !== $expectedActivation['activationId']
+            || $status->signed->activationGeneration !== $expectedActivation['activationGeneration'])
+        ) {
+            throw new ProtocolError('license_binding_mismatch');
+        }
         $store = new PublishingTrustStore($this->trust, function () use ($status, $product): void {
             $this->files->remember($status->bytes);
             $this->projection->withhold($product);

@@ -14,6 +14,30 @@ use DateTimeImmutable;
 
 final class AdminLicenseObservationTest extends ProtocolTestCase
 {
+    public function testOnlineStatusMarkerTracksItsPublicationAndIndependentRoot(): void
+    {
+        $projection = $this->view(0);
+        $empty = $projection->publicationMarker(self::PRODUCT);
+        $root = $this->codec->decode($this->root(true), DocumentType::LicensingRoot);
+        $status = $this->statusEnvelope('transferred', null, 90);
+        $floor = $this->start->getTimestamp();
+        $projection->publish($root, null, $status, $floor);
+        $published = $projection->publicationMarker(self::PRODUCT);
+        self::assertNotSame($empty, $published);
+
+        $projection->withhold('codemonster/another-product');
+        self::assertSame($published, $projection->publicationMarker(self::PRODUCT));
+        $projection->withhold(self::PRODUCT);
+        self::assertNotSame($published, $projection->publicationMarker(self::PRODUCT));
+        $projection->publish($root, null, $status, $floor);
+        self::assertSame($published, $projection->publicationMarker(self::PRODUCT));
+
+        $projection->withholdRoot();
+        self::assertNotSame($published, $projection->publicationMarker(self::PRODUCT));
+        $projection->publishRoot($root);
+        self::assertSame($published, $projection->publicationMarker(self::PRODUCT));
+    }
+
     public function testGrantAndStatusExpiryAreDistinguishedWithoutPublishingSensitiveFields(): void
     {
         $root = $this->codec->decode($this->root(true), DocumentType::LicensingRoot);

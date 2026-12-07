@@ -19,10 +19,13 @@ extensions, assets and module render caches. Apply the additive
 3. Record the last committed deployment checkpoint. Drain ingress and stop
    all writers before taking a matched backup of DB, release, config, catalog,
    Setup receipt and private state, asset generation, theme and component pins.
-4. Use Admin Modules with recent superadministrator confirmation. Open
-   `CMS_MODULE_SCHEMA_MAINTENANCE=true` for installation and update. Confirm
-   the proposed exact version and digest. Apply schema before explicit
-   enable. Grant retirement and resumption stay under S1.
+4. Use Admin Modules with recent superadministrator confirmation. For the
+   managed ANN-007 flow, prepare the exact plan while the CMS is open, close
+   the operation's writer fence, and bind the matched backup. Apply schema
+   for that operation before explicit enable. Reserve
+   `CMS_MODULE_SCHEMA_MAINTENANCE=true` for the older S3 maintenance flow.
+   This flag also stops Public runtime while enabled. Grant retirement and
+   resumption stay under S1. [Operations and recovery](extension-lifecycle-recovery.md)
 5. Check the installed version, digest, schema and applicable reference
    inventory, close maintenance, restart FPM with fresh private render
    caches and run readiness before opening ingress.

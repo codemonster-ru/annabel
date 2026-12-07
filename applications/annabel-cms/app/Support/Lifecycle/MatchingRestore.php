@@ -53,6 +53,7 @@ final class MatchingRestore
         $source = $this->source($lock, $id, $site);
         $row = $this->journal->find($site['id'], $id);
         if ($row === null || (int) $row['revision'] !== $revision || $row['active_installation_id'] !== $site['id']
+            || $row['extension_kind'] === 'participation'
             || $row['fingerprint'] !== $source['backup']['plan'] || $row['recovery_point'] !== $source['backup']['checkpoint']
             || $row['backup_reference'] !== $source['backup']['backup']
         ) {
@@ -84,6 +85,7 @@ final class MatchingRestore
         $incident = $lock->restoreRecord($id, 'incident');
         if (($incident['source'] ?? null) !== hash('sha256', AssetRules::encode($source))
             || ($incident['journal']['operation_id'] ?? null) !== $id || $lock->restoreRecord($id, 'authorized') !== null
+            || ($incident['journal']['extension_kind'] ?? null) === 'participation'
             || $this->journal->active($site['id']) !== null || $this->journal->find($site['id'], $id) !== null
         ) {
             throw new ModuleBootFailure('extension_restore_reopen_unverified');

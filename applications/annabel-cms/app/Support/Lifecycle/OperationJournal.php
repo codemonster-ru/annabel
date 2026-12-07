@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Lifecycle;
 
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Database\Contracts\ConnectionInterface;
 use DateTimeZone;
@@ -31,6 +33,17 @@ final class OperationJournal
         return $this->db->table(self::TABLE)->where('active_installation_id', $installation)->first();
     }
 
+    /** Caller holds the installation lock for the guarded management step. */
+    public function requireNoInitialParticipation(string $installation, ModuleOperationLock $lock): void
+    {
+        $closed = $lock->writersClosedFor();
+        if (($closed !== null && $lock->restoreRecord($closed, 'participation-source') !== null)
+            || ($this->active($installation)['extension_kind'] ?? null) === 'participation'
+        ) {
+            throw new ModuleBootFailure('participation_initial_lifecycle_required');
+        }
+    }
+
     public function observedRevision(string $installation, string $kind, string $extension): string
     {
         $row = $this->db->table(self::TABLE)->select(['id', 'revision'])
@@ -47,8 +60,10 @@ final class OperationJournal
         ?string $recoveryPoint = null,
         ?string $backupReference = null,
     ): void {
+        $participation = $plan->kind === 'participation';
+        $actorPattern = $participation ? '/\Auid:(?:0|[1-9][0-9]{0,8})\z/D' : '/\A[1-9][0-9]{0,19}\z/D';
         if ($plan->blockers !== [] || !preg_match('/\A[a-f0-9]{32}\z/D', $operationId)
-            || !preg_match('/\A[1-9][0-9]{0,19}\z/D', $actor)
+            || !preg_match($actorPattern, $actor)
             || ($recoveryPoint !== null && !AssetRules::validDigest($recoveryPoint))
             || ($backupReference !== null && !AssetRules::validDigest($backupReference))
         ) {
@@ -60,7 +75,7 @@ final class OperationJournal
             'installation_id' => $plan->installation,
             'active_installation_id' => $plan->installation,
             'actor_id' => $actor,
-            'actor_authority' => 'superadministrator',
+            'actor_authority' => $participation ? 'deployment_operator' : 'superadministrator',
             'extension_kind' => $plan->kind,
             'extension_id' => $plan->extension,
             'operation' => $plan->action,

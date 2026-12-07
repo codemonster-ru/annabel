@@ -1,6 +1,6 @@
 # ANN-009 — Лицензирование расширений Annabel CMS
 
-**Draft 0.2 · 3 декабря 2026 года.** Положения MUST, SHOULD и MAY применяются к предлагаемому wire profile `format:1`. Приёмка и коммерческие правила требуют отдельного решения. [ANN‑008 Draft 0.2](ANN-008-Extension-Distribution-Standard-Draft-0.2.ru.md) · [Решения владельца](Stage-10-Owner-Decisions.ru.md)
+**Draft 0.2 · 3 декабря 2026 года.** Положения MUST, SHOULD и MAY применяются к wire profile `format:1`. Инженерная приёмка проводится в воспроизводимом изолированном профиле, коммерческий ввод принят как отдельная отложенная задача. [ANN‑008 Draft 0.2](ANN-008-Extension-Distribution-Standard-Draft-0.2.ru.md) · [Решения владельца](stage-10-completion.ru.md#решения-владельца)
 
 ## 1. Область и разделение полномочий
 
@@ -64,7 +64,7 @@ Proposed reference maxima: licensing root 365 дней, grant 90 дней, statu
 
 ### Пример exact request
 
-Payload записан по RFC 8785. Production randomness в примере заменена синтетическими значениями, часы закреплены тестовым профилем. Независимые PHP Sodium и Node crypto дают один и тот же envelope. [Вектор подписи](Stage-10-Implementation-Contract.ru.md#12-независимые-контрольные-векторы)
+Payload записан по RFC 8785. Production randomness в примере заменена синтетическими значениями, часы закреплены тестовым профилем. Независимые PHP Sodium и Node crypto дают один и тот же envelope. [Вектор подписи](../../applications/annabel-cms/tests/fixtures/stage-10/README.md)
 
 ~~~json
 {"action":"activate","clientKey":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","expiresAt":"2030-01-03T03:04:05Z","format":1,"installationId":"11111111111111111111111111111111","issuedAt":"2030-01-02T03:04:05Z","issuerId":"codemonster-test","licenseId":"00112233445566778899aabbccddeeff","nonce":"33333333333333333333333333333333","previous":null,"productId":"codemonster/noticeboard","requestId":"22222222222222222222222222222222","type":"license-request"}
@@ -99,7 +99,7 @@ Download bearer MUST покрывать точные product/targetRef/archiveSh
 - **Renewal** увеличивает serial и подтверждает прежнюю binding. Окно обновлений меняется только по отдельному праву holder/issuer. Изменение generation оформляется отдельным activation/transfer.
 - **Deactivation** завершает текущую generation и авторизации в той же транзакции. Она не исполняет CMS disable/uninstall.
 - **Transfer** сверяет expected прежнюю generation, новый S2, exact signed request и полномочия holder. Commit закрывает старую generation, scoped download grants и activation authorization, затем повышает generation того же slot. Два конкурента с одним expected generation не получают два active slots.
-- **Issuer restore** MUST сохранять exact release bindings, tombstones, root/sequence floors и весь terminal journal. Даже в сочетании с issuer re-key старый backup не может вернуть revoked licence или transferred generation. До сверки с independently known latest complete continuity authority issuance/status refresh/download остаются закрыты. Контракт восстановления и L10.28 описаны отдельно. [Implementation Contract](Stage-10-Implementation-Contract.ru.md) · [Acceptance Matrix](stage-10-acceptance-matrix.ru.md#локальные-критерии)
+- **Issuer restore** MUST сохранять exact release bindings, tombstones, root/sequence floors и весь terminal journal. Даже в сочетании с issuer re-key старый backup не может вернуть revoked licence или transferred generation. До сверки с independently known latest complete continuity authority issuance/status refresh/download остаются закрыты. [Восстановление с независимым witness](../../applications/codemonster-distribution/OPERATIONS.md#continuity-recovery) · [L10.28](stage-10-acceptance-matrix.ru.md#локальные-критерии)
 
 ## 8. Runtime, офлайн и expiry
 
@@ -118,11 +118,13 @@ Download bearer MUST покрывать точные product/targetRef/archiveSh
 
 ## 9. Privacy, аудит и приёмка
 
-Сервис получает opaque IDs, exact target/digest, confirmed S2 ID, generation, action, nonce/correlation и необходимый credential через TLS header. Transport видит IP для соединения. Domain binding, CMS users, Page, settings, DB config, installed inventory, CMS credentials и содержимое backup запрещены к отправке. Телеметрия и analytics отсутствуют. Holder данные принадлежат отдельному commercial контексту. Audit связывает actor role, scoped opaque refs, timestamps, state generation, decision/result и safe failure code. Network capture доказательства MUST быть redacted. Reference synthetic retention и обязанности custody описаны в Implementation Contract, юридические коммерческие сроки хранятся как отдельное owner decision. [ANN-002][ann2] · [Implementation Contract](Stage-10-Implementation-Contract.ru.md)
+Сервис получает opaque IDs, exact target/digest, confirmed S2 ID, generation, action, nonce/correlation и необходимый credential через TLS header. Transport видит IP для соединения. Domain binding, CMS users, Page, settings, DB config, installed inventory, CMS credentials и содержимое backup запрещены к отправке. Телеметрия и analytics отсутствуют. Holder данные принадлежат отдельному commercial контексту. Audit связывает actor role, scoped opaque refs, timestamps, state generation, decision/result и safe failure code. Network capture доказательства MUST быть redacted. Тестовый профиль использует раздельные роли и синтетические данные с указанным retention. Юридические и коммерческие сроки требуют решения владельца до ввода. [ANN-002][ann2] · [Профиль Distribution Server](../../applications/codemonster-distribution/OPERATIONS.md#retention-и-границы)
 
 Пример полного цикла: holder выдаёт one-time authorization для первого `northstar/noticeboard` на подтверждённой установке. Issuer принимает signed request и выдаёт exact response bundle. Оператор верифицирует download, S3 admission и точный ANN-007 update. Наступление cutoff исключает новую версию с `publishedAt == end`. При переносе holder подписанный запрос нового S2 подтверждает отдельно, issuer отдаёт новую generation, старая online выдача закрывается. Без сети уже работающий сайт продолжает работу, новый paid target ждёт fresh evidence.
 
-Conformance требует и независимые byte vectors, и реальный раздельный HTTP/CLI/CMS end-to-end profile. Обязательны signed offline round-trip, concurrent slot/transfer, restore of participation and issuer terminal facts, withdrawal, clock discrepancy и сохранность already active runtime. Все применимые L/M/C criteria имеют отдельные results. Wire evolution сохраняет known IDs, floors и terminal records, а несовместимые changes получают явный format bump. Статус **Draft 0.2** сохраняется до отдельной приёмки.
+Инженерная приёмка требует независимые byte vectors и раздельный связанный HTTPS/CLI/CMS профиль с тестовыми ключами и лицензиями. Обязательны concurrent slot/transfer, отдельная деактивация, signed offline activate/renew/transfer, restore of participation и issuer terminal facts, withdrawal, clock discrepancy и сохранность already active runtime. Все применимые L10/M10 имеют отдельные результаты. [Матрица](stage-10-acceptance-matrix.ru.md) · [Повторная квалификация](stage-10-completion.ru.md#политика-повторной-квалификации)
+
+До коммерческого ввода применяются C10.01–C10.05. Владелец отдельно утверждает production custody и ротацию, условия holder/support/retention, SLO, восстановление площадки и итоговый коммерческий выпуск. Wire evolution сохраняет known IDs, floors и terminal records, а несовместимые changes получают явный format bump. Статус **Draft 0.2** сохраняется до отдельной нормативной приёмки.
 
 Точные испытанные сценарии референсного Distribution Server приняты владельцем в изолированной области. В связанном синтетическом профиле CMS также проверены подписанная офлайн-активация с привязкой к S2, права по трём действиям, онлайн-продление, перенос и отзыв. Подписанный отзыв закрывал новые права при сохранении проверенного действующего Runtime и данных. Коммерческие критерии C10.01–C10.05 остаются открытыми.
 

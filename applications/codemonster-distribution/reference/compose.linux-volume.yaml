@@ -8,6 +8,7 @@ services:
         source: compose_private
         target: /g5-audit
         volume:
+          # Keep the sibling operation-audit directory inside runtime.
           subpath: audit
 volumes:
   compose_private:

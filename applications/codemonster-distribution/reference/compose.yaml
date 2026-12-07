@@ -25,6 +25,7 @@ services:
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
       - ${DISTRIBUTION_TLS:?Set the synthetic TLS directory}:/g5-tls:ro
+      # Mount only the ingress access log directory.
       - ${DISTRIBUTION_PRIVATE:?Set the provisioned private runtime directory}/audit:/g5-audit
 networks:
   private:

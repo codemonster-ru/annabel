@@ -7,8 +7,10 @@ use Codemonster\Cms\Support\Distribution\Protocol\DocumentType;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\Wire;
 use Codemonster\Distribution\Config;
+use Codemonster\Distribution\Continuity\DecisionAudit;
 use Codemonster\Distribution\Continuity\Journal;
 use Codemonster\Distribution\Continuity\LocalRpc;
+use Codemonster\Distribution\Continuity\OperationAuditLog;
 use Codemonster\Distribution\Continuity\Retention;
 use Codemonster\Distribution\Licensing\HolderDirectory;
 use Codemonster\Distribution\Licensing\LicensingIssuer;
@@ -18,7 +20,10 @@ if (PHP_SAPI !== 'cli') {
 }
 $usage = <<<'HELP'
 Usage:
-  issuer create-holder <opaque-id> < credential-on-private-stdin
+  issuer create-holder <opaque-id> [validity-seconds] < credential-on-private-stdin
+  issuer rotate-holder <opaque-id> <expected-generation> [validity-seconds] < new-credential-on-private-stdin
+  issuer revoke-holder <opaque-id> <expected-generation>
+  issuer inspect-holder <opaque-id>
   issuer issue <license> <holder> <terms-file>
   issuer renew-windows <license> <holder> <terms-file>
   issuer approve <holder> <request-file> <independently-approved-sha256> <deadline-utc>
@@ -39,13 +44,15 @@ if ($command === '--help') {
     fwrite(STDOUT, $usage . "\n");
     exit(0);
 }
-$arity = ['create-holder' => [1], 'issue' => [3], 'renew-windows' => [3], 'approve' => [4], 'offline' => [4], 'deactivate' => [3],
+$arity = ['create-holder' => [1, 2], 'rotate-holder' => [2, 3], 'revoke-holder' => [2], 'inspect-holder' => [1],
+    'issue' => [3], 'renew-windows' => [3], 'approve' => [4], 'offline' => [4], 'deactivate' => [3],
     'revoke-activation' => [4], 'revoke-license' => [3], 'inspect' => [1], 'rotate' => [0], 'provision' => [0],
     'reconcile' => [0, 1], 'prune' => [0], 'serve-gateway' => [0]];
 if (!isset($arity[$command]) || !in_array(count($args), $arity[$command], true)) {
     fwrite(STDERR, $usage . "\n");
     exit(2);
 }
+$audit = null;
 try {
     $bootstrap = dirname(__DIR__) . '/bootstrap/app.php';
     $app = require $bootstrap;
@@ -68,6 +75,21 @@ try {
             return $app->make(LicensingIssuer::class)->authorizeDownload(Wire::digest($call['token'] ?? null), Wire::digest($call['archive'] ?? null));
         });
     }
+    $action = match ($command) {
+        'create-holder' => 'holder_create',
+        'rotate-holder' => 'holder_rotate',
+        'revoke-holder' => 'holder_revoke',
+        'approve', 'issue', 'deactivate' => $command,
+        'renew-windows' => 'renew_windows',
+        'revoke-activation' => 'revoke_activation',
+        'revoke-license' => 'revoke_license',
+        'offline' => in_array($args[0], ['activate', 'renew', 'transfer'], true) ? $args[0] : null,
+        default => null,
+    };
+    if ($action !== null) {
+        $log = new OperationAuditLog($config->auditDirectories()->operations);
+        $audit = new DecisionAudit('commercial', $action, $log->append(...));
+    }
     $result = ['ok' => true];
     switch ($command) {
         case 'provision':
@@ -80,15 +102,30 @@ try {
             $result['sequence'] = $app->make(Journal::class)->reconcile(isset($args[0]));
             break;
         case 'prune':
-            $result = $app->make(Retention::class)->prune($config->text('auditDirectory'));
+            $result = $app->make(Retention::class)->prune($config->auditDirectories());
             break;
         case 'create-holder':
+        case 'rotate-holder':
+            $directory = $app->make(HolderDirectory::class);
+            $rotate = $command === 'rotate-holder';
+            $lifetime = $args[$rotate ? 2 : 1] ?? null;
+            $validity = $lifetime === null ? HolderDirectory::MAX_VALIDITY : (int) Wire::pattern($lifetime, '[1-9][0-9]{0,6}', 7);
             $secret = rtrim(Config::read(STDIN, 66), "\r\n");
             try {
-                $app->make(HolderDirectory::class)->register($args[0], $secret);
+                if ($rotate) {
+                    $directory->rotate($args[0], (int) Wire::pattern($args[1], '0|[1-9][0-9]{0,15}', 16), $secret, $validity, $audit);
+                } else {
+                    $directory->register($args[0], $secret, $validity, $audit);
+                }
             } finally {
                 sodium_memzero($secret);
             }
+            break;
+        case 'revoke-holder':
+            $app->make(HolderDirectory::class)->revoke($args[0], (int) Wire::pattern($args[1], '0|[1-9][0-9]{0,15}', 16), $audit);
+            break;
+        case 'inspect-holder':
+            $result += $app->make(HolderDirectory::class)->inspect($args[0]);
             break;
         case 'inspect':
             $id = Wire::identity($args[0]);
@@ -106,31 +143,31 @@ try {
                 case 'renew-windows':
                     $terms = Config::object(Config::file($args[2], 16_384));
                     if ($command === 'issue') {
-                        $issuer->issue($args[0], $args[1], $terms);
+                        $issuer->issue($args[0], $args[1], $terms, $audit);
                     } else {
-                        $issuer->replaceTerms($args[0], $args[1], $terms);
+                        $issuer->replaceTerms($args[0], $args[1], $terms, $audit);
                     }
                     break;
                 case 'approve':
-                    $issuer->approve($args[0], Config::file($args[1], DocumentType::Request->bytes()), $args[2], Wire::utc($args[3]));
+                    $issuer->approve($args[0], Config::file($args[1], DocumentType::Request->bytes()), $args[2], Wire::utc($args[3]), $audit);
                     break;
                 case 'offline':
                     Wire::includes($args[0], ['activate', 'renew', 'transfer']);
-                    $frame = $issuer->activation($args[1], $args[0], Config::file($args[2], DocumentType::Request->bytes()));
+                    $frame = $issuer->activation($args[1], $args[0], Config::file($args[2], DocumentType::Request->bytes()), $audit);
                     Config::privateResult($args[3], $frame);
                     $result['sha256'] = hash('sha256', $frame);
                     break;
                 case 'deactivate':
-                    $frame = $issuer->deactivate($args[0], Config::file($args[1], 16_384));
+                    $frame = $issuer->deactivate($args[0], Config::file($args[1], 16_384), $audit);
                     Config::privateResult($args[2], $frame);
                     $result['sha256'] = hash('sha256', $frame);
                     break;
                 case 'revoke-activation':
                     $generation = (int) Wire::pattern($args[2], '[1-9][0-9]{0,15}', 16);
-                    $issuer->revoke($args[0], $args[1], 'activation', $generation, $args[3]);
+                    $issuer->revoke($args[0], $args[1], 'activation', $generation, $args[3], $audit);
                     break;
                 case 'revoke-license':
-                    $issuer->revoke($args[0], $args[1], 'license', null, $args[2]);
+                    $issuer->revoke($args[0], $args[1], 'license', null, $args[2], $audit);
                     break;
                 case 'rotate':
                     $issuer->publishRoot();
@@ -139,6 +176,11 @@ try {
     }
     fwrite(STDOUT, json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
 } catch (Throwable $error) {
+    try {
+        $audit?->refused($error);
+    } catch (Throwable) {
+        $error = new ProtocolError('audit_unavailable');
+    }
     $reason = $error instanceof ProtocolError ? $error->getMessage() : 'unavailable';
     fwrite(STDERR, (preg_match('/\A[a-z0-9_]{1,60}\z/D', $reason) ? $reason : 'unavailable') . "\n");
     exit(1);

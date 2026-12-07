@@ -8,6 +8,7 @@ use Codemonster\Cms\Support\Distribution\Package\PackageFiles;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\Scope;
 use Codemonster\Cms\Support\Distribution\Protocol\Wire;
+use Codemonster\Distribution\Continuity\AuditDirectories;
 use PDO;
 use stdClass;
 
@@ -45,6 +46,13 @@ final readonly class Config
 
         return new Scope(Wire::segment($scope->repositoryId), Wire::segment($scope->publisherId), Wire::segment($scope->issuerId),
             $products, $scope->allowReferenceCarriers);
+    }
+
+    public function auditDirectories(): AuditDirectories
+    {
+        $access = $this->text('auditDirectory');
+
+        return new AuditDirectories($access, rtrim(dirname($access), '/') . '/operation-audit');
     }
 
     public function database(): PDO

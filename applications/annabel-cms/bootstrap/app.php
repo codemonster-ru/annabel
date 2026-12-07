@@ -13,6 +13,7 @@ use Codemonster\Cms\Support\Installation\SetupFailure;
 use Codemonster\Cms\Support\RuntimeDirectory;
 use Codemonster\Database\ExecutableStepAction;
 use Codemonster\Env\Env;
+use Codemonster\Scheduler\Schedule;
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
@@ -78,6 +79,11 @@ if ($cmsScheduleRun && config('cms.module_schema_maintenance') === true) {
 $core = new ModuleServiceProvider($app);
 $core->register($cmsOperationLock ?? null);
 $core->boot(profile: $cmsProfile);
+
+if ($cmsScheduleRun) {
+    $schedule = $app->make(Schedule::class);
+    require $base . '/app/Modules/AdminPages/schedule.php';
+}
 
 if ($cmsSchemaAction !== null || $cmsSchemaStatus) {
     NativeSchemaCommands::register($app, $cmsSchemaAction, $cmsOperationLock ?? null);

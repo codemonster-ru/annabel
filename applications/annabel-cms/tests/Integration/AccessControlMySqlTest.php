@@ -720,7 +720,9 @@ final class AccessControlMySqlTest extends TestCase
         ], $origin);
         self::assertSame(200, $scheduled->getStatusCode(), $scheduled->getContent());
         $this->app->getContainer()->instance(ClockInterface::class, $final);
-        $scheduleResults = $this->app->make(Schedule::class)->runDue($final->now());
+        $schedule = $this->app->make(Schedule::class);
+        require dirname(__DIR__, 2) . '/app/Modules/AdminPages/schedule.php';
+        $scheduleResults = $schedule->runDue($final->now());
         self::assertSame('succeeded', $scheduleResults[0]->status(), $scheduleResults[0]->exception()?->getMessage() ?? '');
         $live = Page::published()->where('pages.slug', 'scheduled-version')->first();
         self::assertInstanceOf(Page::class, $live);

@@ -1,0 +1,13 @@
+{
+    "component.name": "Лента публикаций",
+    "feed.preview": "Здесь будут опубликованные статьи и новости.",
+    "feed.empty": "Публикаций пока нет.",
+    "feed.rubrics": "Рубрики публикаций",
+    "feed.all": "Все публикации",
+    "feed.article": "Статья",
+    "feed.news": "Новость",
+    "feed.pagination": "Страницы ленты публикаций",
+    "feed.page": "Страница %d",
+    "feed.previous": "Назад",
+    "feed.next": "Далее"
+}

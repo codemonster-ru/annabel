@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Tests\Unit\Support\Components;
 
+use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManifest;
@@ -14,15 +15,19 @@ use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentFailure;
 use Codemonster\Cms\Support\Components\ComponentLocator;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
+use Codemonster\Cms\Support\Components\ComponentRenderer;
 use Codemonster\Cms\Support\Components\ComponentSchema;
 use Codemonster\Cms\Support\Components\ComponentTransport;
 use Codemonster\Cms\Support\Components\ContentPreview;
 use Codemonster\Cms\Support\Components\RichText;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Media\MediaLibrary;
+use Codemonster\Cms\Support\Publications\PublishedPublications;
 use Codemonster\Cms\Tests\Support\IndependentParticipation;
 use Codemonster\Razor\Components\RenderedHtml;
 use FilesystemIterator;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
@@ -110,16 +115,18 @@ final class ComponentContractsTest extends TestCase
             fn (ModuleOperationLock $lock): string => ComponentRegistry::prepare($this->temporary, $catalogue, '1.1.0', [$ownerDigest => $owner], $lock));
     }
 
-    public function testRegistryIncludesMediaAndExactOptionalComponent(): void
+    public function testRegistryIncludesMediaFeedAndExactOptionalComponent(): void
     {
         $definition = $this->registry->get('example/faq');
         self::assertSame(['core/pages:components', 'core/pages:disclosure'], $definition->requirements);
-        self::assertCount(10, $this->registry->editor('ru'));
-        self::assertSame('Частые вопросы', $this->registry->editor('ru')[9]['name']);
-        self::assertSame('Медиафайл', $this->registry->editor('ru')[6]['name']);
+        $names = array_column($this->registry->editor('ru'), 'name', 'id');
+        self::assertCount(11, $names);
+        self::assertSame('Частые вопросы', $names['example/faq']);
+        self::assertSame('Медиафайл', $names['annabel/media']);
+        self::assertSame('Лента публикаций', $names['annabel/publications-feed']);
 
         $disabled = ComponentRegistry::load($this->temporary, $this->generation, $this->registryHash, []);
-        self::assertCount(9, $disabled->editor('en'));
+        self::assertCount(10, $disabled->editor('en'));
         $this->expectExceptionMessage('component_definition_unavailable');
         $disabled->get('example/faq');
     }
@@ -133,6 +140,41 @@ final class ComponentContractsTest extends TestCase
         $projection = ComponentDocument::projection($document, $this->registry);
         self::assertStringContainsString('Home' . "\n" . '/', $projection);
         self::assertStringContainsString('Read more' . "\n" . '/pages/docs', $projection);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testPublicationFeedUsesAnEscapedUiCardAndRestrictsPreview(): void
+    {
+        /** @var Application $app */
+        $app = require dirname(__DIR__, 4) . '/bootstrap/app.php';
+        $renderer = $app->make(ComponentRenderer::class);
+        $document = ComponentDocument::validate($this->document(PublishedPublications::FEED, []), $this->registry);
+        $rubric = ['name' => 'Latest <news>', 'url' => '/pages/blog/rubrics/latest'];
+        $listing = [
+            'allUrl' => '/pages/blog', 'canonicalPath' => '/pages/blog/rubrics/latest',
+            'rubric' => $rubric, 'rubrics' => [$rubric], 'page' => 1,
+            'previous' => null, 'next' => '/pages/blog/rubrics/latest?page=2',
+            'cards' => [[
+                'title' => 'News <test>', 'url' => '/pages/news-test', 'kind' => 'news',
+                'author' => 'Author & editor', 'excerpt' => '<Summary>', 'date' => '2000-02-01',
+                'cover' => ['url' => '/media/' . str_repeat('a', 32), 'alt' => 'A <cover>', 'width' => 80, 'height' => 40],
+                'rubrics' => [$rubric],
+            ]],
+        ];
+
+        $html = $renderer->render($document, $this->registry, 'en', null, publications: $listing)->value();
+        self::assertStringContainsString('cm-card', $html);
+        self::assertStringContainsString('href="/pages/news-test">News &lt;test&gt;', $html);
+        self::assertStringContainsString('Author &amp; editor', $html);
+        self::assertStringContainsString('&lt;Summary&gt;', $html);
+        self::assertStringContainsString('alt="A &lt;cover&gt;"', $html);
+        self::assertStringContainsString('href="/pages/blog/rubrics/latest" aria-current="true">Latest &lt;news&gt;', $html);
+        self::assertStringContainsString('rel="next" href="/pages/blog/rubrics/latest?page=2"', $html);
+        self::assertStringNotContainsString('<cm-card>', $html);
+
+        $preview = $renderer->render($document, $this->registry, 'en', null, 'content-preview', publications: $listing)->value();
+        self::assertSame('<p>Published articles and news appear here.</p>', trim($preview));
     }
 
     public function testBuiltInMediaValidatesOpaqueReferenceWithTheExistingSchema(): void

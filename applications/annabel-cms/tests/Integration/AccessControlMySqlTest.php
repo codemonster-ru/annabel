@@ -386,6 +386,53 @@ final class AccessControlMySqlTest extends TestCase
         self::assertSame('First setting', db()->table('site_settings')->where('id', 1)->first()['site_name']);
     }
 
+    public function testPublicationMetadataAndReferencesFollowPageRevisionAndPermissions(): void
+    {
+        $origin = 'https://cms.example.test';
+        config(['cms.origin' => $origin]);
+        $this->login('first-admin', $this->firstAdminPassword);
+
+        $category = $this->call('POST', '/admin/publication-categories/create', ['name' => 'Release news', 'slug' => 'release-news'], $origin);
+        self::assertSame(201, $category->getStatusCode(), $category->getContent());
+        $category = json_decode($category->getContent(), true)['item'];
+        $categoryDelete = '/admin/publication-categories/' . $category['id'] . '/delete';
+        $cover = str_repeat('a', 32);
+        self::assertTrue(db()->table('media_files')->insert([
+            'id' => $cover, 'name' => 'cover.png', 'mime' => 'image/png', 'size' => 80, 'width' => 1, 'height' => 1,
+            'created_at' => '2026-12-07 00:00:00',
+        ]));
+        $form = ['slug' => 'release-notes', 'title' => 'Release notes', 'content' => 'Draft body', 'is_active' => '0'];
+        $publication = ['kind' => 'news', 'excerpt' => 'A release preview', 'author' => 'Editorial team',
+            'cover_media_id' => $cover, 'category_ids' => [$category['id']]];
+        $created = $this->call('POST', '/admin/pages/data', $form + ['publication' => json_encode($publication)], $origin);
+        self::assertSame(200, $created->getStatusCode(), $created->getContent());
+        $page = json_decode($created->getContent(), true)['page'];
+        $path = '/admin/pages/data/' . $page['id'];
+        self::assertSame($publication + ['categories' => [array_diff_key($category, ['revision' => true])]], $page['publication']);
+        self::assertFalse($page['is_active']);
+        self::assertTrue(db()->table('page_media')->where('page_id', $page['id'])->where('media_id', $cover)->exists());
+
+        $cannotDelete = $this->call('POST', $categoryDelete, ['revision' => $category['revision']], $origin);
+        self::assertSame(409, $cannotDelete->getStatusCode());
+        self::assertSame('category_in_use', json_decode($cannotDelete->getContent(), true)['code']);
+
+        $ordinarySave = $this->call('POST', $path, $form + ['revision' => $page['revision']]);
+        self::assertSame(200, $ordinarySave->getStatusCode(), $ordinarySave->getContent());
+        $saved = json_decode($ordinarySave->getContent(), true)['page'];
+        self::assertSame($page['publication'], $saved['publication']);
+        self::assertSame(409, $this->call('POST', $path, $form + ['revision' => $page['revision'], 'publication' => 'null'], $origin)->getStatusCode());
+        self::assertTrue(db()->table('page_media')->where('page_id', $page['id'])->where('media_id', $cover)->exists());
+
+        $list = $this->app->handle(new Request('GET', '/admin/pages/data', ['kind' => 'news'], [], ['Accept' => 'application/json']));
+        self::assertSame(200, $list->getStatusCode(), $list->getContent());
+        self::assertSame([$page['id']], array_column(json_decode($list->getContent(), true)['data'], 'id'));
+        $cleared = $this->call('POST', $path, $form + ['revision' => $saved['revision'], 'publication' => 'null'], $origin);
+        self::assertSame(200, $cleared->getStatusCode(), $cleared->getContent());
+        self::assertNull(json_decode($cleared->getContent(), true)['page']['publication']);
+        self::assertFalse(db()->table('page_media')->where('page_id', $page['id'])->where('media_id', $cover)->exists());
+        self::assertSame(200, $this->call('POST', $categoryDelete, ['revision' => $category['revision']], $origin)->getStatusCode());
+    }
+
     public function testResetRevokesExistingSessionAndRememberCredentials(): void
     {
         $target = $this->user('reset-user');
@@ -756,13 +803,18 @@ final class AccessControlMySqlTest extends TestCase
     }
 
     /** @param array<string,mixed> $body */
-    private function call(string $method, string $path, array $body = []): Response
+    private function call(string $method, string $path, array $body = [], ?string $origin = null): Response
     {
         if ($method === 'POST') {
             $body['_token'] = $this->app->make(CsrfTokenManager::class)->token();
         }
 
-        return $this->app->handle(new Request($method, $path, [], $body, ['Accept' => 'application/json']));
+        $headers = ['Accept' => 'application/json'];
+        if ($origin !== null) {
+            $headers['Origin'] = $origin;
+        }
+
+        return $this->app->handle(new Request($method, $path, [], $body, $headers));
     }
 
     /** @return array<string,string> */

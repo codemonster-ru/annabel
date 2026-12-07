@@ -1,0 +1,13 @@
+{
+    "component.name": "Publications feed",
+    "feed.preview": "Published articles and news appear here.",
+    "feed.empty": "No publications yet.",
+    "feed.rubrics": "Publication rubrics",
+    "feed.all": "All publications",
+    "feed.article": "Article",
+    "feed.news": "News",
+    "feed.pagination": "Publication pages",
+    "feed.page": "Page %d",
+    "feed.previous": "Previous",
+    "feed.next": "Next"
+}

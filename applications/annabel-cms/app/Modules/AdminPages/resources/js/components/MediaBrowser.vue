@@ -6,9 +6,10 @@ import AppField from '../../../../../resources/js/components/AppField.vue';
 import { useLatestAdminRead } from '../../../../Admin/resources/js/support/adminApi.js';
 import { firstError, focusFormError } from '../../../../Admin/resources/js/support/errors.js';
 
-defineProps({
+const props = defineProps({
   details: Boolean,
   disabled: Boolean,
+  images: Boolean,
 });
 const emit = defineEmits(['csrf-token']);
 const items = ref([]);
@@ -33,6 +34,7 @@ async function load(target = page.value) {
   queryError.value = '';
   try {
     const parameters = new URLSearchParams({ q: query.value, page: String(target) });
+    if (props.images) parameters.set('images', '1');
     const response = await read.request(`/admin/media/data?${parameters}`);
     if (!read.current()) return;
     if (!response.ok) {

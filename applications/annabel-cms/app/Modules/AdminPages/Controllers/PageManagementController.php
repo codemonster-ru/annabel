@@ -13,8 +13,11 @@ use Codemonster\Cms\Modules\Pages\Models\Page;
 use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentFailure;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
+use Codemonster\Cms\Support\Ingress;
 use Codemonster\Cms\Support\InterfaceLocale;
 use Codemonster\Cms\Support\Media\MediaLibrary;
+use Codemonster\Cms\Support\Publications\PublicationStore;
+use Codemonster\Cms\Support\Publications\PublicationValidation;
 use Codemonster\Cms\Support\WriteRevision;
 use Codemonster\DateTime\DateTime;
 use Codemonster\DateTime\InvalidDateTimeException;
@@ -22,7 +25,9 @@ use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 use Codemonster\Validation\Validator;
 use Psr\Clock\ClockInterface;
+use RuntimeException;
 
+/** @phpstan-import-type Publication from PublicationStore */
 class PageManagementController
 {
     private const TABLE_KEY = 'pages';
@@ -44,6 +49,7 @@ class PageManagementController
         private AuthorizationInterface $authorization,
         private Validator $validator,
         private ClockInterface $clock,
+        private PublicationStore $publications,
     ) {
     }
 
@@ -77,7 +83,17 @@ class PageManagementController
     public function data(Request $request): Response
     {
         $query = Page::query();
-        $query->getBuilder()->orderBy('sort_order', 'asc')->orderBy('title', 'asc');
+        $builder = $query->getBuilder();
+        $kind = $request->query('kind');
+        if (in_array($kind, ['page', 'publications', ...PublicationStore::KINDS], true)) {
+            $builder->select('pages.*')->leftJoin('page_publications', 'page_publications.page_id', '=', 'pages.id');
+            match ($kind) {
+                'page' => $builder->whereNull('page_publications.page_id'),
+                'publications' => $builder->whereNotNull('page_publications.page_id'),
+                default => $builder->where('page_publications.kind', $kind),
+            };
+        }
+        $builder->orderBy('pages.sort_order', 'asc')->orderBy('pages.title', 'asc')->orderBy('pages.id', 'asc');
         $page = $this->positiveInteger($request->query('page'), 1);
         $perPage = $this->positiveInteger($request->query('per_page'), self::DEFAULT_PER_PAGE);
 
@@ -86,10 +102,16 @@ class PageManagementController
         }
 
         $pagination = $query->paginate($perPage, $page);
+        $ids = [];
         $pages = [];
-
         foreach ($pagination['data'] as $item) {
-            $pages[] = $this->payload($item);
+            if ($item->id !== null) {
+                $ids[] = $item->id;
+            }
+        }
+        $publications = $this->publications->forPages($ids);
+        foreach ($pagination['data'] as $item) {
+            $pages[] = $this->payload($item, $publications[$item->id ?? ''] ?? null);
         }
 
         return Response::json([
@@ -175,11 +197,19 @@ class PageManagementController
 
     public function store(Request $request): Response
     {
+        if ($this->hasPublication($request)) {
+            return $this->writePage($request, null);
+        }
+
         return $this->save($request, new Page());
     }
 
     public function update(Request $request, string $id): Response
     {
+        if ($this->hasPublication($request)) {
+            return $this->writePage($request, $id);
+        }
+
         $page = Page::find($id);
 
         if (!$page instanceof Page) {
@@ -257,7 +287,24 @@ class PageManagementController
             return $this->componentError(new ComponentFailure('document_required'));
         }
 
-        return app(AccessTransaction::class)->run(function () use ($request, $id, $raw): Response {
+        return $this->writePage($request, $id, $raw);
+    }
+
+    private function hasPublication(Request $request): bool
+    {
+        return array_key_exists('publication', $request->input());
+    }
+
+    private function writePage(Request $request, ?string $id, ?string $structured = null): Response
+    {
+        if ($this->hasPublication($request)) {
+            $origin = Ingress::authority(config('cms.origin'));
+            if ($origin === null || Ingress::authority($request->header('Origin')) !== $origin) {
+                return Response::json(['message' => 'You cannot make this change.'], 403);
+            }
+        }
+
+        return app(AccessTransaction::class)->run(function () use ($request, $id, $structured): Response {
             $user = $this->users->current(forceRefresh: true);
             if ($user === null || $this->authorization->denies($user, 'admin.access')) {
                 return Response::json(['message' => 'Forbidden'], 403);
@@ -272,7 +319,7 @@ class PageManagementController
                 return Response::json(['message' => 'Forbidden'], 403);
             }
 
-            return $this->save($request, $page, $raw, $user);
+            return $this->save($request, $page, $structured, $user);
         });
     }
 
@@ -295,16 +342,26 @@ class PageManagementController
         if ($structured === null && ($page->content_document !== null || $request->input('content_document') !== null)) {
             return Response::json(['message' => 'Reload the structured page editor.', 'code' => 'content_mode_conflict'], 409);
         }
+
+        $publicationRequested = $this->hasPublication($request);
+        $previousPublication = $page->id === null ? null : $this->publications->find($page->id);
+        try {
+            $publication = $publicationRequested
+                ? $this->publications->decode($request->input('publication'))
+                : $previousPublication;
+        } catch (PublicationValidation $error) {
+            return $this->invalid($error->field, $error->getMessage());
+        }
+
         $document = null;
         $projection = null;
-        $attached = $detached = [];
+        $currentMedia = $previousMedia = [];
         if ($structured !== null) {
             try {
                 $registry = ComponentRegistry::active(app(ModuleManager::class));
                 $document = ComponentDocument::validate($structured, $registry);
                 $projection = ComponentDocument::projection($document, $registry);
                 $currentMedia = MediaLibrary::references($document);
-                $previousMedia = [];
                 if ($page->content_document !== null) {
                     $previous = ComponentDocument::persisted($page->content_document, $page->content, $registry);
                     $previousMedia = MediaLibrary::references($previous);
@@ -319,12 +376,21 @@ class PageManagementController
                 ) {
                     throw new ComponentFailure('legacy_conversion_requires_original_text');
                 }
-                $attached = array_values(array_diff($currentMedia, $previousMedia));
-                $detached = array_values(array_diff($previousMedia, $currentMedia));
             } catch (ComponentFailure $error) {
                 return $this->componentError($error);
             }
         }
+        $cover = $publication['cover_media_id'] ?? null;
+        $previousCover = $previousPublication['cover_media_id'] ?? null;
+        if ($cover !== null && !in_array($cover, $currentMedia, true)) {
+            $currentMedia[] = $cover;
+        }
+        if ($previousCover !== null && !in_array($previousCover, $previousMedia, true)) {
+            $previousMedia[] = $previousCover;
+        }
+        $attached = array_values(array_diff($currentMedia, $previousMedia));
+        $detached = array_values(array_diff($previousMedia, $currentMedia));
+        $addingCover = $cover !== null && $cover !== $previousCover;
 
         $validated = $this->validator->validateOrFail([
             'slug' => Page::normalizeSlug((string) $request->input('slug')),
@@ -403,15 +469,24 @@ class PageManagementController
         if ($isNew) {
             $authorizationPage->owner_id = $currentOwnerId;
         }
-        if (($publicationChanged || ($attached !== [] && $isActive))
+        $classificationChanged = ($publication['kind'] ?? null) !== ($previousPublication['kind'] ?? null)
+            || ($publication['category_ids'] ?? []) !== ($previousPublication['category_ids'] ?? []);
+        if (($publicationChanged || ($isActive && ($attached !== [] || $addingCover || $classificationChanged)))
             && $this->authorization->denies($user, 'pages.publish', $authorizationPage)
         ) {
             return Response::json(['message' => 'Publishing this page is forbidden.'], 403);
         }
-        if ($attached !== []) {
-            if ($this->authorization->denies($user, 'media.view')) {
-                return Response::json(['message' => 'Adding media to this page is forbidden.', 'code' => 'media_reference_forbidden'], 403);
+        if (($attached !== [] || $addingCover) && $this->authorization->denies($user, 'media.view')) {
+            return Response::json(['message' => 'Adding media to this page is forbidden.', 'code' => 'media_reference_forbidden'], 403);
+        }
+        if ($publicationRequested && $publication !== null) {
+            try {
+                $this->publications->validateReferences($publication);
+            } catch (PublicationValidation $error) {
+                return $this->invalid($error->field, $error->getMessage());
             }
+        }
+        if ($attached !== []) {
             try {
                 app(MediaLibrary::class)->verifyReferences($attached);
             } catch (ComponentFailure $error) {
@@ -464,17 +539,23 @@ class PageManagementController
         if ($attached !== [] || $detached !== []) {
             app(MediaLibrary::class)->syncReferences($page->id, $attached, $detached);
         }
+        $savedPublication = $previousPublication;
+        if ($publicationRequested) {
+            $pageId = $page->id ?? throw new RuntimeException('Unable to store publication without a page identifier.');
+            $this->publications->replace($pageId, $previousPublication, $publication);
+            $savedPublication = $this->publications->find($pageId);
+        }
 
         return Response::json([
             'message' => 'Page saved successfully.',
-            'page' => $this->payload($page) + ($document === null ? [] : ['content_document' => $document]),
+            'page' => $this->payload($page, $savedPublication) + ($document === null ? [] : ['content_document' => $document]),
         ]);
     }
 
     /** @return array<string,mixed> */
     private function editorPage(Page $page): array
     {
-        $payload = $this->payload($page);
+        $payload = $this->payload($page, $page->id === null ? null : $this->publications->find($page->id));
         if ($page->content_document === null) {
             return $payload;
         }
@@ -510,8 +591,11 @@ class PageManagementController
         return $reference;
     }
 
-    /** @return array<string, mixed> */
-    private function payload(Page $page): array
+    /**
+     * @param Publication|null $publication
+     * @return array<string, mixed>
+     */
+    private function payload(Page $page, ?array $publication): array
     {
         return [
             'id' => $page->id,
@@ -524,6 +608,7 @@ class PageManagementController
             'sort_order' => (int) $page->sort_order,
             'meta_title' => (string) ($page->meta_title ?? ''),
             'meta_description' => (string) ($page->meta_description ?? ''),
+            'publication' => $publication,
             'content' => (string) $page->content,
             'content_mode' => $page->content_document === null ? 'plain-text' : 'components-v1',
             'is_active' => (bool) $page->is_active,

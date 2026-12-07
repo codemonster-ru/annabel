@@ -92,6 +92,20 @@ window references it. A published Page can display its images and offer
 documents for download. Remove all block references before deleting a file,
 including references in unpublished Pages.
 
+## Publications and feeds
+
+Editors create articles and news in Pages with the existing block editor.
+Choose a publication type, add a public byline and excerpt, select the
+rubrics and an optional cover from Media Library, and use the Page's
+publication window. The cover follows the same access rules as other
+media referenced by the Page.
+
+Place the built-in Publications Feed block on a published Page to list
+articles and news. Rubrics use `/pages/<feed-slug>/rubrics/<rubric-slug>`.
+The CMS serves `/sitemap.xml` from the current publication windows and
+`CMS_ORIGIN`. Forward that route to the CMS through the normal front
+controller.
+
 ## Compatible update and reviewed schema migration
 
 For a compatible renderer version, stage the new exact module and

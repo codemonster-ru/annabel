@@ -4,6 +4,7 @@ use Codemonster\Cms\Modules\Admin\Middleware\RequirePermission;
 use Codemonster\Cms\Modules\AdminPages\Controllers\ContentPreviewController;
 use Codemonster\Cms\Modules\AdminPages\Controllers\MediaController;
 use Codemonster\Cms\Modules\AdminPages\Controllers\PageManagementController;
+use Codemonster\Cms\Modules\AdminPages\Controllers\PublicationCategoryController;
 use Codemonster\Cms\Support\Installation\Middleware\RequireInstalled;
 
 router()->get('/admin/media', [MediaController::class, 'index'])
@@ -32,6 +33,28 @@ router()->post('/admin/media/{id}/delete', [MediaController::class, 'delete'])
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'media.delete')
     ->where('id', '[0-9a-f]{32}');
+
+router()->get('/admin/publication-categories', [PublicationCategoryController::class, 'index'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, PublicationCategoryController::MANAGE);
+
+router()->get('/admin/publication-categories/data', [PublicationCategoryController::class, 'data'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, PublicationCategoryController::MANAGE . ',pages.create,pages.update,pages.update.own');
+
+router()->post('/admin/publication-categories/create', [PublicationCategoryController::class, 'create'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, PublicationCategoryController::MANAGE);
+
+router()->post('/admin/publication-categories/{id}/update', [PublicationCategoryController::class, 'update'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, PublicationCategoryController::MANAGE)
+    ->where('id', '[1-9][0-9]{0,9}');
+
+router()->post('/admin/publication-categories/{id}/delete', [PublicationCategoryController::class, 'delete'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, PublicationCategoryController::MANAGE)
+    ->where('id', '[1-9][0-9]{0,9}');
 
 router()->get('/admin/pages', [PageManagementController::class, 'index'])
     ->middleware(RequireInstalled::class)

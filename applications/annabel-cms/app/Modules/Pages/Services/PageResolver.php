@@ -6,6 +6,11 @@ use Codemonster\Cms\Modules\Pages\Models\Page;
 
 class PageResolver
 {
+    public static function canonicalPath(string $slug): string
+    {
+        return $slug === 'home' ? '/' : '/pages/' . rawurlencode($slug);
+    }
+
     public function home(): ?Page
     {
         return $this->bySlug('home');

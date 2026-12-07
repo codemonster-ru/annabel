@@ -27,7 +27,7 @@ TLS связывает соединение с настроенным шлюзо
 | `example/content-reference@1.0.0`, `example/faq@1.0.0`, schema 1 | `dfa8b0bc265a2b5509e31cbf9822a18756e3506e4f84ba6beebe87e6ffce813c` | `59b4b9c02872ee8421ce11cec4b6c072ca8ed50df4f9b3295cfc773cab8624d7` |
 | `example/content-reference@1.1.0`, `example/faq@1.1.0`, schema 2 данных, schema 1 carrier | `94406c260e8442255284afb2b2f5254cbd379ddb9ce35cbf47d25150fc610e49` | `7b67482904e4b4ce6a1d3d41db1dbf5f0c80878885b571f01f5b755bc6a9f00e` |
 
-Component сохраняет доменную author identity, а продукт поставляет целое дерево carrier. Административная запись компонента не заменяет existing enrollment/registry. Если один carrier используется как самостоятельный module в старой поверхности, на него действует тот же закреплённый product scope. [S3 operator workflow][s3] · [Канонический fixture v1][faq1] · [Канонический fixture v2][faq2]
+Component сохраняет доменную author identity, а продукт поставляет целое дерево carrier. Административная запись компонента не заменяет existing enrollment/registry. Идентификатор carrier в локальной module-поверхности остаётся alias закреплённого product. Публикация этого идентификатора как самостоятельного Module target в том же каталоге отклоняется. [S3 operator workflow][s3] · [Канонический fixture v1][faq1] · [Канонический fixture v2][faq2]
 
 ## 3. Wire encoding и envelopes
 

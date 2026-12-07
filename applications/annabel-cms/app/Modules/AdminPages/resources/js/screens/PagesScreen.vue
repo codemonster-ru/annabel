@@ -681,7 +681,7 @@ const dialogTrigger = shallowRef(null);
         {{ t(saving ? 'ui.saving' : usesDraft ? 'publication.draft_save' : isPublication(page.publication.kind) ? 'publication.save' : 'ui.save_page') }}
       </CmButton>
       <PageHistoryDialog v-if="canReadHistory" :page-id="livePage.id" :revision="livePage.revision" :csrf-token="csrfToken"
-        :timezone="scheduleTimezone" :restore-as-draft="usesDraft" :has-draft="Boolean(savedDraft)"
+        :timezone="scheduleTimezone" :restore-as-draft="Boolean(livePage.is_active || savedDraft)" :has-draft="Boolean(savedDraft)"
         :draft-scheduled="Boolean(savedDraft?.scheduled_at)" :dirty="unsaved" :conflict="conflict"
         :disabled="loading || saving || deleting || draftWorking || Boolean(draftAction)"
         @restored="applyHistoryRestore" @conflict="handleHistoryConflict" @reload="reloadPage" />

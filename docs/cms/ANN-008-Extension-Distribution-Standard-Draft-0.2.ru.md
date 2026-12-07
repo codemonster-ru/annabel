@@ -145,7 +145,7 @@ Protected participation authority закрепляется отдельным de
 
 Conformance MUST проверять *все* применимые L/M/C criteria, golden vectors, reproducibility, actual transport/resource limits, trust rotation, terminal recovery и совместимость с ANN-001–007, S1–S6, D4/D5. Проверяется PHP source support ≥8.2 и actual floor production lock. Draft 0.2 сохраняется до отдельной приёмки. Новая несовместимая wire grammar, trust representation или resource semantics требуют новой явной версии, с сохранением immutable release bindings и floor при миграции.
 
-В новой области G7-A подтверждены воспроизводимость подписанных пакетов трёх видов и совместимость утверждённой цепочки обновления. Проверки полного G7-A и R06 остаются открытыми.
+В новой области G7-A подтверждены воспроизводимость подписанных пакетов трёх видов и совместимость утверждённой цепочки обновления. В отдельном изолированном профиле подтверждённая S2 загрузила по HTTPS точный Paid-архив, проверила подписанное дерево и допустила его по S3 после проверенного открытия записи. Проверки полного G7-A и R06 остаются открытыми.
 
 Состояние квалификации и область подтверждённых сценариев отражены в [контрольной точке Stage 10](stage-10-checkpoint.ru.md) и [матрице критериев](stage-10-acceptance-matrix.ru.md).
 

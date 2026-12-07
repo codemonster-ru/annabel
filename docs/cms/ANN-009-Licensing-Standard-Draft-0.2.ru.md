@@ -124,7 +124,7 @@ Download bearer MUST покрывать точные product/targetRef/archiveSh
 
 Conformance требует и независимые byte vectors, и реальный раздельный HTTP/CLI/CMS end-to-end profile. Обязательны signed offline round-trip, concurrent slot/transfer, restore of participation and issuer terminal facts, withdrawal, clock discrepancy и сохранность already active runtime. Все применимые L/M/C criteria имеют отдельные results. Wire evolution сохраняет known IDs, floors и terminal records, а несовместимые changes получают явный format bump. Статус **Draft 0.2** сохраняется до отдельной приёмки.
 
-Точные испытанные сценарии референсного Distribution Server приняты владельцем в изолированной области. Коммерческие критерии C10.01–C10.05 остаются открытыми.
+Точные испытанные сценарии референсного Distribution Server приняты владельцем в изолированной области. В связанном синтетическом профиле CMS также проверены подписанная офлайн-активация с привязкой к S2, права по трём действиям, онлайн-продление, перенос и отзыв. Подписанный отзыв закрывал новые права при сохранении проверенного действующего Runtime и данных. Коммерческие критерии C10.01–C10.05 остаются открытыми.
 
 Состояние квалификации и область подтверждённых сценариев отражены в [контрольной точке Stage 10](stage-10-checkpoint.ru.md) и [матрице критериев](stage-10-acceptance-matrix.ru.md).
 

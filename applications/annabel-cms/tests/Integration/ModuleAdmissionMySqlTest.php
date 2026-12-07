@@ -4,6 +4,9 @@ namespace Codemonster\Cms\Tests\Integration;
 
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Support\Assets\AssetCatalogue;
+use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\Assets\AssetScope;
 use Codemonster\Cms\Tests\Support\IndependentParticipation;
 use PDO;
 use PHPUnit\Framework\TestCase;
@@ -200,6 +203,36 @@ final class ModuleAdmissionMySqlTest extends TestCase
         $this->server->exec('RENAME TABLE module_installations TO registry_saved');
         $this->worker('runtime', expected: 'module_registry_missing');
         $this->server->exec('RENAME TABLE registry_saved TO module_installations');
+    }
+
+    public function testAssetModulePreviewRejectsAnUnpinnedComponentRegistry(): void
+    {
+        $this->installFixture();
+        $target = $this->root . '/extensions/candidates/noticeboard';
+        mkdir($target);
+        $this->copyTree(dirname(__DIR__) . '/fixtures/modules-v2/noticeboard', $target);
+        $digest = $this->admit('noticeboard');
+
+        $store = $this->sandbox . '/assets';
+        $generation = str_repeat('a', 64);
+        $published = $store . '/generations/' . $generation;
+        mkdir($published, 0700, true);
+        file_put_contents($published . '/ready', '');
+        file_put_contents($published . '/public.json', AssetRules::encode(AssetCatalogue::slice($generation, AssetScope::Public, [])));
+
+        $activeRegistry = ['version' => 1, 'generation' => $generation, 'definitions' => (object) []];
+        $this->environment['CMS_ASSET_STORE'] = $store;
+        $this->environment['CMS_ASSET_GENERATION'] = $generation;
+        $this->environment['CMS_COMPONENT_REGISTRY_SHA256'] = hash('sha256', AssetRules::encode($activeRegistry));
+        $activeRegistry['generation'] = str_repeat('b', 64);
+        file_put_contents($this->root . '/component-registry.json', AssetRules::encode($activeRegistry));
+
+        $response = $this->worker('preview-noticeboard', $digest);
+        self::assertSame(503, $response['status']);
+        self::assertSame('component_registry_unavailable', $response['code']);
+        self::assertSame('private, no-store', $response['cache_control']);
+        self::assertSame(['message' => 'The component registry is unavailable.', 'status' => 503], $response['body']);
+        self::assertFalse($this->server->query("SELECT name FROM module_installations WHERE name = 'northstar/noticeboard'")->fetchColumn());
     }
 
     public function testSchemaTwoTableOwnershipDependenciesAndReinstall(): void

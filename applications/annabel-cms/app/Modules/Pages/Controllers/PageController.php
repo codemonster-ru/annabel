@@ -128,30 +128,27 @@ class PageController
             };
             $collector = null;
             $content = (object) ['kind' => 'plain-text', 'text' => $page?->content];
-            $publication = $page?->id !== null && $preview === null && $supportsComponents
-                ? $this->publications->detail($page->id)
-                : null;
-            if ($page !== null && $supportsComponents && ($document !== null || $publication !== null)) {
+            if ($page !== null && $supportsComponents && $document !== null && $registry !== null) {
                 $collector = $this->assets->collector(AssetScope::Public, $theme, $deployment['catalogue']);
                 $heading = '';
+                $publication = $preview === null ? $this->publications->detail($page->id) : null;
                 if ($publication !== null) {
                     $collector->require('core/pages:components');
                     $heading = $this->view->render('pages::publication-heading', ['publication' => $publication]);
                 }
-                $fragment = $document === null || $registry === null
-                    ? '<p class="annabel-content-text">' . htmlspecialchars($page->content, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>'
-                    : app(ComponentRenderer::class)->render(
-                        $document,
-                        $registry,
-                        $locale,
-                        $collector,
-                        $preview === null ? 'public' : 'theme-preview',
-                        maxBytes: ComponentDocument::HTML_BYTES - strlen($heading),
-                        publications: $listing,
-                    )->value();
-                if (strlen($heading) + strlen($fragment) > ComponentDocument::HTML_BYTES) {
-                    throw new ComponentFailure('component_output_limit', status: 503);
+                $remaining = ComponentDocument::HTML_BYTES - strlen($heading);
+                if ($remaining < 0) {
+                    throw new ComponentFailure('component_output_limit', status: 500);
                 }
+                $fragment = app(ComponentRenderer::class)->render(
+                    $document,
+                    $registry,
+                    $locale,
+                    $collector,
+                    $preview === null ? 'public' : 'theme-preview',
+                    maxBytes: $remaining,
+                    publications: $listing,
+                )->value();
                 $content = (object) ['kind' => 'components-v1', 'html' => RenderedHtml::fromTrustedString($heading . $fragment)];
             }
             $data = [
@@ -173,7 +170,7 @@ class PageController
                 $data,
                 $preview !== null,
                 $collector,
-                $content->kind === 'components-v1' ? ComponentDocument::HTML_BYTES : null,
+                $page?->content_document === null ? null : ComponentDocument::HTML_BYTES,
             );
 
             return new Response($html, $page === null ? 404 : 200, $headers);

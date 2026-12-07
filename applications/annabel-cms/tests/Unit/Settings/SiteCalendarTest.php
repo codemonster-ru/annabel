@@ -46,4 +46,17 @@ final class SiteCalendarTest extends TestCase
         self::assertSame('08.12.2026 4:05 AM', $calendar->format($instant));
         self::assertSame('2026-12-07T21:05:00+00:00', $instant->format(DATE_ATOM));
     }
+
+    public function testEditorWallMinuteFollowsTheServerTimeZoneDatabase(): void
+    {
+        $timezone = 'America/Vancouver';
+        $instant = new \DateTimeImmutable('2026-11-01T12:05:33Z');
+        $calendar = new SiteCalendar($timezone);
+
+        $expected = $instant->setTimezone(new \DateTimeZone($timezone))->format('Y-m-d\TH:i');
+        self::assertSame($expected, $calendar->wallMinute($instant));
+        self::assertSame('', $calendar->wallMinute(null));
+        self::assertSame('2026-11-01 12:05:00', $calendar->resolveLocalMinute($expected)?->format(DateTime::DATABASE_FORMAT));
+        self::assertSame('12:05:33', $instant->format('H:i:s'));
+    }
 }

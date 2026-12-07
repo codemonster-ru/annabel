@@ -113,8 +113,9 @@ class PageManagementController
             }
         }
         $publications = $this->publications->forPages($ids);
+        $calendar = $this->settings->calendar();
         foreach ($pagination['data'] as $item) {
-            $pages[] = $this->payload($item, $publications[$item->id ?? ''] ?? null);
+            $pages[] = $this->payload($item, $publications[$item->id ?? ''] ?? null, $calendar);
         }
 
         return Response::json([
@@ -122,7 +123,7 @@ class PageManagementController
             'total' => $pagination['total'],
             'current_page' => $pagination['current_page'],
             'per_page' => $pagination['per_page'],
-            'calendar' => $this->settings->calendar()->payload(),
+            'calendar' => $calendar->payload(),
             'csrf_token' => csrf_token(),
             'visible_columns' => $this->visibleColumns(),
         ]);
@@ -190,12 +191,14 @@ class PageManagementController
             return Response::json(['message' => 'Forbidden'], 403);
         }
 
+        $calendar = $this->settings->calendar();
+
         return Response::json([
-            'page' => $this->editorPage($page),
+            'page' => $this->editorPage($page, $calendar),
             'owner_options' => $this->authorization->allows($user, 'pages.assign_owner', $page)
                 ? $this->ownerOptions()
                 : [],
-            'calendar' => $this->settings->calendar()->payload(),
+            'calendar' => $calendar->payload(),
             'csrf_token' => csrf_token(),
         ]);
     }
@@ -571,15 +574,15 @@ class PageManagementController
 
         return Response::json([
             'message' => 'Page saved successfully.',
-            'page' => $this->payload($page, $savedPublication) + ($document === null ? [] : ['content_document' => $document]),
+            'page' => $this->payload($page, $savedPublication, $calendar) + ($document === null ? [] : ['content_document' => $document]),
             'calendar' => $calendar->payload(),
         ]);
     }
 
     /** @return array<string,mixed> */
-    private function editorPage(Page $page): array
+    private function editorPage(Page $page, SiteCalendar $calendar): array
     {
-        $payload = $this->payload($page, $page->id === null ? null : $this->publications->find($page->id));
+        $payload = $this->payload($page, $page->id === null ? null : $this->publications->find($page->id), $calendar);
         if ($page->content_document === null) {
             return $payload;
         }
@@ -620,8 +623,17 @@ class PageManagementController
      * @param Publication|null $publication
      * @return array<string, mixed>
      */
-    private function payload(Page $page, ?array $publication): array
+    private function payload(Page $page, ?array $publication, SiteCalendar $calendar): array
     {
+        $from = $page->active_from;
+        $until = $page->active_until;
+        $created = $page->created_at;
+        $activated = $page->activated_at;
+        $updated = $page->updated_at;
+        $published = $from !== null && ($activated === null || $from > $activated) ? $from : ($activated ?? $created);
+        $display = static fn (?\DateTimeInterface $instant): ?string => $instant === null
+            ? null : $calendar->format(DateTime::fromInterface($instant));
+
         return [
             'id' => $page->id,
             'revision' => $page->revision,
@@ -637,11 +649,20 @@ class PageManagementController
             'content' => (string) $page->content,
             'content_mode' => $page->content_document === null ? 'plain-text' : 'components-v1',
             'is_active' => (bool) $page->is_active,
-            'created_at' => $page->created_at?->format(DATE_ATOM),
-            'activated_at' => $page->activated_at?->format(DATE_ATOM),
-            'updated_at' => $page->updated_at?->format(DATE_ATOM),
-            'active_from' => $this->toIso8601($page->active_from),
-            'active_until' => $this->toIso8601($page->active_until),
+            'created_at' => $created?->format(DATE_ATOM),
+            'activated_at' => $activated?->format(DATE_ATOM),
+            'updated_at' => $updated?->format(DATE_ATOM),
+            'active_from' => $this->toIso8601($from),
+            'active_until' => $this->toIso8601($until),
+            'schedule_wall' => [
+                'active_from' => $calendar->wallMinute($from),
+                'active_until' => $calendar->wallMinute($until),
+            ],
+            'display_times' => [
+                'created_at' => $display($created),
+                'updated_at' => $display($updated),
+                'publication_date' => $display($published),
+            ],
         ];
     }
 

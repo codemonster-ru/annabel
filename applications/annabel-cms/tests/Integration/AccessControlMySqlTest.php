@@ -422,13 +422,24 @@ final class AccessControlMySqlTest extends TestCase
         $page = $payload['page'];
         self::assertSame('2026-06-10T13:30:00+00:00', $page['active_from']);
         self::assertSame('2026-12-01T00:00:53+00:00', $page['active_until']);
+        $wall = ['active_from' => '2026-06-10T09:30', 'active_until' => '2026-11-30T19:00'];
+        self::assertSame($wall, $page['schedule_wall']);
+        self::assertSame('10.06.2026 9:30 AM', $page['display_times']['publication_date']);
+        foreach (['created_at', 'updated_at'] as $date) {
+            $localDate = (new \DateTimeImmutable($page[$date]))->setTimezone(new \DateTimeZone($calendar['timezone']));
+            self::assertSame($localDate->format('d.m.Y g:i A'), $page['display_times'][$date]);
+        }
         $stored = db()->table('pages')->where('id', $page['id'])->first();
         self::assertSame('2026-06-10 13:30:00', $stored['active_from']);
         self::assertSame('2026-12-01 00:00:53', $stored['active_until']);
         foreach ([$path, $path . '/' . $page['id']] as $endpoint) {
             $editor = $this->call('GET', $endpoint);
             self::assertSame(200, $editor->getStatusCode(), $editor->getContent());
-            self::assertSame($calendar, json_decode($editor->getContent(), true)['calendar']);
+            $editorPayload = json_decode($editor->getContent(), true);
+            self::assertSame($calendar, $editorPayload['calendar']);
+            $editorPage = $editorPayload['page'] ?? array_column($editorPayload['data'], null, 'id')[$page['id']];
+            self::assertSame($wall, $editorPage['schedule_wall']);
+            self::assertSame($page['display_times'], $editorPage['display_times']);
         }
         ini_set('error_log', $this->directory . '/worker.log');
         $components = $this->call('GET', '/admin/pages/components');
@@ -438,16 +449,26 @@ final class AccessControlMySqlTest extends TestCase
         $changed = $this->call('POST', $settingsPath, $settingsForm + ['timezone' => 'UTC', 'revision' => '3']);
         self::assertSame(200, $changed->getStatusCode(), $changed->getContent());
         $pagePath = $path . '/' . $page['id'];
+        $refreshed = json_decode($this->call('GET', $pagePath)->getContent(), true)['page'];
+        self::assertSame($page['active_from'], $refreshed['active_from']);
+        self::assertSame($page['active_until'], $refreshed['active_until']);
+        self::assertSame(['active_from' => '2026-06-10T13:30', 'active_until' => '2026-12-01T00:00'], $refreshed['schedule_wall']);
+        self::assertSame('10.06.2026 1:30 PM', $refreshed['display_times']['publication_date']);
         $staleForm = $form + ['revision' => $page['revision'], 'active_from' => '2026-11-01T03:30'];
         $staleZone = $this->call('POST', $pagePath, $staleForm);
         self::assertSame(422, $staleZone->getStatusCode(), $staleZone->getContent());
         self::assertArrayHasKey('schedule_timezone', json_decode($staleZone->getContent(), true)['errors']);
         self::assertSame($stored, db()->table('pages')->where('id', $page['id'])->first());
 
-        // An explicitly chosen UTC instant stays exact even if its local minute used to occur twice.
-        $absolute = $this->call('POST', $pagePath, array_replace($staleForm, ['active_from' => '2026-11-01T06:30:17.000Z']));
+        // Resubmitting untouched editor dates preserves the UTC seconds suppressed in wall inputs.
+        $absolute = $this->call('POST', $pagePath, array_replace($staleForm, [
+            'active_from' => '2026-06-10T13:30:00.000Z', 'active_until' => '2026-12-01T00:00:53.000Z',
+        ]));
         self::assertSame(200, $absolute->getStatusCode(), $absolute->getContent());
-        self::assertSame('2026-11-01T06:30:17+00:00', json_decode($absolute->getContent(), true)['page']['active_from']);
+        $resaved = json_decode($absolute->getContent(), true)['page'];
+        self::assertSame($refreshed['active_from'], $resaved['active_from']);
+        self::assertSame($refreshed['active_until'], $resaved['active_until']);
+        self::assertSame($refreshed['schedule_wall'], $resaved['schedule_wall']);
     }
 
     public function testPublicationMetadataAndReferencesFollowPageRevisionAndPermissions(): void

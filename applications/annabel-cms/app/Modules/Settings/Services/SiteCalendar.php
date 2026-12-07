@@ -7,6 +7,7 @@ namespace Codemonster\Cms\Modules\Settings\Services;
 use Codemonster\Cms\Modules\Settings\Models\SiteSetting;
 use Codemonster\DateTime\DateTime;
 use Codemonster\DateTime\InvalidDateTimeException;
+use DateTimeInterface;
 use DateTimeZone;
 
 final readonly class SiteCalendar
@@ -81,5 +82,10 @@ final readonly class SiteCalendar
     public function format(DateTime $instant): string
     {
         return $instant->toTimezone($this->zone)->format($this->dateFormat . ' ' . $this->timeFormat);
+    }
+
+    public function wallMinute(?DateTimeInterface $instant): string
+    {
+        return $instant === null ? '' : DateTime::fromInterface($instant)->toTimezone($this->zone)->format(self::LOCAL_MINUTE);
     }
 }

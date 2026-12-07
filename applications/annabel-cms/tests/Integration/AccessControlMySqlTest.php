@@ -426,11 +426,32 @@ final class AccessControlMySqlTest extends TestCase
         $list = $this->app->handle(new Request('GET', '/admin/pages/data', ['kind' => 'news'], [], ['Accept' => 'application/json']));
         self::assertSame(200, $list->getStatusCode(), $list->getContent());
         self::assertSame([$page['id']], array_column(json_decode($list->getContent(), true)['data'], 'id'));
+
+        $categoryUpdate = '/admin/publication-categories/' . $category['id'] . '/update';
+        $renameForm = ['name' => 'Release updates', 'slug' => $category['slug'], 'revision' => $category['revision']];
+        $renamed = $this->call('POST', $categoryUpdate, $renameForm, $origin);
+        self::assertSame(200, $renamed->getStatusCode(), $renamed->getContent());
+        $expectedCategory = array_replace($category, ['name' => $renameForm['name'], 'revision' => $category['revision'] + 1]);
+        self::assertSame($expectedCategory, json_decode($renamed->getContent(), true)['item']);
+        $staleRename = $this->call('POST', $categoryUpdate, array_replace($renameForm, ['name' => 'Stale category']), $origin);
+        self::assertSame(409, $staleRename->getStatusCode());
+        self::assertSame('revision_conflict', json_decode($staleRename->getContent(), true)['code']);
+
+        $categories = $this->app->handle(new Request('GET', '/admin/publication-categories/data', ['q' => $renameForm['name']], [], ['Accept' => 'application/json']));
+        self::assertSame(200, $categories->getStatusCode(), $categories->getContent());
+        self::assertSame([$expectedCategory], json_decode($categories->getContent(), true)['items']);
+        $readBack = $this->call('GET', $path);
+        self::assertSame(200, $readBack->getStatusCode(), $readBack->getContent());
+        self::assertSame(
+            $publication + ['categories' => [array_diff_key($expectedCategory, ['revision' => true])]],
+            json_decode($readBack->getContent(), true)['page']['publication'],
+        );
+
         $cleared = $this->call('POST', $path, $form + ['revision' => $saved['revision'], 'publication' => 'null'], $origin);
         self::assertSame(200, $cleared->getStatusCode(), $cleared->getContent());
         self::assertNull(json_decode($cleared->getContent(), true)['page']['publication']);
         self::assertFalse(db()->table('page_media')->where('page_id', $page['id'])->where('media_id', $cover)->exists());
-        self::assertSame(200, $this->call('POST', $categoryDelete, ['revision' => $category['revision']], $origin)->getStatusCode());
+        self::assertSame(200, $this->call('POST', $categoryDelete, ['revision' => $expectedCategory['revision']], $origin)->getStatusCode());
     }
 
     public function testResetRevokesExistingSessionAndRememberCredentials(): void

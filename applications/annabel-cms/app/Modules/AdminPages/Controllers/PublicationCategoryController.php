@@ -108,10 +108,10 @@ final readonly class PublicationCategoryController
             return self::invalid('slug', 'Use a slug with lowercase Latin letters, numbers, and hyphens.');
         }
 
-        $table = db()->table('publication_categories');
-        if ((clone $table)->where('slug', $slug)->where('id', '!=', $id ?? 0)->exists()) {
+        if (db()->table('publication_categories')->where('slug', $slug)->where('id', '!=', $id ?? 0)->exists()) {
             return self::invalid('slug', 'This category slug is already in use.');
         }
+        $table = db()->table('publication_categories');
         $values = ['name' => trim($name), 'slug' => $slug, 'revision' => (int) ($row['revision'] ?? 0) + 1];
         if ($row === null) {
             $newId = $table->insertGetId($values);

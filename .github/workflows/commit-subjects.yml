@@ -52,7 +52,7 @@ jobs:
 
           def fetch(*refspecs):
               git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-                  "--filter=tree:0", "origin", *refspecs)
+                  "--no-auto-maintenance", "--filter=tree:0", "origin", *refspecs)
 
           def check(label, subject, *, is_merge=False):
               title = re.sub(r" \(#[0-9]+\)$", "", subject)

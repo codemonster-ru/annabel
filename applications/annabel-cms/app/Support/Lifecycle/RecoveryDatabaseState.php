@@ -94,7 +94,8 @@ final class RecoveryDatabaseState
 
     private static function hashRows(PDO $pdo, \HashContext $hash, string $table, string $order, ?string $excludeOperation): void
     {
-        $attribute = PHP_VERSION_ID >= 80400 ? \Pdo\Mysql::ATTR_USE_BUFFERED_QUERY : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
+        $nativeAttribute = 'Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY';
+        $attribute = defined($nativeAttribute) ? (int) constant($nativeAttribute) : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
         $buffered = $pdo->getAttribute($attribute);
         if (!is_bool($buffered) || ($buffered && !$pdo->setAttribute($attribute, false))) {
             throw new ModuleBootFailure('extension_restore_database_unavailable');

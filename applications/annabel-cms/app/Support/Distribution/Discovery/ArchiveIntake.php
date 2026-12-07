@@ -16,6 +16,8 @@ use Psr\Clock\ClockInterface;
 
 final readonly class ArchiveIntake
 {
+    private const RETRY_DELAYS_MICROS = [100_000, 200_000];
+
     public function __construct(
         private string $staging,
         private string $installationLock,
@@ -50,7 +52,7 @@ final readonly class ArchiveIntake
             $deadline = $started + min(300, $remaining) * 1_000_000_000;
             $result = ['archiveSha256' => $target->archiveSha256, 'targetRef' => $target->targetRef, 'archiveBytes' => $target->archiveBytes];
 
-            for ($attempt = 0; $attempt < 3; ++$attempt) {
+            for ($attempt = 0; ; ++$attempt) {
                 $workspace = new PackageWorkspace($this->staging);
                 try {
                     $path = $this->staging . '/' . $target->archiveSha256 . '.tar';
@@ -79,15 +81,21 @@ final readonly class ArchiveIntake
 
                     return [...$result, 'reused' => false];
                 } catch (TransportFailure $error) {
-                    if (!$error->transient || $attempt === 2 || hrtime(true) >= $deadline) {
+                    $delay = self::RETRY_DELAYS_MICROS[$attempt] ?? null;
+                    if (!$error->transient || $delay === null) {
                         throw $error;
                     }
                 } finally {
                     $workspace->clean();
                 }
-            }
 
-            throw new TransportFailure('distribution_retry_limit');
+                if (hrtime(true) + $delay * 1_000 >= $deadline) {
+                    throw $error;
+                }
+                $this->requireDeadline($deadline, $validUntil);
+                usleep($delay);
+                $this->requireDeadline($deadline, $validUntil);
+            }
         } finally {
             fclose($lock);
         }

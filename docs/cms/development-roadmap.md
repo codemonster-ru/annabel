@@ -182,21 +182,23 @@ additional recovery qualification remain open.
 ## 10. Extension Distribution & Licensing
 
 **OPEN.** On 2026-12-07 the owner resumed Stage 10 engineering after closing
-Stage 11. The team can fix defects and run targeted checks on isolated test
-profiles under the existing engineering authority. The owner decides the
-acceptance boundary, official qualification, and stage closure separately.
+Stage 11 and accepted PR #37. Engineering acceptance covers distribution,
+installation, updates, licensing, and recovery on exact CMS and Distribution
+Server artifacts in a reproducible isolated profile. C10.01–C10.05 remain
+NOT TESTED and are deferred to commercial launch. The owner decides changes
+to R06 and formal stage closure separately.
 [ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2.
-[Stage 10 checkpoint](stage-10-checkpoint.ru.md) · [Engineering completion proposal](stage-10-completion.ru.md)
+[Stage 10 checkpoint](stage-10-checkpoint.ru.md) · [Engineering acceptance and requalification](stage-10-completion.ru.md)
 
 - **Dependencies.** Stage 9, Release and Compatibility and Security evidence,
-  and the owner's decision on publishers, channels, and commercial terms.
+  and the approved first-party publisher and channel model.
 - **Decisions.** Choose source and package format, provenance and admission,
-  update channels, revocation, supported license or entitlement states, and
-  how commercial support handles interrupted updates or unavailable services.
+  update channels, revocation, and supported license or entitlement states.
+  Commercial terms and production support procedures belong to commercial launch.
 - **Done when.** A published test extension can be verified, admitted,
   updated, recovered, and revoked in the trusted model. The proposed licensing
-  rules and supported entitlement transitions have documented tests. This stage
-  is required for offering extension distribution or licensing.
+  rules and supported entitlement transitions have documented tests, and
+  applicable security, data integrity, and resource controls are verified.
 
 ## 11. Production Website
 
@@ -249,7 +251,8 @@ This is the priority record used during Stage 11.
   that will ship, including both frontend builds when in scope.
 - [ ] Qualify the standards required by the features offered. Independent
   module updates require the lifecycle gate. Distribution or paid entitlements
-  also require stage 10. A commercial website deployment requires stage 11.
+  also require Stage 10 and the deferred commercial qualification C10.01–C10.05.
+  A commercial website deployment requires Stage 11.
 
 ## Local public-site review
 

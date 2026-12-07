@@ -180,15 +180,24 @@ final class AdmissionCatalog
             throw new RuntimeException('artifact_publication_digest_mismatch');
         }
         ModuleManifest::read($target, digest: $expectedDigest);
-        $entries[] = ['id' => $module->name, 'version' => $module->version, 'digest' => $expectedDigest];
+        $ownership = $this->ownership();
+        // Keep ordinary admission scoped to the new tree. Preparing a missing hint is an explicit operation.
+        $namespaces = $ownership->read($entries);
+        $entries[$expectedDigest] = ['id' => $module->name, 'version' => $module->version, 'digest' => $expectedDigest];
         $temporary = tempnam($root, 'admission-');
         if ($temporary === false) {
             throw new RuntimeException('admission_publication_failed');
         }
         try {
             $json = json_encode(['schema_version' => 1, 'artifacts' => array_values($entries)], JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT);
-            if (strlen($json) > 131072 || file_put_contents($temporary, $json . "\n") === false
-                || !chmod($temporary, 0444) || !rename($temporary, $root . '/admissions.json')) {
+            if (strlen($json) > 131072 || file_put_contents($temporary, $json . "\n") === false || !chmod($temporary, 0444)) {
+                throw new RuntimeException('admission_publication_failed');
+            }
+            // The hint is bound to the exact catalogue. An interrupted or skipped publication falls back to full verification.
+            if ($namespaces !== null && $module->namespace !== null) {
+                $ownership->publish($entries, $namespaces + [$expectedDigest => $module->namespace]);
+            }
+            if (!rename($temporary, $root . '/admissions.json')) {
                 throw new RuntimeException('admission_publication_failed');
             }
         } finally {
@@ -198,6 +207,51 @@ final class AdmissionCatalog
         }
 
         return $module;
+    }
+
+    /** @internal Choose potentially conflicting admissions without granting artifact trust. */
+    public function ownership(): AdmissionOwnershipIndex
+    {
+        return new AdmissionOwnershipIndex($this->root());
+    }
+
+    /** @internal Prepare the optional read model for an existing protected installation. */
+    public function prepareOwnership(ModuleOperationLock $lock): void
+    {
+        if (!$lock->exclusive || !$lock->hasInstallationFence()) {
+            throw new ModuleBootFailure('extension_writer_fence_unavailable');
+        }
+        $lock->requireWritersOpen();
+        $entries = $this->entries();
+        if ($entries === []) {
+            return;
+        }
+        $namespaces = $this->admittedNamespaces($entries);
+        if ($namespaces === null || !$this->ownership()->publish($entries, $namespaces)) {
+            throw new RuntimeException('admission_ownership_unavailable');
+        }
+    }
+
+    /**
+     * @param array<string, array{id:string,version:string,digest:string}> $entries
+     * @return array<string,string>|null
+     */
+    private function admittedNamespaces(array $entries): ?array
+    {
+        $issues = [];
+        $verified = $this->verify($entries, $issues);
+        if (count($verified) !== count($entries)) {
+            return null;
+        }
+        $namespaces = [];
+        foreach ($verified as $digest => $module) {
+            if ($module->namespace === null) {
+                return null;
+            }
+            $namespaces[$digest] = $module->namespace;
+        }
+
+        return $namespaces;
     }
 
     public function root(): string

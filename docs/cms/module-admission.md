@@ -86,6 +86,26 @@ paths, case collisions, and special files are rejected. The runtime verifies
 the selected approved trees against the catalog. It uses neither timestamps
 nor the existence of files as evidence of approval.
 
+### Admin distribution inventory
+
+Admission can seed an optional ownership index with the first artifact and
+extend it from a trusted matching snapshot. The Distribution list uses it to
+select the exact trees to verify for the visible owners, their possible
+collision peers and the active component registry. The selected trees still
+undergo digest, compatibility and ownership checks. Preview and mutations
+continue using the full inventory.
+
+For an existing installation, the deployment operator can prepare the index
+with `php bin/modules prepare-ownership` on the confirmed installation
+while the writer fence is open. The command verifies every admitted digest
+and uses the exclusive operation lock. The index is bound to the exact
+release and admission catalogue. Both admission and Admin check protected
+index ownership and directories before using its claims. If the index is
+unavailable, Admin uses the full inventory and ordinary admission verifies
+only the new tree. Use the explicit preparation command to rebuild the
+index. Back up `admissions.json` as before. A matching ownership index travels
+with the release and can be rebuilt from its protected admitted trees.
+
 ## Protected release and worker switching
 
 Deploy the release and its parent directories under an operator identity.

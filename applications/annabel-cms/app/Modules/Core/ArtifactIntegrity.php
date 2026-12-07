@@ -11,6 +11,12 @@ final class ArtifactIntegrity
 {
     public static function path(string $root, string $relative, bool $directory = false): string
     {
+        return self::checkedPath($root, $relative, $directory);
+    }
+
+    /** @param array<string|int, int>|null $leafStat */
+    private static function checkedPath(string $root, string $relative, bool $directory, ?array $leafStat = null): string
+    {
         if (!preg_match('#\A[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\z#D', $relative)
             || !is_dir($root) || is_link($root)
         ) {
@@ -18,13 +24,24 @@ final class ArtifactIntegrity
         }
         $root = realpath($root) ?: throw new RuntimeException('invalid_artifact_root');
         $path = $root;
-        foreach (explode('/', $relative) as $segment) {
+        $segments = explode('/', $relative);
+        $last = count($segments) - 1;
+        foreach ($segments as $offset => $segment) {
             $path .= '/' . $segment;
-            if ($segment === '.' || $segment === '..' || is_link($path)) {
+            if ($segment === '.' || $segment === '..' || ($offset !== $last && is_link($path))) {
                 throw new RuntimeException('invalid_artifact_path');
             }
         }
-        if (realpath($path) !== $path || ($directory ? !is_dir($path) : !is_file($path) || self::linked($path))) {
+
+        // Reuse a non-following stat collected by the inventory for this exact leaf.
+        $stat = $leafStat ?? @lstat($path);
+        $type = $stat === false ? 0 : ($stat['mode'] & 0170000);
+        if ($type === 0120000) {
+            throw new RuntimeException('invalid_artifact_path');
+        }
+        if ($stat === false || $type !== ($directory ? 0040000 : 0100000) || realpath($path) !== $path
+            || (!$directory && $stat['nlink'] !== 1)
+        ) {
             throw new RuntimeException('missing_or_invalid_artifact_entry');
         }
 
@@ -73,9 +90,11 @@ final class ArtifactIntegrity
         foreach ($iterator as $entry) {
             $name = substr($entry->getPathname(), strlen($root) + 1);
             $key = strtolower($name);
-            if (isset($names[$key]) || count($entries) >= $maxEntries || $iterator->getDepth() >= $maxDepth
-                || $entry->isLink() || (!$entry->isDir() && !$entry->isFile())
-            ) {
+            if (isset($names[$key]) || count($entries) >= $maxEntries || $iterator->getDepth() >= $maxDepth) {
+                throw new RuntimeException('invalid_artifact_tree');
+            }
+            $stat = @lstat($entry->getPathname());
+            if ($stat === false || !in_array($stat['mode'] & 0170000, [0040000, 0100000], true)) {
                 throw new RuntimeException('invalid_artifact_tree');
             }
             if ($moduleProfile && (
@@ -85,14 +104,15 @@ final class ArtifactIntegrity
                 throw new RuntimeException('invalid_module_artifact_entry');
             }
             $names[$key] = true;
-            $path = self::path($root, $name, $entry->isDir());
-            if ($entry->isFile()) {
-                if ($entry->getSize() > $maxBytes) {
+            $isDirectory = ($stat['mode'] & 0170000) === 0040000;
+            $path = self::checkedPath($root, $name, $isDirectory, $stat);
+            if (!$isDirectory) {
+                if ($stat['size'] > $maxBytes) {
                     throw new RuntimeException('artifact_size_limit');
                 }
-                $maxBytes -= $entry->getSize();
+                $maxBytes -= $stat['size'];
             }
-            $entries[$name] = $entry->isDir() ? 'dir' : ($moduleProfile || !$hashFiles ? '' : self::fileDigest($path));
+            $entries[$name] = $isDirectory ? 'dir' : ($moduleProfile || !$hashFiles ? '' : self::fileDigest($path));
         }
         if ($moduleProfile && $hashFiles) {
             foreach ($entries as $name => $value) {
@@ -109,12 +129,5 @@ final class ArtifactIntegrity
     private static function fileDigest(string $path): string
     {
         return hash_file('sha256', $path) ?: throw new RuntimeException('unreadable_artifact_entry');
-    }
-
-    private static function linked(string $file): bool
-    {
-        $stat = lstat($file);
-
-        return $stat === false || $stat['nlink'] !== 1;
     }
 }

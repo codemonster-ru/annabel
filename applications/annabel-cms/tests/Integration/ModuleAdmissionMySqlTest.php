@@ -202,6 +202,31 @@ final class ModuleAdmissionMySqlTest extends TestCase
         $this->server->exec('RENAME TABLE registry_saved TO module_installations');
     }
 
+    public function testAdmissionExtendsAValidOwnershipIndexAndLeavesAMissingOneUnpublished(): void
+    {
+        $this->installFixture();
+        $this->stage('demo');
+        $first = $this->admit('demo');
+        $index = $this->root . '/extensions/admission-ownership.json';
+        self::assertFileExists($index);
+        self::assertTrue(unlink($index));
+
+        $this->stage('next', static fn (array $module): array => array_replace($module, ['version' => '1.1.0']));
+        $second = $this->admit('next');
+        self::assertFileDoesNotExist($index);
+        $catalogue = json_decode(file_get_contents($this->root . '/extensions/admissions.json'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([$first, $second], array_column($catalogue['artifacts'], 'digest'));
+
+        $this->cli(['bin/modules', 'prepare-ownership']);
+        $prepared = json_decode(file_get_contents($index), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([$first, $second], array_keys($prepared['namespaces']));
+
+        $this->stage('further', static fn (array $module): array => array_replace($module, ['version' => '1.2.0']));
+        $third = $this->admit('further');
+        $extended = json_decode(file_get_contents($index), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([$first, $second, $third], array_keys($extended['namespaces']));
+    }
+
     public function testSchemaTwoTableOwnershipDependenciesAndReinstall(): void
     {
         $this->installFixture();

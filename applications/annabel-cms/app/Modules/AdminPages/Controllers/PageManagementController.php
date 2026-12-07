@@ -3,6 +3,7 @@
 namespace Codemonster\Cms\Modules\AdminPages\Controllers;
 
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
+use Codemonster\Cms\Modules\AdminPages\Services\PageContentHistory;
 use Codemonster\Cms\Modules\AdminPages\Services\PageDraftStore;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
@@ -39,6 +40,8 @@ class PageManagementController
 {
     private const TABLE_KEY = 'pages';
 
+    private const PRIVATE_HEADERS = ['Cache-Control' => 'private, no-store'];
+
     /** @var list<string> */
     private const ALL_COLUMNS = ['actions', 'id', 'title', 'slug', 'is_active', 'sort_order', 'created_at', 'updated_at'];
 
@@ -59,6 +62,7 @@ class PageManagementController
         private PublicationStore $publications,
         private SiteSettings $settings,
         private PageDraftStore $drafts,
+        private PageContentHistory $history,
     ) {
     }
 
@@ -213,7 +217,7 @@ class PageManagementController
             return $this->writePage($request, null);
         }
 
-        return $this->save($request, new Page());
+        return db()->transaction(fn (): Response => $this->save($request, new Page()));
     }
 
     public function update(Request $request, string $id): Response
@@ -324,10 +328,119 @@ class PageManagementController
             return match ($action) {
                 'publish' => $this->promoteDraft($page, $draft, $actor),
                 'schedule' => $this->scheduleDraft($request, $page, $draft, $actor),
-                'discard' => $this->discardDraft($page),
+                'discard' => $this->discardDraft($page, $draft),
                 default => Response::json(['message' => 'Page draft action not found.'], 404),
             };
         });
+    }
+
+    public function history(Request $request, string $id, ?string $entry = null): Response
+    {
+        $page = Page::find($id);
+        if (!$page instanceof Page) {
+            return Response::json(['message' => 'Page not found.'], 404, self::PRIVATE_HEADERS);
+        }
+        $user = $this->users->current(forceRefresh: true);
+        if ($user === null || $this->authorization->denies($user, 'admin.access')
+            || $this->authorization->denies($user, 'pages.update', $page)
+        ) {
+            return Response::json(['message' => 'Forbidden'], 403, self::PRIVATE_HEADERS);
+        }
+
+        $calendar = $this->settings->calendar();
+        if ($entry === null) {
+            return Response::json(
+                $this->history->list($page, $this->positiveInteger($request->query('page'), 1), $calendar),
+                headers: self::PRIVATE_HEADERS,
+            );
+        }
+        $record = $this->history->find($page, $entry);
+
+        return $record === null
+            ? $this->missingRevision()
+            : Response::json(['item' => $this->history->preview($record, $calendar)], headers: self::PRIVATE_HEADERS);
+    }
+
+    public function restoreRevision(Request $request, string $id, string $entry): Response
+    {
+        if (!$this->sameOrigin($request)) {
+            return Response::json(['message' => 'You cannot make this change.'], 403, self::PRIVATE_HEADERS);
+        }
+
+        $response = app(AccessTransaction::class)->run(function () use ($request, $id, $entry): Response {
+            $user = $this->users->current(forceRefresh: true);
+            $page = Page::find($id);
+            if (!$page instanceof Page) {
+                return Response::json(['message' => 'Page not found.'], 404);
+            }
+            if ($user === null || $this->authorization->denies($user, 'admin.access')
+                || $this->authorization->denies($user, 'pages.update', $page)
+            ) {
+                return Response::json(['message' => 'Forbidden'], 403);
+            }
+            $revision = WriteRevision::expected($request);
+            if ($revision === null) {
+                return WriteRevision::required();
+            }
+            if ($revision !== $page->revision) {
+                return WriteRevision::conflict();
+            }
+            $record = $this->history->find($page, $entry);
+            if ($record === null) {
+                return $this->missingRevision();
+            }
+            $pending = $this->drafts->find($id);
+            $document = $record['content_document'];
+            if ($document === null && ($page->content_document !== null || isset($pending['attributes']['content_document']))) {
+                if (strlen($record['content']) > ComponentDocument::MAX_BYTES) {
+                    return $this->invalid('content_document', 'The text in this revision is too long for the block editor.');
+                }
+                $document = $this->restoredTextDocument($record['content']);
+            }
+            $window = static fn (?\DateTimeInterface $value): string => $value === null ? ''
+                : DateTime::fromInterface($value)->toTimezone('UTC')->format('Y-m-d\TH:i:s.v\Z');
+            $body = [
+                'revision' => $revision,
+                'slug' => $record['slug'],
+                'title' => $record['title'],
+                'sort_order' => $record['sort_order'],
+                'meta_title' => $record['meta_title'],
+                'meta_description' => $record['meta_description'],
+                'content' => $record['content'],
+                'publication' => $record['publication'],
+                'is_active' => $page->is_active ? '1' : '0',
+                'active_from' => $window($page->active_from),
+                'active_until' => $window($page->active_until),
+                'owner_id' => '',
+                'convert_legacy' => '1',
+            ];
+            $input = new Request('POST', '/', body: $body, headers: ['Origin' => $request->header('Origin')]);
+
+            return $this->save($input, $page, $document, $user, restoring: true);
+        });
+
+        return $response->withHeaders(self::PRIVATE_HEADERS);
+    }
+
+    private function missingRevision(): Response
+    {
+        return Response::json(['message' => 'Page content revision not found.', 'code' => 'page_history_missing'], 404, self::PRIVATE_HEADERS);
+    }
+
+    private function restoredTextDocument(string $content): string
+    {
+        $id = bin2hex(random_bytes(16));
+        $id[12] = '4';
+        $id[16] = '8';
+        $uuid = substr($id, 0, 8) . '-' . substr($id, 8, 4) . '-' . substr($id, 12, 4) . '-' . substr($id, 16, 4) . '-' . substr($id, 20);
+
+        return ComponentDocument::encode(['version' => 1, 'blocks' => [[
+            'id' => $uuid,
+            'type' => 'annabel/plain-text',
+            'schemaVersion' => 1,
+            'data' => ['text' => $content],
+            'settings' => (object) [],
+        ]]]);
     }
 
     /** Invoked by the installed CMS scheduler with the deployment's writer gate held open. */
@@ -418,11 +531,15 @@ class PageManagementController
             && ($fields['active_until'] === null || $fields['active_until'] >= $at);
     }
 
-    private function discardDraft(Page $page): Response
+    /** @param Draft $draft */
+    private function discardDraft(Page $page, array $draft): Response
     {
+        $previous = clone $page;
         if (!$this->drafts->advance($page)) {
             return WriteRevision::conflict();
         }
+        $id = $page->id ?? throw new RuntimeException('A draft requires a persisted page.');
+        $this->history->captureBaseline($previous, $this->publications->find($id), $draft, $this->historyState($previous));
         $this->drafts->discard($page);
 
         return $this->draftResponse($page, $this->settings->calendar(), 'Page draft discarded successfully.');
@@ -440,6 +557,11 @@ class PageManagementController
         $start = $this->databaseDate($page->active_from);
 
         return $page->id !== null && $page->is_active && ($start === null || $start <= $this->nowUtc());
+    }
+
+    private function historyState(Page $page): string
+    {
+        return $this->hasLiveVersion($page) ? 'published' : 'unpublished';
     }
 
     private function sameOrigin(Request $request): bool
@@ -526,6 +648,7 @@ class PageManagementController
         ?AuthenticatedUser $user = null,
         bool $promoting = false,
         bool $scheduled = false,
+        bool $restoring = false,
     ): Response {
         $user ??= $this->users->current();
         if ($user === null) {
@@ -541,8 +664,9 @@ class PageManagementController
             return WriteRevision::conflict();
         }
 
-        $pending = $page->id !== null && !$promoting ? $this->drafts->find($page->id) : null;
-        $draftOnly = !$promoting && ($pending !== null || $this->hasLiveVersion($page));
+        $previousDraft = $page->id === null ? null : $this->drafts->find($page->id);
+        $pending = $promoting ? null : $previousDraft;
+        $draftOnly = !$promoting && ($pending !== null || $this->hasLiveVersion($page) || ($restoring && $page->is_active));
         if ($draftOnly && !$this->sameOrigin($request)) {
             return Response::json(['message' => 'You cannot make this change.'], 403);
         }
@@ -589,6 +713,13 @@ class PageManagementController
                     throw new ComponentFailure('legacy_conversion_requires_original_text');
                 }
             } catch (ComponentFailure $error) {
+                if ($restoring && $error->getMessage() === 'legacy_conversion_requires_original_text') {
+                    return $this->invalid('content_document', 'Finish or discard the current conversion before restoring different legacy text.');
+                }
+                if ($restoring && $error->getMessage() === 'component_definition_unavailable') {
+                    return $this->invalid('content_document', 'A component needed for this revision is unavailable. Ask an administrator to enable it.');
+                }
+
                 return $this->componentError($error);
             }
         }
@@ -666,7 +797,7 @@ class PageManagementController
         }
 
         $isActive = in_array((string) $request->input('is_active'), ['1', 'true', 'on'], true);
-        $currentOwnerId = $page->owner_id ?? ($draftOnly || $promoting ? null : $user->id);
+        $currentOwnerId = $page->owner_id ?? ($draftOnly || $promoting || $restoring ? null : $user->id);
         $requestedOwnerId = $request->input('owner_id') ?? $pending['attributes']['owner_id'] ?? null;
 
         if ($requestedOwnerId !== null && $requestedOwnerId !== '') {
@@ -711,10 +842,15 @@ class PageManagementController
                 return $this->invalid($error->field, $error->getMessage());
             }
         }
-        if ($attached !== []) {
+        $mediaToVerify = $restoring ? $currentMedia : $attached;
+        if ($mediaToVerify !== []) {
             try {
-                app(MediaLibrary::class)->verifyReferences($attached);
+                app(MediaLibrary::class)->verifyReferences($mediaToVerify);
             } catch (ComponentFailure $error) {
+                if ($restoring && $error->getMessage() === 'media_missing_reference') {
+                    return $this->invalid('content_document', 'This revision references a file that is no longer in the media library.');
+                }
+
                 return $this->componentError($error);
             }
         }
@@ -739,20 +875,26 @@ class PageManagementController
         if ($scheduled && !$this->availableAt($attributes, $this->nowUtc())) {
             return $this->invalid('publish_at', 'The publication window of the draft has ended.');
         }
+        $before = $isNew ? null : clone $page;
         if ($draftOnly) {
             if (!$this->drafts->save($page, $attributes, $publication === null ? null : array_diff_key($publication, ['categories' => true]), $currentMedia)) {
                 return WriteRevision::conflict();
             }
 
-            return $this->draftResponse($page, $calendar, 'Page draft saved successfully.');
+            if ($before !== null) {
+                $this->history->captureBaseline($before, $previousPublication, $previousDraft, $this->historyState($before));
+            }
+            $this->history->append($page, $attributes, $publication, 'draft', $this->clock->now());
+
+            return $this->draftResponse($page, $calendar, $restoring ? 'Page revision restored as a draft.' : 'Page draft saved successfully.');
         }
         if ($isNew) {
             $attributes['created_by'] = $user->id;
         }
 
-        if (!$isActive) {
+        if (!$isActive && !$restoring) {
             $attributes['activated_at'] = null;
-        } elseif ($page->activated_at === null) {
+        } elseif ($isActive && $page->activated_at === null) {
             $attributes['activated_at'] = DateTime::now($this->clock, 'UTC')->format(DateTime::DATABASE_FORMAT);
         }
 
@@ -784,9 +926,17 @@ class PageManagementController
         if ($promoting) {
             $this->drafts->discard($page);
         }
+        if ($before !== null) {
+            $this->history->captureBaseline($before, $previousPublication, $previousDraft, $this->historyState($before));
+        }
+        $this->history->append($page, $attributes, $savedPublication, $this->historyState($page), $page->updated_at ?? $page->created_at);
 
         return Response::json([
-            'message' => $promoting ? 'Page draft published successfully.' : 'Page saved successfully.',
+            'message' => match (true) {
+                $promoting => 'Page draft published successfully.',
+                $restoring => 'Page revision restored successfully.',
+                default => 'Page saved successfully.',
+            },
             'page' => $this->payload($page, $savedPublication, $calendar) + ($document === null ? [] : ['content_document' => $document]),
             'draft' => null,
             'calendar' => $calendar->payload(),

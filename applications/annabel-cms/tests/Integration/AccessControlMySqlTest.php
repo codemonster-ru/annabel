@@ -6,6 +6,7 @@ use Codemonster\Annabel\Application;
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Services\AdminAssetManager;
 use Codemonster\Cms\Modules\AdminPages\Controllers\PageManagementController;
+use Codemonster\Cms\Modules\AdminPages\Services\PageDraftStore;
 use Codemonster\Cms\Modules\Auth\Models\User;
 use Codemonster\Cms\Modules\Auth\Services\AccessConfirmation;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
@@ -644,6 +645,179 @@ final class AccessControlMySqlTest extends TestCase
         self::assertNull($afterDiscard['draft']);
         self::assertSame($cover, $afterDiscard['page']['publication']['cover_media_id']);
         self::assertSame('Private body', $afterDiscard['page']['content']);
+    }
+
+    public function testPageHistoryRestoresAsAnOwnedPrivateDraftAndPreservesCurrentPublication(): void
+    {
+        $origin = 'https://cms.example.test';
+        config(['cms.origin' => $origin]);
+        $clock = new FrozenClock(new \DateTimeImmutable('2026-12-07T09:00:00+00:00'));
+        $this->app->getContainer()->instance(ClockInterface::class, $clock);
+        $owner = $this->user('history-owner');
+        $other = $this->user('history-other');
+        $role = $this->role('history-editor', ['admin.access', 'pages.update.own']);
+        $this->assign($owner, $role);
+        $this->assign($other, $role);
+        $id = (int) db()->table('pages')->insertGetId([
+            'slug' => 'public-history', 'title' => 'Public title', 'content' => 'Public body',
+            'owner_id' => $owner, 'is_active' => 1, 'active_from' => '2026-12-01 09:00:00',
+            'active_until' => '2026-12-31 09:00:00', 'created_by' => $this->root, 'updated_by' => $this->root,
+            'created_at' => '2026-12-01 09:00:00', 'updated_at' => '2026-12-01 09:00:00',
+            'activated_at' => '2026-12-01 09:00:00', 'revision' => 1,
+        ]);
+        $path = '/admin/pages/' . $id;
+        $history = $path . '/history';
+        $edit = '/admin/pages/data/' . $id;
+        $this->login('first-admin', $this->firstAdminPassword);
+        $page = Page::find($id);
+        self::assertInstanceOf(Page::class, $page);
+        $oldDraft = [
+            'slug' => 'previous-private-slug', 'title' => 'Previous draft', 'content' => 'Previous private text',
+            'sort_order' => 10, 'meta_title' => 'Previous SEO', 'meta_description' => null,
+            'updated_by' => $owner, 'owner_id' => $other, 'is_active' => 0, 'active_from' => null, 'active_until' => null,
+        ];
+        self::assertTrue($this->app->make(PageDraftStore::class)->save($page, $oldDraft, null, []));
+        self::assertSame([], json_decode($this->call('GET', $history)->getContent(), true)['data']);
+        $saved = $this->call('POST', $edit, [
+            'revision' => $page->revision, 'slug' => 'new-private-slug', 'title' => 'New pending draft',
+            'content' => 'New private text', 'owner_id' => $other, 'is_active' => '1',
+        ], $origin);
+        self::assertSame(200, $saved->getStatusCode(), $saved->getContent());
+        $scheduled = $this->call('POST', $path . '/draft/schedule', [
+            'revision' => json_decode($saved->getContent(), true)['page']['revision'], 'publish_at' => '2026-12-08T09:00:00.000Z',
+        ], $origin);
+        self::assertSame(200, $scheduled->getStatusCode(), $scheduled->getContent());
+        $draft = json_decode($scheduled->getContent(), true)['draft'];
+        self::assertNotNull($draft['scheduled_at']);
+
+        $list = $this->call('GET', $history);
+        self::assertSame(200, $list->getStatusCode(), $list->getContent());
+        self::assertSame('private, no-store', $list->getHeaderLine('Cache-Control'));
+        $listing = json_decode($list->getContent(), true);
+        self::assertSame(3, $listing['total']);
+        self::assertSame(20, $listing['per_page']);
+        [$recent, $old, $baseline] = $listing['data'];
+        self::assertSame(['draft', 'draft', 'published'], array_column($listing['data'], 'state'));
+        self::assertSame('New pending draft', $recent['title']);
+        self::assertSame('2026-12-07T09:00:00+00:00', $recent['saved_at']);
+        self::assertNotEmpty($recent['saved_display']);
+        self::assertSame('Public title', $baseline['title']);
+        self::assertSame('2026-12-01T09:00:00+00:00', $baseline['saved_at']);
+        self::assertSame(['id' => $owner, 'label' => 'history-owner'], $old['actor']);
+        self::assertNull($old['saved_at']);
+        self::assertArrayNotHasKey('content', $old);
+        $previewPath = $history . '/' . $old['id'];
+        $preview = $this->call('GET', $previewPath);
+        self::assertSame(200, $preview->getStatusCode(), $preview->getContent());
+        self::assertSame('private, no-store', $preview->getHeaderLine('Cache-Control'));
+        $item = json_decode($preview->getContent(), true)['item'];
+        self::assertSame('Previous private text', $item['content']);
+        self::assertSame('Previous SEO', $item['meta_title']);
+        self::assertArrayNotHasKey('owner_id', $item);
+        self::assertArrayNotHasKey('scheduled_at', $item);
+
+        $restore = $previewPath . '/restore';
+        $body = ['revision' => $draft['revision']];
+        $this->login('history-other', 'User-test-password');
+        self::assertSame(403, $this->call('GET', $history)->getStatusCode());
+        self::assertSame(403, $this->call('GET', $previewPath)->getStatusCode());
+        self::assertSame(403, $this->call('POST', $restore, $body, $origin)->getStatusCode());
+        $this->login('history-owner', 'User-test-password');
+        self::assertSame(419, $this->app->handle(new Request('POST', $restore, [], $body, [
+            'Accept' => 'application/json', 'Origin' => $origin,
+        ]))->getStatusCode());
+        self::assertSame(403, $this->call('POST', $restore, $body)->getStatusCode());
+        self::assertSame(409, $this->call('POST', $restore, ['revision' => $draft['revision'] - 1], $origin)->getStatusCode());
+        self::assertSame(404, $this->call('POST', $history . '/9999999999/restore', $body, $origin)->getStatusCode());
+
+        $before = db()->table('pages')->where('id', $id)->first();
+        self::assertNotNull($before);
+        $restored = $this->call('POST', $restore, $body, $origin);
+        self::assertSame(200, $restored->getStatusCode(), $restored->getContent());
+        self::assertSame('private, no-store', $restored->getHeaderLine('Cache-Control'));
+        $result = json_decode($restored->getContent(), true);
+        self::assertSame('Previous private text', $result['draft']['content']);
+        self::assertSame('Previous SEO', $result['draft']['meta_title']);
+        self::assertSame($owner, $result['draft']['owner_id']);
+        self::assertTrue($result['draft']['is_active']);
+        self::assertSame($result['page']['active_from'], $result['draft']['active_from']);
+        self::assertSame($result['page']['active_until'], $result['draft']['active_until']);
+        self::assertNull($result['draft']['scheduled_at']);
+        self::assertSame(array_replace($before, ['revision' => $draft['revision'] + 1]), db()->table('pages')->where('id', $id)->first());
+        $at = $clock->now()->format('Y-m-d H:i:s');
+        self::assertSame('Public body', Page::published($at)->where('slug', 'public-history')->first()?->content);
+        self::assertNull(Page::published($at)->where('slug', 'previous-private-slug')->first());
+        self::assertSame(4, json_decode($this->call('GET', $history)->getContent(), true)['total']);
+        self::assertSame('New private text', json_decode($this->call('GET', $history . '/' . $recent['id'])->getContent(), true)['item']['content']);
+    }
+
+    public function testPageHistoryRejectsMissingHistoricalReferencesWithoutChangingTheCurrentEdition(): void
+    {
+        $origin = 'https://cms.example.test';
+        config(['cms.origin' => $origin]);
+        $this->login('first-admin', $this->firstAdminPassword);
+        $category = $this->call('POST', '/admin/publication-categories/create', ['name' => 'Old rubric', 'slug' => 'old-rubric'], $origin);
+        self::assertSame(201, $category->getStatusCode(), $category->getContent());
+        $rubric = json_decode($category->getContent(), true)['item'];
+        $form = ['slug' => 'archived-news', 'title' => 'First version', 'content' => 'First text', 'is_active' => '0'];
+        $created = $this->call('POST', '/admin/pages/data', $form, $origin);
+        self::assertSame(200, $created->getStatusCode(), $created->getContent());
+        $page = json_decode($created->getContent(), true)['page'];
+        $edit = '/admin/pages/data/' . $page['id'];
+        $history = '/admin/pages/' . $page['id'] . '/history';
+        $withRubric = $this->call('POST', $edit, array_replace($form, [
+            'revision' => $page['revision'], 'title' => 'With an old rubric', 'publication' => ['kind' => 'news', 'category_ids' => [$rubric['id']]],
+        ]), $origin);
+        self::assertSame(200, $withRubric->getStatusCode(), $withRubric->getContent());
+        $current = $this->call('POST', $edit, array_replace($form, [
+            'revision' => json_decode($withRubric->getContent(), true)['page']['revision'],
+            'title' => 'Current version', 'content' => 'Current text', 'publication' => ['kind' => 'news'],
+        ]), $origin);
+        self::assertSame(200, $current->getStatusCode(), $current->getContent());
+        $currentPage = json_decode($current->getContent(), true)['page'];
+        self::assertSame(200, $this->call('POST', '/admin/publication-categories/' . $rubric['id'] . '/delete', [
+            'revision' => $rubric['revision'],
+        ], $origin)->getStatusCode());
+
+        $listing = json_decode($this->call('GET', $history)->getContent(), true);
+        self::assertSame(3, $listing['total']);
+        $before = db()->table('pages')->where('id', $page['id'])->first();
+        $body = ['revision' => $currentPage['revision']];
+        $failed = $this->call('POST', $history . '/' . $listing['data'][1]['id'] . '/restore', $body, $origin);
+        self::assertSame(422, $failed->getStatusCode(), $failed->getContent());
+        self::assertArrayHasKey('publication.category_ids', json_decode($failed->getContent(), true)['errors']);
+        self::assertSame($before, db()->table('pages')->where('id', $page['id'])->first());
+        self::assertSame($listing, json_decode($this->call('GET', $history)->getContent(), true));
+
+        $restored = $this->call('POST', $history . '/' . $listing['data'][2]['id'] . '/restore', $body, $origin);
+        self::assertSame(200, $restored->getStatusCode(), $restored->getContent());
+        $result = json_decode($restored->getContent(), true);
+        self::assertNull($result['draft']);
+        self::assertFalse($result['page']['is_active']);
+        self::assertNull($result['page']['publication']);
+        self::assertSame('First text', $result['page']['content']);
+        self::assertSame($currentPage['owner_id'], $result['page']['owner_id']);
+        self::assertSame(4, json_decode($this->call('GET', $history)->getContent(), true)['total']);
+
+        $published = $this->call('POST', $edit, array_replace($form, [
+            'revision' => $result['page']['revision'], 'is_active' => '1',
+        ]), $origin);
+        self::assertSame(200, $published->getStatusCode(), $published->getContent());
+        $edited = $this->call('POST', $edit, array_replace($form, [
+            'revision' => json_decode($published->getContent(), true)['page']['revision'],
+            'title' => 'Current draft', 'content' => 'Current private text', 'is_active' => '1',
+        ]), $origin);
+        self::assertSame(200, $edited->getStatusCode(), $edited->getContent());
+        $before = json_decode($edited->getContent(), true);
+        self::assertSame('Current private text', $before['draft']['content']);
+        $failed = $this->call('POST', $history . '/' . $listing['data'][1]['id'] . '/restore', [
+            'revision' => $before['page']['revision'],
+        ], $origin);
+        self::assertSame(422, $failed->getStatusCode(), $failed->getContent());
+        $after = json_decode($this->call('GET', $edit)->getContent(), true);
+        self::assertSame($before['page'], $after['page']);
+        self::assertSame($before['draft'], $after['draft']);
+        self::assertSame(6, json_decode($this->call('GET', $history)->getContent(), true)['total']);
     }
 
     public function testScheduledDraftPromotionChecksWindowAndCurrentActorAuthority(): void

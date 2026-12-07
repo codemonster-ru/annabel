@@ -56,15 +56,25 @@ final readonly class ProtectedTrustStore implements TrustStore
             }
             $digest = hash('sha256', $bytes);
             $pointer = self::encode(['revision' => 1, 'sha256' => $digest]);
-            self::requireExactEntries($this->stateDirectory, [$digest . '.json' => $bytes]);
-            self::requireExactEntries($this->anchorDirectory, ['anchor' => $pointer, 'pending' => $pointer], allowLock: true);
+            $stateTemporary = self::checkInitialFiles($this->stateDirectory, [$digest . '.json'], $bytes);
+            $anchorTemporary = self::checkInitialFiles($this->anchorDirectory, ['anchor', 'pending'], $pointer, allowLock: true);
             $anchor = $this->anchor('anchor');
+            if ($anchor !== null || $this->anchor('pending') !== null) {
+                // A pointer is meaningful only if its exact snapshot is present.
+                $this->snapshot(['revision' => 1, 'sha256' => $digest]);
+            }
+            if ($stateTemporary !== null && $anchorTemporary !== null) {
+                throw new ProtocolError('trust_state_recovery_mismatch');
+            }
+            $temporary = $stateTemporary ?? $anchorTemporary;
+            if ($temporary !== null) {
+                if (!@unlink($temporary)) {
+                    throw new ProtocolError('trust_state_interrupted');
+                }
+                self::syncDirectory(dirname($temporary));
+            }
             if ($anchor !== null) {
                 return $this->read();
-            }
-            if ($this->anchor('pending') !== null) {
-                // A pending pointer is meaningful only if its exact snapshot is present.
-                $this->snapshot(['revision' => 1, 'sha256' => $digest]);
             }
 
             return $this->publish(1, $state);
@@ -81,27 +91,32 @@ final readonly class ProtectedTrustStore implements TrustStore
         }
     }
 
-    /** @param non-empty-array<string,string> $expected */
-    private static function requireExactEntries(string $directory, array $expected, bool $allowLock = false): void
+    /** @param non-empty-list<string> $authoritative */
+    private static function checkInitialFiles(string $directory, array $authoritative, string $expected, bool $allowLock = false): ?string
     {
         $entries = @scandir($directory);
         if ($entries === false) {
             throw new ProtocolError('trust_state_unavailable');
         }
+        $temporary = null;
         foreach (array_diff($entries, $allowLock ? ['.', '..', 'lock'] : ['.', '..']) as $name) {
             $file = $directory . '/' . $name;
-            $value = $expected[$name] ?? null;
-            if ($value !== null && self::file($file, strlen($value)) === $value) {
+            if (in_array($name, $authoritative, true) && self::file($file, strlen($expected)) === $expected) {
                 continue;
             }
-            if (preg_match('/\A\.pending-[a-f0-9]{32}\z/D', $name) === 1
-                && in_array(self::file($file, self::MAX_SNAPSHOT), $expected, true)
-            ) {
-                continue;
+            if ($temporary === null && preg_match('/\A\.pending-[a-f0-9]{32}\z/D', $name) === 1) {
+                $bytes = self::file($file, strlen($expected));
+                if ($bytes !== null && str_starts_with($expected, $bytes)) {
+                    $temporary = $file;
+
+                    continue;
+                }
             }
 
             throw new ProtocolError('trust_state_recovery_mismatch');
         }
+
+        return $temporary;
     }
 
     public function load(): TrustSnapshot
@@ -260,7 +275,7 @@ final readonly class ProtectedTrustStore implements TrustStore
             throw new ProtocolError('trust_anchor_missing');
         }
 
-        $created = $provision ? @fopen($path, 'x+b') : false;
+        $created = $provision ? self::createPrivate($path) : false;
         $handle = $created !== false ? $created : @fopen($path, 'rb');
         if ($handle === false) {
             throw new ProtocolError('trust_anchor_missing');
@@ -331,7 +346,7 @@ final readonly class ProtectedTrustStore implements TrustStore
     private static function atomic(string $destination, string $bytes): void
     {
         $temp = dirname($destination) . '/.pending-' . bin2hex(random_bytes(16));
-        $handle = @fopen($temp, 'xb');
+        $handle = self::createPrivate($temp);
         if ($handle === false) {
             throw new ProtocolError('trust_state_write_failed');
         }
@@ -350,6 +365,17 @@ final readonly class ProtectedTrustStore implements TrustStore
         }
 
         self::syncDirectory(dirname($destination));
+    }
+
+    /** @return resource|false */
+    private static function createPrivate(string $path)
+    {
+        $mask = umask(0077);
+        try {
+            return @fopen($path, 'x+b');
+        } finally {
+            umask($mask);
+        }
     }
 
     private static function syncDirectory(string $directory): void

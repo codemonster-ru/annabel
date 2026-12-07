@@ -15,7 +15,7 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 CMS = ROOT.parent / 'annabel-cms' / 'app'
 PROTOCOL = 'Support/Distribution/Protocol'
-PROTOCOL_MANIFEST = 'fc0d33bf9962cddcb24843ee5eac74978f0bf660bb5205307ded495651474eb5'
+PROTOCOL_MANIFEST = '7b074c18ef869483c997ff57f5f0ed815fc27cbc351aa79192ac82c5bf0b4ef1'
 PACKAGE = 'Support/Distribution/Package'
 DATA = [
     'Modules/Auth/Services/PermissionRegistry.php',

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Tests\Unit\Support\Distribution;
 
 use Codemonster\Cms\Support\Distribution\Protocol\ProtectedTrustStore;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 
 final class ProtectedTrustStoreTest extends ProtocolTestCase
@@ -25,6 +26,66 @@ final class ProtectedTrustStoreTest extends ProtocolTestCase
         self::assertSame($digest, $snapshot->sha256);
         self::assertSame($state, $snapshot->state);
         self::assertSame($digest, $this->store->provisionExact($state)->sha256);
+    }
+
+    /** @return iterable<string,array{string,int}> */
+    public static function initialInterruptions(): iterable
+    {
+        yield 'empty snapshot temporary' => ['state', 0];
+        yield 'partial snapshot write' => ['state', 19];
+        yield 'empty pointer temporary' => ['anchor', 0];
+        yield 'partial pointer write' => ['anchor', 19];
+    }
+
+    #[DataProvider('initialInterruptions')]
+    public function testExactInitialIntentRestartsItsInterruptedWrite(string $directory, int $written): void
+    {
+        $state = ['policyGeneration' => 1, 'policySha256' => hash('sha256', 'fixture policy')];
+        $bytes = json_encode(['revision' => 1, 'state' => $state], JSON_THROW_ON_ERROR);
+        $digest = hash('sha256', $bytes);
+        $pointer = json_encode(['revision' => 1, 'sha256' => $digest], JSON_THROW_ON_ERROR);
+        $this->store->requireUnprovisioned();
+        if ($directory === 'anchor') {
+            $this->writeProtected($this->area . '/state/' . $digest . '.json', $bytes);
+        }
+        $temporary = $this->area . '/' . $directory . '/.pending-' . str_repeat('a', 32);
+        $this->writeProtected($temporary, substr($directory === 'state' ? $bytes : $pointer, 0, $written));
+
+        $this->refused('trust_state_already_present', fn () => $this->store->provision($state));
+        $resumed = $this->store->provisionExact($state);
+        self::assertSame($digest, $resumed->sha256);
+        self::assertSame($state, $resumed->state);
+        self::assertFileDoesNotExist($temporary);
+        self::assertSame($pointer, file_get_contents($this->area . '/anchor/anchor'));
+    }
+
+    public function testExactInitialRecoveryDoesNotRemoveUnknownOrUnprotectedResidue(): void
+    {
+        $state = ['policyGeneration' => 1];
+        $this->store->requireUnprovisioned();
+        $temporary = $this->area . '/state/.pending-' . str_repeat('a', 32);
+        $this->writeProtected($temporary, '{"revision":2');
+        $this->refused('trust_state_recovery_mismatch', fn () => $this->store->provisionExact($state));
+        self::assertSame('{"revision":2', file_get_contents($temporary));
+
+        $this->writeProtected($temporary, '{"revision":1');
+        $unexpected = $this->area . '/anchor/other';
+        $this->writeProtected($unexpected, '');
+        $this->refused('trust_state_recovery_mismatch', fn () => $this->store->provisionExact($state));
+        self::assertFileExists($temporary);
+        self::assertFileExists($unexpected);
+        self::assertTrue(unlink($unexpected));
+
+        self::assertTrue(link($temporary, $this->area . '/linked'));
+        $this->refused('trust_state_path_unprotected', fn () => $this->store->provisionExact($state));
+        self::assertFileExists($temporary);
+        self::assertFileDoesNotExist($this->area . '/anchor/anchor');
+    }
+
+    private function writeProtected(string $path, string $bytes): void
+    {
+        self::assertSame(strlen($bytes), file_put_contents($path, $bytes));
+        self::assertTrue(chmod($path, 0600));
     }
 
     public function testStateRestoreCannotLowerExistingProtectedAnchor(): void

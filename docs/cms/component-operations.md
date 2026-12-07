@@ -77,6 +77,21 @@ Page documents, reports the controlled unavailability through the existing
 public path and refuses a conflicting enabled dependent. Keep the incident
 record with the verified release and module snapshots.
 
+## Media library
+
+Run the bundled migrations with `php vendor/bin/annabel migrate` during the
+closed upgrade. Keep `storage/app/media` with the matching database and
+private runtime backup. The PHP worker stores media there outside `public`.
+Keep the 512 KiB limit for structured Page and preview endpoints. Allow
+multipart overhead above the 2 MiB file limit on `/admin/media/upload`.
+
+Editors can upload JPEG, PNG, WebP, PDF and TXT in Media Library and select
+them in the Media block. The library stores alternative text for images.
+A file becomes public while at least one published Page within its activity
+window references it. A published Page can display its images and offer
+documents for download. Remove all block references before deleting a file,
+including references in unpublished Pages.
+
 ## Compatible update and reviewed schema migration
 
 For a compatible renderer version, stage the new exact module and

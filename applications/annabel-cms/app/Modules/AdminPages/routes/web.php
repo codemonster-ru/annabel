@@ -2,8 +2,36 @@
 
 use Codemonster\Cms\Modules\Admin\Middleware\RequirePermission;
 use Codemonster\Cms\Modules\AdminPages\Controllers\ContentPreviewController;
+use Codemonster\Cms\Modules\AdminPages\Controllers\MediaController;
 use Codemonster\Cms\Modules\AdminPages\Controllers\PageManagementController;
 use Codemonster\Cms\Support\Installation\Middleware\RequireInstalled;
+
+router()->get('/admin/media', [MediaController::class, 'index'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'media.view');
+
+router()->get('/admin/media/data', [MediaController::class, 'data'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'media.view');
+
+router()->get('/admin/media/{id}/preview', [MediaController::class, 'preview'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'media.view')
+    ->where('id', '[0-9a-f]{32}');
+
+router()->post('/admin/media/upload', [MediaController::class, 'upload'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'media.upload');
+
+router()->post('/admin/media/{id}/metadata', [MediaController::class, 'metadata'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'media.update')
+    ->where('id', '[0-9a-f]{32}');
+
+router()->post('/admin/media/{id}/delete', [MediaController::class, 'delete'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'media.delete')
+    ->where('id', '[0-9a-f]{32}');
 
 router()->get('/admin/pages', [PageManagementController::class, 'index'])
     ->middleware(RequireInstalled::class)

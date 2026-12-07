@@ -3,17 +3,20 @@ import { computed, nextTick, ref } from 'vue';
 import { CmButton } from '@codemonster-ru/ui-vue';
 import { t } from '../../../../../resources/js/componentI18n.js';
 import ComponentField from './ComponentField.vue';
+import MediaPicker from './MediaPicker.vue';
 import { copyValue, initialObject, move } from './componentFields.js';
 
 const props = defineProps({
   definitions: { type: Array, required: true },
   errors: { type: Object, required: true },
   disabled: Boolean,
+  canChooseMedia: Boolean,
 });
 const document = defineModel({ type: Object, required: true });
 const choice = ref('');
 const announcement = ref('');
 const definitions = computed(() => new Map(props.definitions.map((item) => [item.id, item])));
+const availableDefinitions = computed(() => props.definitions.filter((item) => item.id !== 'annabel/media' || props.canChooseMedia));
 const pendingRemoval = ref(null);
 const at = (block) => 'content_document.blocks.' + block.id;
 const hasErrors = (block) => Object.keys(props.errors).some((key) => key.startsWith(at(block)));
@@ -23,7 +26,7 @@ function withFocus(id) {
 }
 
 function append() {
-  const definition = definitions.value.get(choice.value);
+  const definition = availableDefinitions.value.find((item) => item.id === choice.value);
   if (!definition || document.value.blocks.length >= 128) return;
   const block = {
     id: window.crypto.randomUUID(), type: definition.id, schemaVersion: definition.schemaVersion,
@@ -41,7 +44,7 @@ function reorder(index, direction) {
 }
 
 function duplicate(index) {
-  if (document.value.blocks.length >= 128) return;
+  if (document.value.blocks.length >= 128 || (document.value.blocks[index].type === 'annabel/media' && !props.canChooseMedia)) return;
   const block = { ...copyValue(document.value.blocks[index]), id: window.crypto.randomUUID() };
   document.value.blocks.splice(index + 1, 0, block);
   withFocus('editor-' + block.id);
@@ -63,7 +66,7 @@ function remove(index) {
       <label for="component-picker">{{ t('component.choose') }}</label>
       <select id="component-picker" v-model="choice" :disabled="disabled">
         <option value="" disabled>{{ t('component.choose') }}</option>
-        <option v-for="definition in props.definitions" :key="definition.id" :value="definition.id">{{ definition.name }}</option>
+        <option v-for="definition in availableDefinitions" :key="definition.id" :value="definition.id">{{ definition.name }}</option>
       </select>
       <CmButton type="button" :disabled="disabled || !choice || document.blocks.length >= 128" @click="append">{{ t('component.add') }}</CmButton>
     </div>
@@ -73,8 +76,12 @@ function remove(index) {
           <summary :id="'editor-' + block.id">{{ definitions.get(block.type)?.name ?? block.type }}</summary>
           <p v-if="!definitions.has(block.type)" role="alert">{{ t('component.unavailable') }}</p>
           <template v-else>
-            <ComponentField v-for="field in definitions.get(block.type).dataSchema" :key="'data-' + field.key"
-              v-model="block.data[field.key]" :field="field" :path="at(block) + '.data.' + field.key" :errors="errors" :disabled="disabled" />
+            <template v-for="field in definitions.get(block.type).dataSchema" :key="'data-' + field.key">
+              <MediaPicker v-if="block.type === 'annabel/media' && field.key === 'mediaId'" v-model="block.data.mediaId"
+                :label="field.label" :error="errors[at(block) + '.data.mediaId']?.[0]" :disabled="disabled || !canChooseMedia" />
+              <ComponentField v-else v-model="block.data[field.key]" :field="field"
+                :path="at(block) + '.data.' + field.key" :errors="errors" :disabled="disabled" />
+            </template>
             <ComponentField v-for="field in definitions.get(block.type).settingsSchema" :key="'settings-' + field.key"
               v-model="block.settings[field.key]" :field="field" :path="at(block) + '.settings.' + field.key" :errors="errors" :disabled="disabled" />
           </template>
@@ -87,7 +94,7 @@ function remove(index) {
         <div v-else class="components-editor__actions">
           <CmButton type="button" variant="secondary" :disabled="disabled || index === 0" @click="reorder(index, -1)">{{ t('component.up') }}</CmButton>
           <CmButton type="button" variant="secondary" :disabled="disabled || index === document.blocks.length - 1" @click="reorder(index, 1)">{{ t('component.down') }}</CmButton>
-          <CmButton type="button" variant="secondary" :disabled="disabled || document.blocks.length >= 128" @click="duplicate(index)">{{ t('component.duplicate') }}</CmButton>
+          <CmButton type="button" variant="secondary" :disabled="disabled || document.blocks.length >= 128 || (block.type === 'annabel/media' && !canChooseMedia)" @click="duplicate(index)">{{ t('component.duplicate') }}</CmButton>
           <CmButton type="button" variant="secondary" :disabled="disabled" @click="pendingRemoval = block.id">{{ t('component.remove') }}</CmButton>
         </div>
       </li>

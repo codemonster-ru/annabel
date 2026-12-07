@@ -3,6 +3,7 @@
 namespace Codemonster\Cms\Modules\Pages\Models;
 
 use Codemonster\Database\ORM\Model;
+use Codemonster\Database\ORM\ModelQuery;
 
 /**
  * @property int|string|null $id
@@ -64,20 +65,24 @@ class Page extends Model
 
     public static function findActiveBySlug(string $slug): ?self
     {
-        $page = static::query()
-            ->where('slug', self::normalizeSlug($slug))
-            ->where('is_active', 1)
-            ->where(static function ($query): void {
-                $query->whereNull('active_from')
-                    ->orWhere('active_from', '<=', gmdate('Y-m-d H:i:s'));
-            })
-            ->where(static function ($query): void {
-                $query->whereNull('active_until')
-                    ->orWhere('active_until', '>=', gmdate('Y-m-d H:i:s'));
-            })
-            ->first();
+        return self::published()->where('pages.slug', self::normalizeSlug($slug))->first();
+    }
 
-        return $page instanceof self ? $page : null;
+    /** @return ModelQuery<static> */
+    public static function published(): ModelQuery
+    {
+        $now = gmdate('Y-m-d H:i:s');
+
+        return static::query()
+            ->where('pages.is_active', 1)
+            ->where(static function ($query) use ($now): void {
+                $query->whereNull('pages.active_from')
+                    ->orWhere('pages.active_from', '<=', $now);
+            })
+            ->where(static function ($query) use ($now): void {
+                $query->whereNull('pages.active_until')
+                    ->orWhere('pages.active_until', '>=', $now);
+            });
     }
 
     public static function validSlug(string $slug): bool

@@ -14,6 +14,7 @@ use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentFailure;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
 use Codemonster\Cms\Support\InterfaceLocale;
+use Codemonster\Cms\Support\Media\MediaLibrary;
 use Codemonster\Cms\Support\WriteRevision;
 use Codemonster\DateTime\DateTime;
 use Codemonster\DateTime\InvalidDateTimeException;
@@ -296,13 +297,17 @@ class PageManagementController
         }
         $document = null;
         $projection = null;
+        $attached = $detached = [];
         if ($structured !== null) {
             try {
                 $registry = ComponentRegistry::active(app(ModuleManager::class));
                 $document = ComponentDocument::validate($structured, $registry);
                 $projection = ComponentDocument::projection($document, $registry);
+                $currentMedia = MediaLibrary::references($document);
+                $previousMedia = [];
                 if ($page->content_document !== null) {
                     $previous = ComponentDocument::persisted($page->content_document, $page->content, $registry);
+                    $previousMedia = MediaLibrary::references($previous);
                     $types = array_column($previous->blocks, 'type', 'id');
                     foreach ($document->blocks as $block) {
                         if (isset($types[$block->id]) && $types[$block->id] !== $block->type) {
@@ -314,6 +319,8 @@ class PageManagementController
                 ) {
                     throw new ComponentFailure('legacy_conversion_requires_original_text');
                 }
+                $attached = array_values(array_diff($currentMedia, $previousMedia));
+                $detached = array_values(array_diff($previousMedia, $currentMedia));
             } catch (ComponentFailure $error) {
                 return $this->componentError($error);
             }
@@ -396,8 +403,20 @@ class PageManagementController
         if ($isNew) {
             $authorizationPage->owner_id = $currentOwnerId;
         }
-        if ($publicationChanged && $this->authorization->denies($user, 'pages.publish', $authorizationPage)) {
+        if (($publicationChanged || ($attached !== [] && $isActive))
+            && $this->authorization->denies($user, 'pages.publish', $authorizationPage)
+        ) {
             return Response::json(['message' => 'Publishing this page is forbidden.'], 403);
+        }
+        if ($attached !== []) {
+            if ($this->authorization->denies($user, 'media.view')) {
+                return Response::json(['message' => 'Adding media to this page is forbidden.', 'code' => 'media_reference_forbidden'], 403);
+            }
+            try {
+                app(MediaLibrary::class)->verifyReferences($attached);
+            } catch (ComponentFailure $error) {
+                return $this->componentError($error);
+            }
         }
 
         $attributes = [
@@ -441,6 +460,9 @@ class PageManagementController
             $page->fill($attributes);
             $page->revision = $attributes['revision'];
             $page->setAttribute('updated_at', $attributes['updated_at']);
+        }
+        if ($attached !== [] || $detached !== []) {
+            app(MediaLibrary::class)->syncReferences($page->id, $attached, $detached);
         }
 
         return Response::json([

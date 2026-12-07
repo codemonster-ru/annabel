@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Components;
 
+use Codemonster\Cms\Support\Media\MediaLibrary;
+use Codemonster\Cms\Support\Media\MediaStorage;
 use Codemonster\Cms\Support\StrictJson;
 use Codemonster\Cms\Support\Themes\ThemeMetadata;
 use RuntimeException;
@@ -58,6 +60,9 @@ final class ComponentDocument
             $data = ComponentSchema::object($definition->dataSchema->fields, $block->data, $at . '.data', $nodes);
             $settings = ComponentSchema::object($definition->settingsSchema->fields, $block->settings, $at . '.settings', $nodes);
             self::validateActions($block->type, $data, $at . '.data');
+            if ($block->type === MediaLibrary::COMPONENT && !MediaStorage::validId($data->mediaId ?? null)) {
+                throw new ComponentFailure('media_invalid_reference', $at . '.data.mediaId');
+            }
             $canonical = (object) ['id' => $id, 'type' => $block->type, 'schemaVersion' => $block->schemaVersion,
                 'data' => $data, 'settings' => $settings];
             if (strlen(self::encode($canonical)) > 131072) {

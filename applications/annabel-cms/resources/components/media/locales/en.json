@@ -1,0 +1,6 @@
+{
+    "component.name": "Media",
+    "field.file": "File",
+    "media.preview": "Preview this file in the Media Library.",
+    "media.unavailable": "This file is unavailable."
+}

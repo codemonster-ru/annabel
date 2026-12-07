@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, shallowRef } from 'vue';
 import { CmAlert, CmButton, CmCard, CmInput, CmSelect, CmSwitch } from '@codemonster-ru/ui-vue';
 import { t } from '../../../../../resources/js/componentI18n.js';
 import { translateLabel } from '../../../../../resources/js/i18n.js';
 import AppField from '../../../../../resources/js/components/AppField.vue';
+import PublishedPagePicker from '../components/PublishedPagePicker.vue';
 import AppConfirmDialog from '../../../../Admin/resources/js/components/AppConfirmDialog.vue';
 import ExtensionOperationPlan from '../../../../Admin/resources/js/components/ExtensionOperationPlan.vue';
 import ExtensionOperationStatus from '../../../../Admin/resources/js/components/ExtensionOperationStatus.vue';
@@ -28,6 +29,7 @@ const password = ref('');
 const passwordError = ref('');
 const restoreRevision = ref('');
 const trigger = ref(null);
+const pagePicker = shallowRef(null);
 const activationPlan = ref(null);
 const lifecycleStatus = useExtensionOperation();
 const { operation: lifecycleOperation, unknown: lifecycleUnknown, id: operationId } = lifecycleStatus;
@@ -39,6 +41,7 @@ const system = computed(() => themes.value.find((theme) => theme.system));
 const signedActivation = computed(() => status.value?.activationPlan && ['activate', 'system'].includes(action.value));
 
 function select(theme) {
+  pagePicker.value = null;
   if (!theme) return;
   selectedId.value = theme.id;
   model.value = { ...theme.settings };
@@ -46,6 +49,7 @@ function select(theme) {
 }
 
 async function load() {
+  pagePicker.value = null;
   loading.value = true;
   error.value = '';
   conflict.value = false;
@@ -188,6 +192,18 @@ function change(field, value) {
   model.value[field.key] = field.type === 'integer' ? (value === '' ? null : Number(value)) : value;
 }
 
+function closePagePicker() {
+  const button = pagePicker.value?.trigger;
+  pagePicker.value = null;
+  void nextTick(() => button?.focus());
+}
+
+function choosePublishedPage(path) {
+  if (!pagePicker.value || !canEdit.value || pending.value || loading.value) return;
+  change(pagePicker.value.field, path);
+  closePagePicker();
+}
+
 function formTrigger() {
   return trigger.value;
 }
@@ -252,6 +268,12 @@ onMounted(load);
             <CmInput v-else :id="controlId" :model-value="String(model[field.key] ?? '')"
               :type="field.type === 'integer' ? 'number' : 'text'" :maxlength="field.maxLength || undefined" :min="field.min" :max="field.max"
               :aria-describedby="describedBy" :disabled="pending || !canEdit" @update:model-value="change(field, $event)" />
+            <CmButton v-if="canEdit && field.type === 'url' && field.allowed === 'same-origin'" class="theme-page-link-picker"
+              type="button" size="sm" variant="secondary" :disabled="loading || pending" aria-haspopup="dialog"
+              :aria-label="t('theme.choose_published_page_for_field', { field: field.label })"
+              @click="pagePicker = { field, trigger: $event.currentTarget }">
+              {{ t('theme.choose_published_page') }}
+            </CmButton>
           </template>
         </AppField>
         <div v-if="canEdit" class="theme-actions">
@@ -286,6 +308,7 @@ onMounted(load);
       </form>
     </CmCard>
 
+    <PublishedPagePicker v-if="pagePicker && canEdit" @choose="choosePublishedPage" @close="closePagePicker" />
     <AppConfirmDialog :open="!!action && !passwordOpen && action !== 'password'" :title="t('theme.' + action)"
       :return-focus="formTrigger" :disabled="pending || (signedActivation && !activationPlan?.confirmation)" :loading="pending" :close-on-confirm="false"
       :wrap-content="signedActivation"
@@ -345,4 +368,6 @@ onMounted(load);
   flex-wrap: wrap;
   gap: var(--cm-space-2);
 }
+
+.theme-page-link-picker { margin-block-start: var(--cm-space-2); }
 </style>

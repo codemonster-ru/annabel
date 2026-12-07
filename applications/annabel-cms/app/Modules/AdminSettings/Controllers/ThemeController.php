@@ -6,6 +6,8 @@ namespace Codemonster\Cms\Modules\AdminSettings\Controllers;
 
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Contracts\AdminScreenRendererInterface;
+use Codemonster\Cms\Modules\Pages\Models\Page;
+use Codemonster\Cms\Modules\Pages\Services\PageResolver;
 use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\Ingress;
@@ -30,6 +32,7 @@ use Codemonster\Http\Response;
 final readonly class ThemeController
 {
     private const HEADERS = ['Cache-Control' => 'private, no-store'];
+    private const PAGE_PICKER_SIZE = 20;
 
     public function __construct(
         private AdminScreenRendererInterface $admin,
@@ -108,6 +111,42 @@ final readonly class ThemeController
         } catch (AssetFailure|ThemeFailure|QueryException) {
             return Response::json(['code' => 'theme_unavailable'], 503, self::HEADERS);
         }
+    }
+
+    public function publishedPages(Request $request): Response
+    {
+        $this->authority->actor('themes.settings.update');
+        $number = filter_var($request->query('page'), FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => 1_000_000],
+        ]) ?: 1;
+        $input = $request->query('q');
+        $term = is_string($input) && mb_check_encoding($input, 'UTF-8')
+            ? mb_substr(trim($input), 0, 120, 'UTF-8') : '';
+
+        try {
+            $query = Page::published();
+            $builder = $query->getBuilder()
+                ->select('pages.title', 'pages.slug')
+                ->orderBy('pages.title')
+                ->orderBy('pages.id');
+            if ($term !== '') {
+                $pattern = '%' . strtr($term, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+                $builder->whereRaw("(pages.title LIKE ? ESCAPE '!' OR pages.slug LIKE ? ESCAPE '!')", [$pattern, $pattern]);
+            }
+            $page = $query->paginate(self::PAGE_PICKER_SIZE, $number);
+        } catch (QueryException) {
+            return Response::json(['code' => 'published_pages_unavailable'], 503, self::HEADERS);
+        }
+
+        $data = [];
+        foreach ($page['data'] as $entry) {
+            $data[] = ['title' => $entry->title, 'path' => PageResolver::canonicalPath($entry->slug)];
+        }
+
+        return Response::json([
+            'data' => $data, 'current_page' => $page['current_page'],
+            'per_page' => $page['per_page'], 'total' => $page['total'],
+        ], 200, self::HEADERS);
     }
 
     public function image(Request $request): Response

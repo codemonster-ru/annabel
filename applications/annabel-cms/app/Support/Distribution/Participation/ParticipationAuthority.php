@@ -49,6 +49,15 @@ final readonly class ParticipationAuthority
         return $this->policy($this->local, $record);
     }
 
+    /** Compare publication pointers without requiring participation to have been provisioned. */
+    public function publicationMarker(): string
+    {
+        return hash('sha256', serialize([
+            $this->local->bytes('mode.json', 1_024), $this->independent->bytes('latest.json', 1_024),
+            $this->independent->bytes('publication.json', 1_024), $this->independent->bytes('metadata.json', 1_024),
+        ]));
+    }
+
     public function adminEvidence(): AdminEvidence
     {
         return new AdminEvidence($this->local, $this->independent);

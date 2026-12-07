@@ -161,6 +161,13 @@ try {
                 $result['archives'][] = ['archiveSha256' => $name[1], 'archiveBytes' => $file->getSize()];
             }
         }
+    } elseif ($command === 'license-status-online') {
+        $profile->operator();
+        $result = LicenseCommands::statusOnline($root, $arguments[1], array_slice($arguments, 2), $clock,
+            static function (array $cmsInstalledState) use ($root): void {
+                $cmsProfile = ModuleProfile::Management;
+                require $root . '/bootstrap/app.php';
+            });
     } else {
         $settings = $profile->operator();
         if (is_file($root . '/.env')) {

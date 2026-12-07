@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Distribution\Licensing;
 
+use Closure;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Support\Distribution\Discovery\ArchiveIntake;
 use Codemonster\Cms\Support\Distribution\Discovery\Bundle;
@@ -21,7 +22,9 @@ use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtocolFoundation;
 use Codemonster\Cms\Support\Distribution\Protocol\ReferenceProfile;
 use Codemonster\Cms\Support\Distribution\Protocol\Wire;
+use Codemonster\Cms\Support\Distribution\Transport\FixedPeerTransport;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
+use Codemonster\Env\Env;
 use Psr\Clock\ClockInterface;
 use stdClass;
 
@@ -42,13 +45,10 @@ final readonly class LicenseCommands
      */
     public function execute(string $command, array $arguments, ModuleOperationLock $lock): array
     {
-        $trust = new ProtectedTrustStore($this->settings->trust->state, $this->settings->trust->anchor);
-        $clock = new DecisionClock($this->clock);
-        $scope = $this->profile->licensingScope();
-        $session = new LicenseSession($scope, $clock, $trust, new MetadataFiles($this->settings->trust->metadata),
-            new AuthorityFiles($this->settings->pending, $this->profile->operator), $this->context->licensing(), $this->context->site, $lock);
+        $trust = $this->trust();
+        $session = $this->session($lock, $trust);
         if ($command === 'license-trust-provision') {
-            $protocol = new ProtocolFoundation($scope, $clock, $trust);
+            $protocol = new ProtocolFoundation($this->profile->licensingScope(), new DecisionClock($this->clock), $trust);
             $distribution = CliProfile::reference($this->profile->body->bootstrap->distribution);
             $licensing = CliProfile::reference($this->profile->body->bootstrap->licensing);
             $protocol->provision(Bundle::wire($arguments[0], DocumentType::DistributionRoot->bytes()), $distribution,
@@ -77,6 +77,123 @@ final readonly class LicenseCommands
         }
 
         return $this->online($session, $command, $arguments);
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @param Closure(array<string,mixed>): void $bootstrap
+     * @return array{activationId:string,activationGeneration:int,grantSerial:int,statusSequence:int,state:string}
+     */
+    public static function statusOnline(string $root, string $profilePath, array $arguments, ClockInterface $clock, Closure $bootstrap): array
+    {
+        $environment = self::environmentDigest($root);
+        if ($environment !== null) {
+            Env::load($root . '/.env');
+        }
+        [$transport, $request, $payload, $expected] = self::prepareStatus($root, $profilePath, $arguments, $clock, $bootstrap, $environment);
+
+        // The prepare scope releases its lock before waiting for input or HTTPS.
+        $credential = self::credential();
+        try {
+            $response = $transport->licensePost('status', $payload, $credential);
+        } finally {
+            sodium_memzero($credential);
+        }
+
+        $lock = new ModuleOperationLock($root, exclusive: true);
+        $commands = self::statusContext($root, $profilePath, $clock, $environment);
+        $session = $commands->session($lock, $commands->trust());
+        if ($commands->statusCheckpoint($session, $lock, $request->productId) !== $expected) {
+            throw new ProtocolError('license_status_context_changed');
+        }
+
+        return $session->acceptStatus($request->productId, $request->licenseId, $response, [
+            'activationId' => $request->activationId, 'activationGeneration' => $request->activationGeneration,
+        ]);
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @param Closure(array<string,mixed>): void $bootstrap
+     * @return array{FixedPeerTransport,stdClass,string,array<string,mixed>}
+     */
+    private static function prepareStatus(
+        string $root, string $profilePath, array $arguments, ClockInterface $clock, Closure $bootstrap, ?string $environment,
+    ): array {
+        $lock = new ModuleOperationLock($root, exclusive: true);
+        $commands = self::statusContext($root, $profilePath, $clock, $environment);
+        // Do not register this lock in the application container.
+        $bootstrap($commands->context->site);
+        if (self::environmentDigest($root) !== $environment) {
+            throw new ProtocolError('license_status_context_changed');
+        }
+        $request = $commands->operation($arguments[0], $arguments[1], $arguments[2], self::generation($arguments[3]), []);
+        if (!in_array($request->productId, $commands->profile->licensingScope()->licensedProducts, true)) {
+            throw new ProtocolError('document_scope_mismatch');
+        }
+        $session = $commands->session($lock, $commands->trust());
+
+        return [$commands->profile->licensingTransport(), $request, $commands->codec->encode($request),
+            $commands->statusCheckpoint($session, $lock, $request->productId)];
+    }
+
+    private static function statusContext(string $root, string $profilePath, ClockInterface $clock, ?string $environment): self
+    {
+        if (self::environmentDigest($root) !== $environment) {
+            throw new ProtocolError('license_status_context_changed');
+        }
+        $profile = CliProfile::read($profilePath, $root);
+        $profile->operator();
+        $context = ParticipationContext::read($root);
+        if ($context->site['id'] !== $profile->body->installationId || $context->profile !== $profile->body->siteProfileId) {
+            throw new ProtocolError('participation_installation_unconfirmed');
+        }
+
+        return new self($profile, $context, $clock);
+    }
+
+    /** @return array<string,mixed> */
+    private function statusCheckpoint(LicenseSession $session, ModuleOperationLock $lock, string $product): array
+    {
+        return [
+            'profile' => hash('sha256', $this->codec->encode($this->profile->body)),
+            'operator' => $this->profile->operator,
+            'site' => $this->context->site,
+            'qualification' => $this->codec->encode($this->context->scope($this->profile->scope->publisherId, $this->profile->scope->repositoryId)),
+            'writers' => $lock->writersClosedFor(),
+            'policy' => $this->context->authority->publicationMarker(),
+            'license' => $session->statusCheckpoint($product),
+        ];
+    }
+
+    private static function environmentDigest(string $root): ?string
+    {
+        $path = $root . '/.env';
+        clearstatcache(true, $path);
+        if (!is_file($path)) {
+            if (!file_exists($path) && !is_link($path)) {
+                return null;
+            }
+            throw new ProtocolError('license_status_context_changed');
+        }
+        $digest = @hash_file('sha256', $path);
+        if ($digest === false) {
+            throw new ProtocolError('license_status_context_changed');
+        }
+
+        return $digest;
+    }
+
+    private function trust(): ProtectedTrustStore
+    {
+        return new ProtectedTrustStore($this->settings->trust->state, $this->settings->trust->anchor);
+    }
+
+    private function session(ModuleOperationLock $lock, ProtectedTrustStore $trust): LicenseSession
+    {
+        return new LicenseSession($this->profile->licensingScope(), new DecisionClock($this->clock), $trust,
+            new MetadataFiles($this->settings->trust->metadata), new AuthorityFiles($this->settings->pending, $this->profile->operator),
+            $this->context->licensing(), $this->context->site, $lock);
     }
 
     /** @return array{archiveSha256:string,targetRef:string,archiveBytes:int,reused:bool} */
@@ -125,6 +242,9 @@ final readonly class LicenseCommands
      */
     private function online(LicenseSession $session, string $command, array $arguments): array
     {
+        if (!in_array($command, ['license-online', 'license-deactivate-online'], true)) {
+            throw new ProtocolError('distribution_unavailable');
+        }
         $transport = $this->profile->licensingTransport();
         $credential = self::credential();
         try {
@@ -132,11 +252,11 @@ final readonly class LicenseCommands
                 $request = $session->pending($arguments[0]);
                 return $session->accept($request->sha256, $transport->licensePost($request->signed->action, $request->bytes, $credential));
             }
-            $extra = $command === 'license-deactivate-online' ? ['expectedGrantSerial' => self::generation($arguments[4])] : [];
-            $route = $command === 'license-deactivate-online' ? 'deactivate' : 'status';
-            $body = $this->operation($arguments[0], $arguments[1], $arguments[2], self::generation($arguments[3]), $extra);
+            $body = $this->operation($arguments[0], $arguments[1], $arguments[2], self::generation($arguments[3]), [
+                'expectedGrantSerial' => self::generation($arguments[4]),
+            ]);
 
-            return $session->acceptStatus($arguments[0], $arguments[1], $transport->licensePost($route, $this->codec->encode($body), $credential));
+            return $session->acceptStatus($arguments[0], $arguments[1], $transport->licensePost('deactivate', $this->codec->encode($body), $credential));
         } finally {
             sodium_memzero($credential);
         }

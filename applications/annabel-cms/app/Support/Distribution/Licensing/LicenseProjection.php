@@ -150,6 +150,17 @@ final readonly class LicenseProjection
         return $data;
     }
 
+    /** Caller holds the installation lock. Preserve absence and an interrupted publication in the comparison. */
+    public function publicationMarker(string $product): string
+    {
+        $name = self::name($product);
+
+        return hash('sha256', serialize([
+            $this->local->bytes($name, self::MAX_BYTES), $this->independent->bytes($name, self::MAX_BYTES),
+            $this->independent->bytes('root.sha256', 64),
+        ]));
+    }
+
     /** Caller holds the installation-wide lock and has validated the prospective trust transition. */
     public function withhold(string $product): void
     {

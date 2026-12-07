@@ -126,8 +126,12 @@ final class ParticipationAuthorityTest extends TestCase
         $next = $this->policy(2);
         $anchor = $this->trust->load();
         $committedRecord = $this->independent->bytes('publication.json', 1_024);
+        $publishedMarker = $this->authority->publicationMarker();
         $this->authority->beginMetadataAcceptance(hash('sha256', 'fixture metadata'), $this->lock);
+        $metadataMarker = $this->authority->publicationMarker();
+        self::assertNotSame($publishedMarker, $metadataMarker);
         $this->interruptPublication($next);
+        self::assertNotSame($metadataMarker, $this->authority->publicationMarker());
         $pending = $this->independent->bytes('publication.json', 1_024);
         self::assertNotSame($committedRecord, $pending);
         self::assertSame($anchor->sha256, $this->trust->load()->sha256);
@@ -135,6 +139,7 @@ final class ParticipationAuthorityTest extends TestCase
 
         self::assertSame($this->committed->bytes, $this->authority->reconcile($this->lock, $this->trust)->bytes);
         self::assertSame($committedRecord, $this->independent->bytes('publication.json', 1_024));
+        self::assertSame($metadataMarker, $this->authority->publicationMarker());
         $after = $this->inventory();
         unset($before['independent/publication.json'], $after['independent/publication.json']);
         self::assertSame($before, $after);

@@ -10,6 +10,8 @@ use Codemonster\Cms\Modules\Auth\Models\User;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Pages\Models\Page;
+use Codemonster\Cms\Modules\Settings\Services\SiteCalendar;
+use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
 use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentFailure;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
@@ -50,6 +52,7 @@ class PageManagementController
         private Validator $validator,
         private ClockInterface $clock,
         private PublicationStore $publications,
+        private SiteSettings $settings,
     ) {
     }
 
@@ -110,8 +113,9 @@ class PageManagementController
             }
         }
         $publications = $this->publications->forPages($ids);
+        $calendar = $this->settings->calendar();
         foreach ($pagination['data'] as $item) {
-            $pages[] = $this->payload($item, $publications[$item->id ?? ''] ?? null);
+            $pages[] = $this->payload($item, $publications[$item->id ?? ''] ?? null, $calendar);
         }
 
         return Response::json([
@@ -119,6 +123,7 @@ class PageManagementController
             'total' => $pagination['total'],
             'current_page' => $pagination['current_page'],
             'per_page' => $pagination['per_page'],
+            'calendar' => $calendar->payload(),
             'csrf_token' => csrf_token(),
             'visible_columns' => $this->visibleColumns(),
         ]);
@@ -186,11 +191,14 @@ class PageManagementController
             return Response::json(['message' => 'Forbidden'], 403);
         }
 
+        $calendar = $this->settings->calendar();
+
         return Response::json([
-            'page' => $this->editorPage($page),
+            'page' => $this->editorPage($page, $calendar),
             'owner_options' => $this->authorization->allows($user, 'pages.assign_owner', $page)
                 ? $this->ownerOptions()
                 : [],
+            'calendar' => $calendar->payload(),
             'csrf_token' => csrf_token(),
         ]);
     }
@@ -258,14 +266,19 @@ class PageManagementController
         if ($user === null) {
             return Response::json(['message' => 'Unauthenticated'], 401);
         }
+        $calendar = $this->settings->calendar();
         try {
             $options = ComponentRegistry::active(app(ModuleManager::class))->editor(InterfaceLocale::admin($user->adminLocale));
         } catch (ComponentFailure $error) {
-            return $this->componentError($error);
+            return $this->componentError($error, $calendar);
         }
 
         return Response::json(
-            ['definitions' => $options, 'preview' => config('cms.content_preview_qualified') === true],
+            [
+                'definitions' => $options,
+                'preview' => config('cms.content_preview_qualified') === true,
+                'calendar' => $calendar->payload(),
+            ],
             headers: ['Cache-Control' => 'private, no-store'],
         );
     }
@@ -392,6 +405,8 @@ class PageManagementController
         $detached = array_values(array_diff($previousMedia, $currentMedia));
         $addingCover = $cover !== null && $cover !== $previousCover;
 
+        $from = $request->input('active_from') ?? '';
+        $until = $request->input('active_until') ?? '';
         $validated = $this->validator->validateOrFail([
             'slug' => Page::normalizeSlug((string) $request->input('slug')),
             'title' => trim((string) $request->input('title')),
@@ -399,8 +414,8 @@ class PageManagementController
             'meta_title' => trim((string) $request->input('meta_title')),
             'meta_description' => trim((string) $request->input('meta_description')),
             'content' => $structured === null ? trim((string) $request->input('content')) : '',
-            'active_from' => trim((string) $request->input('active_from')),
-            'active_until' => trim((string) $request->input('active_until')),
+            'active_from' => is_string($from) ? trim($from) : $from,
+            'active_until' => is_string($until) ? trim($until) : $until,
         ], [
             'slug' => 'required|string|max:120',
             'title' => 'required|string|max:255',
@@ -412,15 +427,26 @@ class PageManagementController
             'active_until' => 'nullable|string',
         ]);
 
-        $activeFrom = $this->toUtc($validated['active_from']);
-        $activeUntil = $this->toUtc($validated['active_until']);
+        $calendar = $this->settings->calendar();
+        $fromIsLocal = SiteCalendar::isLocalMinute($validated['active_from']);
+        $untilIsLocal = SiteCalendar::isLocalMinute($validated['active_until']);
+        if (($fromIsLocal || $untilIsLocal) && $request->input('schedule_timezone') !== $calendar->timezone) {
+            return $this->invalid('schedule_timezone', 'Reload the schedule to use the current site time zone.');
+        }
+
+        $activeFrom = $this->toUtc($validated['active_from'], $calendar);
+        $activeUntil = $this->toUtc($validated['active_until'], $calendar);
 
         if ($validated['active_from'] !== '' && $activeFrom === null) {
-            return $this->invalid('active_from', 'The active from date must be a valid date and time.');
+            return $this->invalid('active_from', $fromIsLocal
+                ? 'Choose a valid, unambiguous date and time in the site time zone.'
+                : 'The active from date must be a valid date and time.');
         }
 
         if ($validated['active_until'] !== '' && $activeUntil === null) {
-            return $this->invalid('active_until', 'The active until date must be a valid date and time.');
+            return $this->invalid('active_until', $untilIsLocal
+                ? 'Choose a valid, unambiguous date and time in the site time zone.'
+                : 'The active until date must be a valid date and time.');
         }
 
         if ($activeFrom !== null && $activeUntil !== null && $activeUntil <= $activeFrom) {
@@ -548,14 +574,15 @@ class PageManagementController
 
         return Response::json([
             'message' => 'Page saved successfully.',
-            'page' => $this->payload($page, $savedPublication) + ($document === null ? [] : ['content_document' => $document]),
+            'page' => $this->payload($page, $savedPublication, $calendar) + ($document === null ? [] : ['content_document' => $document]),
+            'calendar' => $calendar->payload(),
         ]);
     }
 
     /** @return array<string,mixed> */
-    private function editorPage(Page $page): array
+    private function editorPage(Page $page, SiteCalendar $calendar): array
     {
-        $payload = $this->payload($page, $page->id === null ? null : $this->publications->find($page->id));
+        $payload = $this->payload($page, $page->id === null ? null : $this->publications->find($page->id), $calendar);
         if ($page->content_document === null) {
             return $payload;
         }
@@ -571,16 +598,17 @@ class PageManagementController
         }
     }
 
-    private function componentError(ComponentFailure $error): Response
+    private function componentError(ComponentFailure $error, ?SiteCalendar $calendar = null): Response
     {
+        $details = $calendar === null ? [] : ['calendar' => $calendar->payload()];
         if ($error->status === 422) {
             return Response::json(['message' => 'The document is invalid.', 'code' => $error->getMessage(),
-                'errors' => [$error->field => ['Check this component value.']]], 422);
+                'errors' => [$error->field => ['Check this component value.']]] + $details, 422);
         }
         $reference = $this->componentReference($error);
 
         return Response::json(['message' => 'Structured content is unavailable.', 'code' => 'content_unavailable',
-            'reference' => $reference], $error->status, ['Cache-Control' => 'private, no-store', 'X-Annabel-Reference' => $reference]);
+            'reference' => $reference] + $details, $error->status, ['Cache-Control' => 'private, no-store', 'X-Annabel-Reference' => $reference]);
     }
 
     private function componentReference(ComponentFailure $error): string
@@ -595,8 +623,17 @@ class PageManagementController
      * @param Publication|null $publication
      * @return array<string, mixed>
      */
-    private function payload(Page $page, ?array $publication): array
+    private function payload(Page $page, ?array $publication, SiteCalendar $calendar): array
     {
+        $from = $page->active_from;
+        $until = $page->active_until;
+        $created = $page->created_at;
+        $activated = $page->activated_at;
+        $updated = $page->updated_at;
+        $published = $from !== null && ($activated === null || $from > $activated) ? $from : ($activated ?? $created);
+        $display = static fn (?\DateTimeInterface $instant): ?string => $instant === null
+            ? null : $calendar->format(DateTime::fromInterface($instant));
+
         return [
             'id' => $page->id,
             'revision' => $page->revision,
@@ -612,18 +649,31 @@ class PageManagementController
             'content' => (string) $page->content,
             'content_mode' => $page->content_document === null ? 'plain-text' : 'components-v1',
             'is_active' => (bool) $page->is_active,
-            'created_at' => $page->created_at?->format(DATE_ATOM),
-            'activated_at' => $page->activated_at?->format(DATE_ATOM),
-            'updated_at' => $page->updated_at?->format(DATE_ATOM),
-            'active_from' => $this->toIso8601($page->active_from),
-            'active_until' => $this->toIso8601($page->active_until),
+            'created_at' => $created?->format(DATE_ATOM),
+            'activated_at' => $activated?->format(DATE_ATOM),
+            'updated_at' => $updated?->format(DATE_ATOM),
+            'active_from' => $this->toIso8601($from),
+            'active_until' => $this->toIso8601($until),
+            'schedule_wall' => [
+                'active_from' => $calendar->wallMinute($from),
+                'active_until' => $calendar->wallMinute($until),
+            ],
+            'display_times' => [
+                'created_at' => $display($created),
+                'updated_at' => $display($updated),
+                'publication_date' => $display($published),
+            ],
         ];
     }
 
-    private function toUtc(string $value): ?string
+    private function toUtc(string $value, SiteCalendar $calendar): ?string
     {
         if ($value === '') {
             return null;
+        }
+
+        if (SiteCalendar::isLocalMinute($value)) {
+            return $calendar->resolveLocalMinute($value)?->format(DateTime::DATABASE_FORMAT);
         }
 
         if (preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\z/', $value) !== 1) {

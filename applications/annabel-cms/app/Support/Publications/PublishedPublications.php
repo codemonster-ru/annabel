@@ -6,14 +6,16 @@ namespace Codemonster\Cms\Support\Publications;
 
 use Codemonster\Cms\Modules\Pages\Models\Page;
 use Codemonster\Cms\Modules\Pages\Services\PageResolver;
+use Codemonster\Cms\Modules\Settings\Services\SiteCalendar;
 use Codemonster\Cms\Support\Media\MediaLibrary;
 use Codemonster\Database\Query\QueryBuilder;
+use Codemonster\DateTime\DateTime;
 
 /**
  * @phpstan-type Rubric array{name: string, url: string}
  * @phpstan-type Cover array{url: string, alt: string, width: int, height: int}
- * @phpstan-type Details array{kind: string, excerpt: string, author: string, date: string|null, cover: Cover|null}
- * @phpstan-type Card array{title: string, url: string, kind: string, excerpt: string, author: string, date: string|null, cover: Cover|null, rubrics: list<Rubric>}
+ * @phpstan-type Details array{kind: string, excerpt: string, author: string, date: string|null, dateLabel: string|null, cover: Cover|null}
+ * @phpstan-type Card array{title: string, url: string, kind: string, excerpt: string, author: string, date: string|null, dateLabel: string|null, cover: Cover|null, rubrics: list<Rubric>}
  * @phpstan-type Listing array{allUrl: string, canonicalPath: string, rubric: Rubric|null, rubrics: list<Rubric>, cards: list<Card>, page: int, previous: string|null, next: string|null}
  */
 final readonly class PublishedPublications
@@ -29,7 +31,7 @@ final readonly class PublishedPublications
     }
 
     /** @return Listing|null */
-    public function listing(string $landingSlug, ?string $rubricSlug, mixed $rawPage): ?array
+    public function listing(string $landingSlug, ?string $rubricSlug, mixed $rawPage, SiteCalendar $calendar): ?array
     {
         if ($rawPage !== null && (!is_string($rawPage) || !preg_match('/\A[1-9][0-9]{0,8}\z/', $rawPage))) {
             return null;
@@ -82,7 +84,7 @@ final readonly class PublishedPublications
         $covers = $this->covers($rows);
         $cards = [];
         foreach ($rows as $row) {
-            $cards[] = $this->details($row, $covers) + [
+            $cards[] = $this->details($row, $covers, $calendar) + [
                 'url' => PageResolver::canonicalPath((string) $row['slug']),
                 'title' => (string) $row['title'],
                 'rubrics' => $cardRubrics[(int) $row['id']] ?? [],
@@ -108,11 +110,11 @@ final readonly class PublishedPublications
     }
 
     /** @return Details|null */
-    public function detail(int|string $pageId): ?array
+    public function detail(int|string $pageId, SiteCalendar $calendar): ?array
     {
         $row = $this->columns($this->visible())->where('pages.id', $pageId)->first();
 
-        return $row === null ? null : $this->details($row, $this->covers([$row]));
+        return $row === null ? null : $this->details($row, $this->covers([$row]), $calendar);
     }
 
     private function visible(?string $atUtc = null): QueryBuilder
@@ -149,16 +151,18 @@ final readonly class PublishedPublications
      * @param array<string, array{url: string, name: string, alt: string, width: int|null, height: int|null}> $covers
      * @return Details
      */
-    private function details(array $row, array $covers): array
+    private function details(array $row, array $covers, SiteCalendar $calendar): array
     {
         $media = $covers[(string) $row['cover_media_id']] ?? null;
-        $date = $row['publication_date'];
+        $storedDate = $row['publication_date'];
+        $date = is_string($storedDate) && $storedDate !== '' ? DateTime::fromFormat(DateTime::DATABASE_FORMAT, $storedDate) : null;
 
         return [
             'kind' => (string) $row['kind'],
             'author' => (string) $row['author'],
             'excerpt' => (string) $row['excerpt'],
-            'date' => is_string($date) && $date !== '' ? substr($date, 0, 10) : null,
+            'date' => $date?->format(DATE_ATOM),
+            'dateLabel' => $date === null ? null : $calendar->format($date),
             'cover' => $media !== null && $media['width'] !== null && $media['height'] !== null
                 ? ['url' => $media['url'], 'alt' => $media['alt'], 'width' => $media['width'], 'height' => $media['height']]
                 : null,

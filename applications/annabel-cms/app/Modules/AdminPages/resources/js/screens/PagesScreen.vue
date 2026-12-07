@@ -24,11 +24,7 @@ import AppMenuItem from '../../../../Admin/resources/js/components/AppMenuItem.v
 import { CmTextarea } from '@codemonster-ru/ui-vue';
 import { CmTabs } from '@codemonster-ru/ui-vue';
 import { bars, externalLink, pencil, trash } from '@codemonster-ru/ui-icons';
-import {
-  formatDateTime,
-  localDateTimeValueToIso,
-  toLocalDateTimeValue,
-} from '../../../../Admin/resources/js/support/dateTime';
+import { scheduleValue } from '../../../../Admin/resources/js/support/siteCalendar.js';
 
 const props = defineProps({ user: { type: Object, default: null } });
 
@@ -81,6 +77,10 @@ const emptyPage = (kind = 'page') => ({
 });
 
 const pages = ref([]);
+const scheduleTimezone = ref('');
+const scheduleDescription = computed(() => (scheduleTimezone.value
+  ? t('publication.schedule_timezone', { timezone: scheduleTimezone.value })
+  : t('publication.schedule_timezone_unavailable')));
 const ownerOptions = ref([]);
 const currentPath = typeof window !== 'undefined' ? window.location.pathname : '/admin/pages';
 const requestedKind = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('kind') : '';
@@ -136,10 +136,17 @@ function pageFromPayload(value) {
       ...value?.publication,
       cover_media_id: value?.publication?.cover_media_id || '',
     },
+    ...scheduleFields(value),
+  };
+}
+
+function scheduleFields(value) {
+  return {
+    schedule_wall: value?.schedule_wall,
     stored_active_from: value?.active_from,
     stored_active_until: value?.active_until,
-    active_from: toLocalDateTimeValue(value?.active_from),
-    active_until: toLocalDateTimeValue(value?.active_until),
+    active_from: value?.schedule_wall?.active_from ?? '',
+    active_until: value?.schedule_wall?.active_until ?? '',
   };
 }
 
@@ -157,11 +164,6 @@ function publicationStatus(value) {
   if (Date.parse(value.stored_active_from ?? value.active_from) > now) return 'scheduled';
   if (Date.parse(value.stored_active_until ?? value.active_until) < now) return 'ended';
   return 'published';
-}
-
-function publicationDate(value) {
-  const dates = [value.activated_at, value.stored_active_from ?? value.active_from].map(Date.parse).filter(Number.isFinite);
-  return formatDateTime(dates.length ? new Date(Math.max(...dates)).toISOString() : value.created_at);
 }
 
 const draft = useUnsavedChanges(() => page.value, () => formMode.value, () => t('ui.discard_unsaved_changes'));
@@ -261,6 +263,7 @@ async function loadPage() {
 
     if (!response.ok) throw new Error(payload.message || t('error.unable_to_load_page'));
 
+    scheduleTimezone.value = payload.calendar?.timezone ?? '';
     page.value = pageFromPayload(payload.page);
     originalPublication.value = publicationForSave(page.value.publication);
     originalContent.value = page.value.content;
@@ -269,6 +272,7 @@ async function loadPage() {
     previewOpen.value = false;
     ownerOptions.value = Array.isArray(payload.owner_options) ? payload.owner_options : [];
     csrfToken.value = payload.csrf_token || boot.csrfToken || '';
+    errors.value = {};
     draft.markSaved();
   } catch (exception) {
     error.value = exception instanceof Error ? exception.message : t('error.unable_to_load_page');
@@ -280,11 +284,42 @@ async function loadPage() {
 async function loadComponentOptions() {
   try {
     const response = await requestAdmin('/admin/pages/components');
+    if (!editing.value && response.payload.calendar?.timezone) {
+      scheduleTimezone.value = response.payload.calendar.timezone;
+    }
     if (!response.ok) throw new Error(response.payload.message);
     definitions.value = response.payload.definitions;
     previewAvailable.value = response.payload.preview === true;
   } catch {
     componentOptionsError.value = t('component.unavailable');
+  }
+}
+
+async function reloadSchedule() {
+  if (loading.value || saving.value) return;
+  loading.value = true;
+  try {
+    const response = await requestAdmin(editing.value ? `/admin/pages/data/${editId.value}` : '/admin/pages/components');
+    const { calendar, page: storedPage } = response.payload;
+    if (!calendar?.timezone || (editing.value && (!response.ok || !storedPage?.schedule_wall))) {
+      error.value = t('publication.schedule_timezone_unavailable');
+      return;
+    }
+    if (editing.value && storedPage.revision !== page.value.revision) {
+      conflict.value = true;
+      delete errors.value.schedule_timezone;
+      error.value = t('server.revision_conflict');
+      return;
+    }
+
+    scheduleTimezone.value = calendar.timezone;
+    Object.assign(page.value, scheduleFields(storedPage), { display_times: storedPage?.display_times });
+    errors.value = {};
+    error.value = '';
+  } catch {
+    error.value = t('publication.schedule_timezone_unavailable');
+  } finally {
+    loading.value = false;
   }
 }
 
@@ -392,8 +427,9 @@ async function savePage() {
   }
   body.append('is_active', page.value.is_active ? '1' : '0');
   body.append('sort_order', String(page.value.sort_order ?? 1));
-  body.append('active_from', localDateTimeValueToIso(page.value.active_from, page.value.stored_active_from) ?? page.value.active_from);
-  body.append('active_until', localDateTimeValueToIso(page.value.active_until, page.value.stored_active_until) ?? page.value.active_until);
+  body.append('active_from', scheduleValue(page.value.active_from, page.value.stored_active_from, page.value.schedule_wall?.active_from));
+  body.append('active_until', scheduleValue(page.value.active_until, page.value.stored_active_until, page.value.schedule_wall?.active_until));
+  if (scheduleTimezone.value) body.append('schedule_timezone', scheduleTimezone.value);
   if (canAssignOwner.value) body.append('owner_id', String(page.value.owner_id ?? ''));
 
   const structured = Boolean(page.value.content_document);
@@ -425,6 +461,7 @@ async function savePage() {
       throw new Error(payload.message || t('error.unable_to_save_page'));
     }
 
+    scheduleTimezone.value = payload.calendar?.timezone ?? '';
     const saved = pageFromPayload(payload.page);
     const index = pages.value.findIndex((item) => item.id === saved.id);
 
@@ -528,6 +565,10 @@ const dialogTrigger = shallowRef(null);
 
     <CmAlert v-if="error" tone="danger" :title="t('ui.pages')">
       {{ error }}
+      <template v-if="errors.schedule_timezone">
+        <p>{{ firstError('schedule_timezone') }}</p>
+        <CmButton variant="secondary" :disabled="loading || saving" @click="reloadSchedule">{{ t('publication.reload_schedule') }}</CmButton>
+      </template>
       <CmButton v-if="conflict || listFailed || (editing && !page.id)" variant="secondary" @click="reloadPage">{{ t('ui.reload_latest_version') }}</CmButton>
     </CmAlert>
     <CmAlert v-if="success" tone="success" :title="t('ui.pages')">
@@ -609,18 +650,18 @@ const dialogTrigger = shallowRef(null);
             <span :class="['pages-screen__status', { 'pages-screen__status--active': canViewPublicPage(row) }]">
               {{ t('publication.' + publicationStatus(row)) }}
             </span>
-            <span v-if="value" class="pages-screen__publication-detail">{{ publicationDate(row) }}</span>
+            <span v-if="value" class="pages-screen__publication-detail">{{ row.display_times?.publication_date ?? '—' }}</span>
           </template>
           <span v-else :class="['pages-screen__status', { 'pages-screen__status--active': value }]">
             {{ value ? t('ui.yes') : t('ui.no') }}
           </span>
         </template>
         <template #cell-sort_order="{ value }">{{ value }}</template>
-      <template #cell-updated_at="{ value }">
-        {{ formatDateTime(value) }}
+      <template #cell-updated_at="{ row }">
+        {{ row.display_times?.updated_at ?? '—' }}
       </template>
-      <template #cell-created_at="{ value }">
-        {{ formatDateTime(value) }}
+      <template #cell-created_at="{ row }">
+        {{ row.display_times?.created_at ?? '—' }}
       </template>
     </AppDataTable>
     </div>
@@ -649,7 +690,7 @@ const dialogTrigger = shallowRef(null);
                   </template>
                 </CmField>
 
-                <CmField class="pages-screen__activity-field" :label="t('ui.publish_from')" :error="firstError('active_from')">
+                <CmField class="pages-screen__activity-field" :label="t('ui.publish_from')" :description="scheduleDescription" :error="firstError('active_from')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <AppInput
                       :id="controlId"
@@ -657,12 +698,12 @@ const dialogTrigger = shallowRef(null);
                       type="datetime-local"
                       :aria-describedby="describedBy"
                       :invalid="invalid"
-                      :disabled="saving || !canPublishPage(page)"
+                      :disabled="loading || saving || !scheduleTimezone || !canPublishPage(page)"
                     />
                   </template>
                 </CmField>
 
-                <CmField class="pages-screen__activity-field" :label="t('ui.publish_until')" :error="firstError('active_until')">
+                <CmField class="pages-screen__activity-field" :label="t('ui.publish_until')" :description="scheduleDescription" :error="firstError('active_until')">
                   <template #default="{ controlId, describedBy, invalid }">
                     <AppInput
                       :id="controlId"
@@ -670,13 +711,13 @@ const dialogTrigger = shallowRef(null);
                       type="datetime-local"
                       :aria-describedby="describedBy"
                       :invalid="invalid"
-                      :disabled="saving || !canPublishPage(page)"
+                      :disabled="loading || saving || !scheduleTimezone || !canPublishPage(page)"
                     />
                   </template>
                 </CmField>
 
                 <p v-if="editing && page.is_active && isPublication(page.publication.kind)" class="pages-screen__publication-detail">
-                  {{ t('publication.date', { date: publicationDate(page) }) }}
+                  {{ t('publication.date', { date: page.display_times?.publication_date ?? '—' }) }}
                 </p>
 
                 <CmField v-if="canAssignOwner" :label="t('ui.owner')" :error="firstError('owner_id')">

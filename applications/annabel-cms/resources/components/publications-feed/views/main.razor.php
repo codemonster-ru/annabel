@@ -30,7 +30,7 @@
                                         <span>{{ $card['author'] }}</span>
                                     @endif
                                     @if ($card['date'] !== null)
-                                        <time datetime="{{ $card['date'] }}">{{ $card['date'] }}</time>
+                                        <time datetime="{{ $card['date'] }}">{{ $card['dateLabel'] }}</time>
                                     @endif
                                 </p>
                                 @if ($card['excerpt'] !== '')

@@ -5,7 +5,7 @@
                 <span>{{ $publication['author'] }}</span>
             @endif
             @if ($publication['date'] !== null)
-                <time datetime="{{ $publication['date'] }}">{{ $publication['date'] }}</time>
+                <time datetime="{{ $publication['date'] }}">{{ $publication['dateLabel'] }}</time>
             @endif
         </p>
     @endif

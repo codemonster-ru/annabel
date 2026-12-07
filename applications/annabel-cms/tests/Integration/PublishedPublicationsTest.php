@@ -6,6 +6,7 @@ namespace Codemonster\Cms\Tests\Integration;
 
 use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Pages\Models\Page;
+use Codemonster\Cms\Modules\Settings\Services\SiteCalendar;
 use Codemonster\Cms\Support\Publications\PublishedPublications;
 use Codemonster\Database\DatabaseManager;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -19,6 +20,7 @@ final class PublishedPublicationsTest extends TestCase
     public function testListsOnlyPublishedArticlesAndNewsAndProtectsUnpublishedRubrics(): void
     {
         $catalogue = $this->catalogue();
+        $calendar = new SiteCalendar('America/New_York', 'd.m.Y', 'g:i A');
         $cover = str_repeat('a', 32);
         db()->table('media_files')->insert(['id' => $cover, 'name' => 'cover', 'alt' => 'A cover', 'width' => 80, 'height' => 40]);
         $this->page(1, 'blog');
@@ -35,22 +37,25 @@ final class PublishedPublicationsTest extends TestCase
             db()->table('page_publication_categories')->insert(['page_id' => $page, 'category_id' => $category]);
         }
 
-        $landing = $catalogue->listing('blog', null, null);
+        $landing = $catalogue->listing('blog', null, null, $calendar);
         self::assertNotNull($landing);
         self::assertSame('/pages/blog', $landing['canonicalPath']);
         self::assertSame(['/pages/news', '/pages/article'], array_column($landing['cards'], 'url'));
         self::assertSame(['news', 'article'], array_column($landing['cards'], 'kind'));
-        self::assertSame('2001-02-03', $landing['cards'][0]['date']);
+        self::assertSame('2001-02-03T04:00:00+00:00', $landing['cards'][0]['date']);
+        self::assertSame('02.02.2001 11:00 PM', $landing['cards'][0]['dateLabel']);
         self::assertSame(['Articles', 'News'], array_column($landing['rubrics'], 'name'));
         self::assertSame('/media/' . $cover, $landing['cards'][1]['cover']['url'] ?? null);
-        self::assertSame('A cover', $catalogue->detail(2)['cover']['alt'] ?? null);
-        self::assertSame('Public byline', $catalogue->detail(3)['author'] ?? null);
-        self::assertNull($catalogue->detail(4));
-        self::assertNull($catalogue->detail(5));
-        self::assertNull($catalogue->detail(6));
-        self::assertNull($catalogue->listing('blog', 'unpublished', null));
+        self::assertSame('A cover', $catalogue->detail(2, $calendar)['cover']['alt'] ?? null);
+        $detail = $catalogue->detail(3, $calendar);
+        self::assertSame('Public byline', $detail['author'] ?? null);
+        self::assertSame($landing['cards'][0]['dateLabel'], $detail['dateLabel'] ?? null);
+        self::assertNull($catalogue->detail(4, $calendar));
+        self::assertNull($catalogue->detail(5, $calendar));
+        self::assertNull($catalogue->detail(6, $calendar));
+        self::assertNull($catalogue->listing('blog', 'unpublished', null, $calendar));
 
-        $news = $catalogue->listing('blog', 'news', '1');
+        $news = $catalogue->listing('blog', 'news', '1', $calendar);
         self::assertNotNull($news);
         self::assertSame('/pages/blog/rubrics/news', $news['canonicalPath']);
         self::assertSame('News', $news['rubric']['name'] ?? null);
@@ -60,13 +65,14 @@ final class PublishedPublicationsTest extends TestCase
     public function testPaginatesTiedDatesDeterministicallyAndCanonicalizesPageOne(): void
     {
         $catalogue = $this->catalogue();
-        self::assertSame([], $catalogue->listing('blog', null, null)['cards'] ?? null);
+        $calendar = new SiteCalendar();
+        self::assertSame([], $catalogue->listing('blog', null, null, $calendar)['cards'] ?? null);
         for ($id = 1; $id <= 13; $id++) {
             $this->page($id, 'article-' . $id);
             $this->publication($id, 'article');
         }
 
-        $first = $catalogue->listing('blog', null, '1');
+        $first = $catalogue->listing('blog', null, '1', $calendar);
         self::assertNotNull($first);
         self::assertCount(12, $first['cards']);
         self::assertSame('/pages/article-13', $first['cards'][0]['url']);
@@ -74,15 +80,15 @@ final class PublishedPublicationsTest extends TestCase
         self::assertSame('/pages/blog?page=2', $first['next']);
         self::assertNull($first['previous']);
 
-        $second = $catalogue->listing('blog', null, '2');
+        $second = $catalogue->listing('blog', null, '2', $calendar);
         self::assertNotNull($second);
         self::assertSame(['/pages/article-1'], array_column($second['cards'], 'url'));
         self::assertSame('/pages/blog?page=2', $second['canonicalPath']);
         self::assertSame('/pages/blog', $second['previous']);
         self::assertNull($second['next']);
-        self::assertNull($catalogue->listing('blog', null, '3'));
-        self::assertNull($catalogue->listing('blog', null, '00'));
-        self::assertNull($catalogue->listing('blog', null, ['1']));
+        self::assertNull($catalogue->listing('blog', null, '3', $calendar));
+        self::assertNull($catalogue->listing('blog', null, '00', $calendar));
+        self::assertNull($catalogue->listing('blog', null, ['1'], $calendar));
     }
 
     private function catalogue(): PublishedPublications

@@ -50,6 +50,19 @@ class SiteSettingsControllerTest extends TestCase
         self::assertSame('The locale must be a valid language tag.', $payload['errors']['locale'][0]);
     }
 
+    public function testItRejectsUnsupportedCalendarValues(): void
+    {
+        $repository = $this->createMock(SiteSettings::class);
+        $repository->expects(self::never())->method('update');
+        $body = ['site_name' => 'Example site', 'locale' => 'en-US', 'revision' => '1'];
+
+        foreach (['timezone' => 'PST', 'date_format' => 'relative', 'time_format' => ['H:i']] as $key => $value) {
+            $response = $this->controller($repository)->update(new Request('POST', '/', [], $body + [$key => $value]));
+            self::assertSame(422, $response->getStatusCode());
+            self::assertArrayHasKey($key, json_decode((string) $response->getContent(), true)['errors']);
+        }
+    }
+
     private function controller(SiteSettings $settings): SiteSettingsController
     {
         return new SiteSettingsController(

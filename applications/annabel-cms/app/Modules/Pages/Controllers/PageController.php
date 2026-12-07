@@ -5,6 +5,7 @@ namespace Codemonster\Cms\Modules\Pages\Controllers;
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Modules\Pages\Models\Page;
 use Codemonster\Cms\Modules\Pages\Services\PageResolver;
+use Codemonster\Cms\Modules\Settings\Services\SiteCalendar;
 use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
 use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetRuntime;
@@ -99,6 +100,7 @@ class PageController
             $theme = $this->deployment->target($deployment, $selection['theme_id'], $selection['artifact_version'], $selection['artifact_digest']);
             $settings = $preview['settings'] ?? $this->themes->values($theme, $selection);
             $site = $this->settings->current();
+            $calendar = SiteCalendar::fromSettings($site);
             $locale = ThemeMetadata::locale($site->locale) === null ? 'en' : (string) $site->locale;
             $origin = (string) config('cms.origin');
             $home = $origin . '/';
@@ -112,7 +114,7 @@ class PageController
             }
             $hasFeed = $page !== null && $document !== null && $preview === null && $supportsComponents
                 && in_array(PublishedPublications::FEED, array_column($document->blocks, 'type'), true);
-            $listing = $hasFeed ? $this->publications->listing($page->slug, $rubric, $listingPage) : null;
+            $listing = $hasFeed ? $this->publications->listing($page->slug, $rubric, $listingPage, $calendar) : null;
             if (($hasFeed || $rubric !== null) && $listing === null) {
                 $page = null;
             }
@@ -131,7 +133,7 @@ class PageController
             if ($page !== null && $supportsComponents && $document !== null && $registry !== null) {
                 $collector = $this->assets->collector(AssetScope::Public, $theme, $deployment['catalogue']);
                 $heading = '';
-                $publication = $preview === null ? $this->publications->detail($page->id) : null;
+                $publication = $preview === null ? $this->publications->detail($page->id, $calendar) : null;
                 if ($publication !== null) {
                     $collector->require('core/pages:components');
                     $heading = $this->view->render('pages::publication-heading', ['publication' => $publication]);

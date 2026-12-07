@@ -25,11 +25,17 @@ class SiteSettings
         return $settings;
     }
 
+    public function calendar(): SiteCalendar
+    {
+        return SiteCalendar::fromSettings($this->current());
+    }
+
     /**
-     * @param array{site_name: string, locale: string} $attributes
+     * @param array{site_name: string, locale: string, timezone?: string, date_format?: string, time_format?: string} $attributes
      */
     public function update(array $attributes, int $revision): ?SiteSetting
     {
+        $attributes += $this->calendar()->payload();
         $attributes['revision'] = $revision + 1;
         $updated = db()->table('site_settings')
             ->where('id', self::SETTINGS_ID)

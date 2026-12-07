@@ -202,9 +202,15 @@ area is limited to specific defects that block safe use of the core CMS.
 
 ## 11. Production Website
 
-**ACTIVE.** Company owns the codemonster.net source and its local editing
-installation. The priority is a simple company site that the owner can
-operate through Annabel. Production deployment requires separate authority.
+**CLOSED.** On 2026-12-07 the owner accepted the preparation of Annabel CMS
+and Company for initial deployment within the verified isolated profile. The
+reproducible delivery kit, Company deployment guide and existing evidence are
+retained.
+
+**External deployment is DEFERRED.** The owner will deploy codemonster.net as a
+separate operations task. Checks on the real production environment remain
+**NOT TESTED**. The Company deployment guide and Stage 11 record retain the
+checks required before opening public traffic.
 
 - **Functional dependencies.** Use the accepted CMS capabilities from stages
   2–9 that the site needs. Pages, the Admin and the first-party theme can run
@@ -213,26 +219,23 @@ operate through Annabel. Production deployment requires separate authority.
   Razor and use trusted release artifacts and the existing operator workflow
   for independent extensions.
 - **Security.** Keep S1–S6, protected deployment paths, admission and the
-  applicable writer fence, backup and recovery controls in force. Demonstrate
-  them for the site's exact build and target environment.
+  applicable writer fence, backup and recovery controls in force. Verify them
+  on the target environment before opening public traffic.
 - **Commercial dependencies.** Commercial extension delivery and licensing
   require the applicable Stage 10 qualification and an owner decision.
-- **Roadmap sequence.** The first-party site and subsequent core CMS work can
-  proceed while Stage 10 is paused. Use actual feature and safety dependencies
-  to sequence the work.
-- **Decisions.** Choose site scope, theme, content workflow and locales, ingress
-  and storage topology, performance budgets, operation and support ownership,
-  and the release and recovery objective.
-- **Done when.** The exact site artifact passes fresh install and supported
-  upgrade, restore, public and Admin browser checks, the approved security
-  profile, locale checks where applicable, and the agreed response and asset
-  budgets. Deployment and rollback instructions have been exercised.
+- **Roadmap sequence.** Company used the accepted CMS capabilities while
+  Stage 10 was paused. Any further stage requires a separate owner decision.
+- **Verified preparation.** The retained evidence covers reproducible delivery,
+  fresh installation, supported upgrade and restore on isolated copies, and
+  Public and Admin checks within the tested profiles.
 
 ### Editorial backlog
 
-- **P0.** Reproducible CMS distribution and a supported core upgrade with
-  recovery verified on an isolated copy of the site. Then add the CMS media
-  library, image and file uploads, and image selection from the block editor.
+This is the priority record used during Stage 11.
+
+- **P0.** Reproducible CMS distribution, supported core upgrade with recovery on
+  an isolated copy of the site, the CMS media library, image and file uploads,
+  and image selection from the block editor.
 - **P1.** Automatic feed of published articles and news, categories, dynamic
   `sitemap.xml`, footer navigation, and a published-page picker for menu items.
 - **P2.** Revision history, drafts for published pages, and extended SEO settings.

@@ -137,6 +137,9 @@ for in-scope operations without requesting another approval.
   triggered by the authorized integration.
 - Synchronize local repositories, safely clean up completed branches and
   worktrees, and update checkpoints and evidence.
+- Admit, install, and update first-party CodeMonster themes and modules in
+  local development and test environments. Apply the existing safeguards,
+  artifact integrity checks, required independent reviews, and tests.
 
 Before merging, verify the current pull request head and base and confirm that
 the mandatory gate evidence applies to the integration. Use the normal merge
@@ -154,10 +157,12 @@ security controls, tests, and raw evidence.
 Escalate unresolved blockers and scope or authority expansions. Obtain a
 separate owner decision before changing product requirements, approved
 architecture, or public contracts, granting exceptions to mandatory
-requirements, or weakening security controls. The owner also decides official
-acceptance, admission, and Stage closure, creation of package tags, commercial
-and public releases, production deployment, and irreversible actions outside
-the agreed scope.
+requirements, or weakening security controls. Third-party extensions,
+production, commercial distributions, and official Stage 10 qualification
+require separate owner authority. The owner also decides official acceptance,
+admission outside the standing local first-party authorization, Stage closure,
+creation of package tags, commercial and public releases, production
+deployment, and irreversible actions outside the agreed scope.
 
 ## Thread and worktree ownership
 

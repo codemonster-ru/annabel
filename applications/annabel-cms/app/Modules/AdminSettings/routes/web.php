@@ -24,6 +24,10 @@ router()->get('/admin/settings/themes/data', [\Codemonster\Cms\Modules\AdminSett
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'themes.view');
 
+router()->get('/admin/settings/themes/published-pages', [\Codemonster\Cms\Modules\AdminSettings\Controllers\ThemeController::class, 'publishedPages'])
+    ->middleware(RequireInstalled::class)
+    ->middleware(RequirePermission::class, 'themes.view');
+
 router()->get('/admin/settings/themes/activation-plan', [\Codemonster\Cms\Modules\AdminSettings\Controllers\ThemeController::class, 'activationPlan'])
     ->middleware(RequireInstalled::class)
     ->middleware(RequirePermission::class, 'themes.activate');

@@ -555,6 +555,97 @@ final class AccessControlMySqlTest extends TestCase
         self::assertSame(200, $this->call('POST', $categoryDelete, ['revision' => $expectedCategory['revision']], $origin)->getStatusCode());
     }
 
+    public function testPublishedPagePickerRequiresAccessToEditThemeSettings(): void
+    {
+        $path = '/admin/settings/themes/published-pages';
+        self::assertSame(401, $this->call('GET', $path)->getStatusCode());
+
+        $viewer = $this->user('theme-viewer');
+        $this->assign($viewer, $this->role('theme-viewer-role', ['admin.access', 'themes.view', 'pages.view']));
+        $this->login('theme-viewer', 'User-test-password');
+        self::assertSame(403, $this->call('GET', $path)->getStatusCode());
+
+        $editor = $this->user('theme-editor');
+        $this->assign($editor, $this->role('theme-editor-role', ['admin.access', 'themes.settings.update']));
+        $this->login('theme-editor', 'User-test-password');
+        self::assertSame(403, $this->call('GET', $path)->getStatusCode());
+
+        $this->assign($editor, $this->role('theme-view-role', ['themes.view']));
+        $response = $this->call('GET', $path);
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        self::assertSame('private, no-store', $response->getHeaderLine('Cache-Control'));
+        self::assertSame(['data' => [['title' => 'Welcome to Annabel', 'path' => '/']],
+            'current_page' => 1, 'per_page' => 20, 'total' => 1], json_decode($response->getContent(), true));
+    }
+
+    public function testPublishedPagePickerSearchAndPaginationUseOnlyTheLiveEdition(): void
+    {
+        $origin = 'https://cms.example.test';
+        config(['cms.origin' => $origin]);
+        $this->login('first-admin', $this->firstAdminPassword);
+        $get = fn (array $query): Response => $this->app->handle(new Request(
+            'GET',
+            '/admin/settings/themes/published-pages',
+            $query,
+            [],
+            ['Accept' => 'application/json'],
+        ));
+
+        $now = time();
+        $earlier = gmdate('Y-m-d H:i:s', $now - 3600);
+        $later = gmdate('Y-m-d H:i:s', $now + 3600);
+        $ids = [];
+        for ($number = 1; $number <= 21; $number++) {
+            $ids[] = db()->table('pages')->insertGetId([
+                'slug' => sprintf('menu-%02d', $number), 'title' => 'Available link',
+                'content' => 'Stored editorial content', 'meta_title' => 'Stored SEO title',
+                'is_active' => 1, 'active_from' => $earlier, 'active_until' => $later, 'owner_id' => $this->root,
+            ]);
+        }
+        foreach ([
+            ['slug' => 'menu-inactive', 'is_active' => 0],
+            ['slug' => 'menu-future', 'is_active' => 1, 'active_from' => $later],
+            ['slug' => 'menu-expired', 'is_active' => 1, 'active_until' => $earlier],
+            ['slug' => 'contacts', 'is_active' => 1, 'title' => 'Контакты 100%'],
+        ] as $fixture) {
+            self::assertTrue(db()->table('pages')->insert($fixture + ['title' => 'Unavailable link', 'content' => 'Page body']));
+        }
+
+        $staged = $this->call('POST', '/admin/pages/data/' . $ids[0], [
+            'slug' => 'private-menu', 'title' => 'Pending menu name', 'content' => 'Pending body', 'is_active' => '1', 'revision' => 1,
+        ], $origin);
+        self::assertSame(200, $staged->getStatusCode(), $staged->getContent());
+        self::assertSame('private-menu', json_decode($staged->getContent(), true)['draft']['slug']);
+
+        $first = $get(['q' => ' menu- ']);
+        self::assertSame(200, $first->getStatusCode(), $first->getContent());
+        $list = json_decode($first->getContent(), true);
+        self::assertSame(1, $list['current_page']);
+        self::assertSame(20, $list['per_page']);
+        self::assertSame(21, $list['total']);
+        self::assertSame(array_map(
+            static fn (int $number): array => ['title' => 'Available link', 'path' => sprintf('/pages/menu-%02d', $number)],
+            range(1, 20),
+        ), $list['data']);
+        self::assertSame(['data' => [['title' => 'Available link', 'path' => '/pages/menu-21']],
+            'current_page' => 2, 'per_page' => 20, 'total' => 21], json_decode($get(['q' => 'menu-', 'page' => '2'])->getContent(), true));
+        self::assertSame(
+            ['data' => [], 'current_page' => 3, 'per_page' => 20, 'total' => 21],
+            json_decode($get(['q' => 'menu-', 'page' => '3'])->getContent(), true),
+        );
+
+        foreach (['Контакты', '%'] as $term) {
+            self::assertSame(['data' => [['title' => 'Контакты 100%', 'path' => '/pages/contacts']],
+                'current_page' => 1, 'per_page' => 20, 'total' => 1], json_decode($get(['q' => $term])->getContent(), true));
+        }
+        foreach (['private-menu', 'Pending menu name', 'Unavailable link', '_'] as $term) {
+            self::assertSame(
+                ['data' => [], 'current_page' => 1, 'per_page' => 20, 'total' => 0],
+                json_decode($get(['q' => $term])->getContent(), true),
+            );
+        }
+    }
+
     public function testPublishedDraftRetainsPrivateContentAndReferencesUntilExplicitPromotion(): void
     {
         $origin = 'https://cms.example.test';

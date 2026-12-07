@@ -16,7 +16,7 @@ final readonly class Retention
     }
 
     /** @return array{approvals:int,receipts:int,logs:int} */
-    public function prune(string $auditDirectory): array
+    public function prune(AuditDirectories $directories): array
     {
         $now = $this->clock->now()->getTimestamp();
         $cutoff = $now - 30 * 86_400;
@@ -33,35 +33,42 @@ final readonly class Retention
                     }
                 }
                 foreach (get_object_vars($state->operations) as $entry) {
-                    if ($entry->deadline <= $cutoff && $entry->bytes !== null) {
+                    if (isset($entry->bytes) && $entry->deadline <= $cutoff) {
                         $entry->bytes = null;
                         $counts['receipts']++;
                     }
                 }
                 return new Publication($counts);
             });
-        PackageFiles::directory($auditDirectory);
-        $files = scandir($auditDirectory);
+        $result['logs'] = $this->pruneLogs($directories->access, 'access', gmdate('Y-m-d', $now - 14 * 86_400))
+            + $this->pruneLogs($directories->operations, 'operation', gmdate('Y-m-d', $now - 90 * 86_400));
+
+        return $result;
+    }
+
+    private function pruneLogs(string $directory, string $kind, string $cutoff): int
+    {
+        $files = scandir($directory);
         if ($files === false) {
             throw new ProtocolError('audit_unavailable');
         }
-        $result['logs'] = 0;
+        $removed = 0;
         foreach ($files as $file) {
-            if (!preg_match('/\A(access|operation)-(\d{4}-\d{2}-\d{2})\.log\z/D', $file, $parts)) {
+            if (!preg_match('/\A' . $kind . '-(\d{4}-\d{2}-\d{2})\.log\z/D', $file, $parts)) {
                 continue;
             }
-            $days = $parts[1] === 'access' ? 14 : 90;
-            $date = strtotime($parts[2] . 'T00:00:00Z');
-            if ($date === false || $parts[2] !== gmdate('Y-m-d', $date) || $parts[2] >= gmdate('Y-m-d', $now - $days * 86_400)) {
+            $date = strtotime($parts[1] . 'T00:00:00Z');
+            if ($date === false || $parts[1] !== gmdate('Y-m-d', $date) || $parts[1] >= $cutoff) {
                 continue;
             }
-            $path = $auditDirectory . '/' . $file;
+            $path = $directory . '/' . $file;
             PackageFiles::file($path);
             if (!unlink($path)) {
                 throw new ProtocolError('audit_unavailable');
             }
-            $result['logs']++;
+            $removed++;
         }
-        return $result;
+
+        return $removed;
     }
 }

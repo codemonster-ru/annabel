@@ -11,8 +11,10 @@ use Codemonster\Cms\Support\Distribution\Protocol\EnvelopeCodec;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\Wire;
 use Codemonster\Distribution\Config;
+use Codemonster\Distribution\Continuity\DecisionAudit;
 use Codemonster\Distribution\Continuity\Journal;
 use Codemonster\Distribution\Continuity\LocalRpc;
+use Codemonster\Distribution\Continuity\WitnessedDenial;
 use Codemonster\Distribution\Distribution\ArchiveStore;
 use Codemonster\Distribution\Licensing\HolderDirectory;
 use Codemonster\Distribution\Licensing\IssuerCatalogue;
@@ -98,29 +100,39 @@ final readonly class Api
     /** @param array<string,mixed> $headers */
     private function license(string $action, #[\SensitiveParameter] mixed $authorization, array $headers): string
     {
-        $token = self::bearer($authorization);
-        $holder = $this->app->make(HolderDirectory::class)->identify($token);
-        sodium_memzero($token);
-        $length = $headers['CONTENT_LENGTH'] ?? '';
-        if (($headers['CONTENT_TYPE'] ?? '') !== 'application/json' || !is_string($length)
-            || !preg_match('/\A[1-9][0-9]{0,4}\z/D', $length) || (int) $length > 16_384
-        ) {
-            throw new ProtocolError('invalid_request');
-        }
-        $size = (int) $length;
-        $bytes = file_get_contents('php://input', length: $size + 1);
-        if (!is_string($bytes) || strlen($bytes) !== $size) {
-            throw new ProtocolError('invalid_request');
-        }
-        $issuer = $this->app->make(LicensingIssuer::class);
+        $audit = new DecisionAudit('unidentified', $action === 'download-grants' ? 'download_grant' : $action);
+        try {
+            $token = self::bearer($authorization);
+            try {
+                $holder = $this->app->make(HolderDirectory::class)->identify($token);
+            } finally {
+                sodium_memzero($token);
+            }
+            $audit->authenticate($holder->id, $holder->generation);
+            $length = $headers['CONTENT_LENGTH'] ?? '';
+            if (($headers['CONTENT_TYPE'] ?? '') !== 'application/json' || !is_string($length)
+                || !preg_match('/\A[1-9][0-9]{0,4}\z/D', $length) || (int) $length > 16_384
+            ) {
+                throw new ProtocolError('invalid_request');
+            }
+            $size = (int) $length;
+            $bytes = file_get_contents('php://input', length: $size + 1);
+            if (!is_string($bytes) || strlen($bytes) !== $size) {
+                throw new ProtocolError('invalid_request');
+            }
+            $issuer = $this->app->make(LicensingIssuer::class);
 
-        return match ($action) {
-            'activate', 'renew', 'transfer' => $issuer->activation($holder, $action, $bytes),
-            'status' => $issuer->status($holder, $bytes),
-            'deactivate' => $issuer->deactivate($holder, $bytes),
-            'download-grants' => $this->app->make(EnvelopeCodec::class)->encode((object) $issuer->issueDownload($holder, $bytes)),
-            default => throw new ProtocolError('not_found'),
-        };
+            return match ($action) {
+                'activate', 'renew', 'transfer' => $issuer->activation($holder, $action, $bytes, $audit),
+                'status' => $issuer->status($holder, $bytes, $audit),
+                'deactivate' => $issuer->deactivate($holder, $bytes, $audit),
+                'download-grants' => $this->app->make(EnvelopeCodec::class)->encode((object) $issuer->issueDownload($holder, $bytes, $audit)),
+                default => throw new ProtocolError('not_found'),
+            };
+        } catch (Throwable $error) {
+            $audit->refused($error);
+            throw $error;
+        }
     }
 
     private function stream(string $digest, #[\SensitiveParameter] mixed $authorization): void
@@ -200,7 +212,7 @@ final readonly class Api
 
     public static function error(Throwable $error): void
     {
-        $reason = $error instanceof ProtocolError ? $error->getMessage() : '';
+        $reason = $error instanceof ProtocolError || $error instanceof WitnessedDenial ? $error->getMessage() : '';
         [$status, $code] = match (true) {
             $reason === 'not_found' => [404, 'not_allowed'],
             $reason === 'conflict' => [409, 'conflict'],

@@ -228,6 +228,20 @@ jobs:
     distribution:
         runs-on: ubuntu-latest
 
+        services:
+            mysql:
+                image: mysql:8.4.9
+                env:
+                    MYSQL_ROOT_PASSWORD: distribution-test
+                    MYSQL_ROOT_HOST: '%'
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd="mysql -h 127.0.0.1 -uroot -pdistribution-test --execute='SELECT 1'"
+                    --health-interval=5s
+                    --health-timeout=5s
+                    --health-retries=20
+
         steps:
             - name: Checkout code
               uses: actions/checkout@v5
@@ -252,8 +266,12 @@ jobs:
                   cmp "$scratch/distribution.tar.gz" "$scratch/distribution-offline.tar.gz"
                   composer check-platform-reqs --working-dir="$scratch/runtime" --no-dev
                   (cd "$scratch/runtime" && sha256sum -c shared/source-manifest.sha256)
-                  TMPDIR="$scratch" vendor/bin/phpunit --no-configuration --bootstrap "$scratch/runtime/vendor/autoload.php" \
-                    --do-not-cache-result --fail-on-empty-test-suite applications/codemonster-distribution/tests/ArchiveStoreTest.php
+                  export TMPDIR="$scratch"
+                  export ANNABEL_DISTRIBUTION_TEST_DSN='mysql:host=127.0.0.1;port=3306;charset=utf8mb4'
+                  export ANNABEL_DISTRIBUTION_TEST_PASSWORD_FILE="$scratch/test-mysql-password"
+                  (umask 077; printf '%s' distribution-test > "$ANNABEL_DISTRIBUTION_TEST_PASSWORD_FILE")
+                  vendor/bin/phpunit --no-configuration --bootstrap "$scratch/runtime/vendor/autoload.php" \
+                    --do-not-cache-result --fail-on-empty-test-suite --fail-on-skipped applications/codemonster-distribution/tests
 
     integration-mysql:
         runs-on: ubuntu-latest

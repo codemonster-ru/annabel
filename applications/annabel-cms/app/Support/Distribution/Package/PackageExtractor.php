@@ -31,6 +31,8 @@ final class PackageExtractor
             $artifact = $candidate . '/artifact';
 
             try {
+                // Match PHP's read buffer to the package transfer block size.
+                stream_set_chunk_size($input, PackageKind::CHUNK_BYTES);
                 if ($stat['size'] !== $target->archiveBytes || PackageFiles::transfer($input, $stat['size']) !== $target->archiveSha256) {
                     throw new PackageError('package_intake_changed');
                 }
@@ -94,6 +96,7 @@ final class PackageExtractor
 
         $input = PackageFiles::open($source, $stat);
         try {
+            stream_set_chunk_size($input, PackageKind::CHUNK_BYTES);
             $output = $workspace->file($path, $target->archiveBytes);
             try {
                 $digest = PackageFiles::transfer($input, $target->archiveBytes, static function (string $chunk) use ($output): void {

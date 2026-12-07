@@ -181,14 +181,12 @@ additional recovery qualification remain open.
 
 ## 10. Extension Distribution & Licensing
 
-**PAUSED.** On 2026-12-07 the owner prioritized running codemonster.net on
-Annabel CMS and paused the qualification campaigns, R06 and commercial work.
-The implementation, acceptance matrix and evidence are retained. The owner
-decides when to resume this stage for commercial extension delivery,
-licensing or support for external customers. Before resumption, work in this
-area is limited to specific defects that block safe use of the core CMS.
-[ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2. See the
-[Stage 10 checkpoint](stage-10-checkpoint.ru.md).
+**OPEN.** On 2026-12-07 the owner resumed Stage 10 engineering after closing
+Stage 11. The team can fix defects and run targeted checks on isolated test
+profiles under the existing engineering authority. The owner decides the
+acceptance boundary, official qualification, and stage closure separately.
+[ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2.
+[Stage 10 checkpoint](stage-10-checkpoint.ru.md) · [Engineering completion proposal](stage-10-completion.ru.md)
 
 - **Dependencies.** Stage 9, Release and Compatibility and Security evidence,
   and the owner's decision on publishers, channels, and commercial terms.

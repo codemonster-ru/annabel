@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Lifecycle;
 
+use Codemonster\Cms\Modules\Core\ModuleBootFailure;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Database\Contracts\ConnectionInterface;
 use DateTimeZone;
@@ -29,6 +31,17 @@ final class OperationJournal
     public function active(string $installation): ?array
     {
         return $this->db->table(self::TABLE)->where('active_installation_id', $installation)->first();
+    }
+
+    /** Caller holds the installation lock for the guarded management step. */
+    public function requireNoInitialParticipation(string $installation, ModuleOperationLock $lock): void
+    {
+        $closed = $lock->writersClosedFor();
+        if (($closed !== null && $lock->restoreRecord($closed, 'participation-source') !== null)
+            || ($this->active($installation)['extension_kind'] ?? null) === 'participation'
+        ) {
+            throw new ModuleBootFailure('participation_initial_lifecycle_required');
+        }
     }
 
     public function observedRevision(string $installation, string $kind, string $extension): string

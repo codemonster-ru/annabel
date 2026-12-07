@@ -54,7 +54,7 @@ final class IndependentParticipation
             $context = ParticipationContext::read($release);
             $policy = PolicySnapshot::issue((string) $context->site['id'], $context->profile, 1,
                 $context->scope('codemonster', 'fixture'), [], null);
-            $context->authority->publish($policy, 0, $lock, new ProtectedTrustStore($sandbox . '/trust-state', $sandbox . '/trust-anchor'));
+            $context->authority->provisionInitial($policy, $lock, new ProtectedTrustStore($sandbox . '/trust-state', $sandbox . '/trust-anchor'));
 
             return $ready($lock, $operation);
         } finally {

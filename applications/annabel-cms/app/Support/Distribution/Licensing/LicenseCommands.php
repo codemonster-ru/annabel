@@ -24,6 +24,7 @@ use Codemonster\Cms\Support\Distribution\Protocol\ReferenceProfile;
 use Codemonster\Cms\Support\Distribution\Protocol\Wire;
 use Codemonster\Cms\Support\Distribution\Transport\FixedPeerTransport;
 use Codemonster\Cms\Support\Installation\InstallationJournal;
+use Codemonster\Cms\Support\Lifecycle\OperationJournal;
 use Codemonster\Env\Env;
 use Psr\Clock\ClockInterface;
 use stdClass;
@@ -155,6 +156,8 @@ final readonly class LicenseCommands
     /** @return array<string,mixed> */
     private function statusCheckpoint(LicenseSession $session, ModuleOperationLock $lock, string $product): array
     {
+        app(OperationJournal::class)->requireNoInitialParticipation($this->context->site['id'], $lock);
+
         return [
             'profile' => hash('sha256', $this->codec->encode($this->profile->body)),
             'operator' => $this->profile->operator,

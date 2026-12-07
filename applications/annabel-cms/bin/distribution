@@ -184,12 +184,8 @@ try {
         require $root . '/bootstrap/app.php';
 
         $initial = in_array($command, ['participation-plan', 'participation-provision', 'participation-finish'], true);
-        $closed = $cmsOperationLock?->writersClosedFor();
-        if (!$initial && $cmsOperationLock !== null && (
-            ($closed !== null && $cmsOperationLock->restoreRecord($closed, 'participation-source') !== null)
-            || (app(OperationJournal::class)->active($context->site['id'])['extension_kind'] ?? null) === 'participation'
-        )) {
-            throw new ProtocolError('participation_initial_lifecycle_required');
+        if (!$initial && $cmsOperationLock !== null) {
+            app(OperationJournal::class)->requireNoInitialParticipation($context->site['id'], $cmsOperationLock);
         }
         if ($initial) {
             $policy = PolicySnapshot::issue($context->site['id'], $context->profile, 1,

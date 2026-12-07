@@ -1,0 +1,44 @@
+{
+    "schemaVersion": 1,
+    "id": "annabel/media",
+    "name": "Media",
+    "version": "1.0.0",
+    "compatibility": {
+        "componentApi": 1,
+        "uiRazor": "2.0.0"
+    },
+    "instanceSchemaVersion": 1,
+    "dataSchema": {
+        "fields": [
+            {
+                "key": "mediaId",
+                "type": "string",
+                "labelKey": "field.file",
+                "required": true,
+                "minBytes": 32,
+                "maxBytes": 32
+            }
+        ]
+    },
+    "settingsSchema": {
+        "fields": []
+    },
+    "renderer": {
+        "entry": "component.main",
+        "views": {
+            "component.main": "views/main.razor.php"
+        }
+    },
+    "assets": {
+        "required": [
+            "core/pages:components"
+        ]
+    },
+    "localization": {
+        "defaultLocale": "en",
+        "catalogues": {
+            "en": "locales/en.json",
+            "ru": "locales/ru.json"
+        }
+    }
+}

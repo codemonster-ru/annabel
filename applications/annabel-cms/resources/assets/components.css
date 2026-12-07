@@ -22,6 +22,12 @@
     border-style: dashed;
 }
 
+.annabel-media {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
 [data-annabel-disclosure] [hidden] {
     display: none !important;
 }

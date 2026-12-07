@@ -21,7 +21,7 @@ use stdClass;
 
 final readonly class ComponentRegistry
 {
-    private const BUILT_INS = ['call-to-action', 'code-block', 'divider', 'features', 'heading', 'hero', 'plain-text', 'rich-text'];
+    private const BUILT_INS = ['call-to-action', 'code-block', 'divider', 'features', 'heading', 'hero', 'media', 'plain-text', 'rich-text'];
     private const MAX_BYTES = 2097152;
 
     /**

@@ -72,6 +72,34 @@
             "name": "Transfer page ownership",
             "category": "Pages",
             "sort_order": 250
+        },
+        {
+            "code": "media.view",
+            "name": "View media library",
+            "category": "Media",
+            "sort_order": 700,
+            "delegation": "delegable"
+        },
+        {
+            "code": "media.upload",
+            "name": "Upload media files",
+            "category": "Media",
+            "sort_order": 710,
+            "delegation": "delegable"
+        },
+        {
+            "code": "media.update",
+            "name": "Update media metadata",
+            "category": "Media",
+            "sort_order": 720,
+            "delegation": "delegable"
+        },
+        {
+            "code": "media.delete",
+            "name": "Delete media files",
+            "category": "Media",
+            "sort_order": 730,
+            "delegation": "delegable"
         }
     ],
     "admin": {
@@ -83,6 +111,14 @@
                 "href": "/admin/pages",
                 "permission": "pages.view",
                 "order": 300
+            },
+            {
+                "id": "admin.media",
+                "label": "Media",
+                "icon": "image",
+                "href": "/admin/media",
+                "permission": "media.view",
+                "order": 310
             }
         ]
     },

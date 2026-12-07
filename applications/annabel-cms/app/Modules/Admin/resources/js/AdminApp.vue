@@ -21,7 +21,7 @@ const screen = computed(() => props.boot.screen || 'login');
 const csrfToken = computed(() => props.boot.csrfToken || '');
 const user = computed(() => props.boot.user || null);
 const builtInNavigation = new Set([
-  'dashboard', 'admin.users', 'admin.users.list', 'admin.users.roles', 'admin.pages',
+  'dashboard', 'admin.users', 'admin.users.list', 'admin.users.roles', 'admin.pages', 'admin.media',
   'appearance', 'admin.appearance.themes', 'settings', 'admin.settings.general', 'admin.settings.modules', 'admin.settings.system-updates',
   'admin.settings.licenses',
 ]);

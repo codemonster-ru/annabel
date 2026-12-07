@@ -19,6 +19,7 @@ use Codemonster\Cms\Support\Components\ComponentTransport;
 use Codemonster\Cms\Support\Components\ContentPreview;
 use Codemonster\Cms\Support\Components\RichText;
 use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Cms\Support\Media\MediaLibrary;
 use Codemonster\Cms\Tests\Support\IndependentParticipation;
 use Codemonster\Razor\Components\RenderedHtml;
 use FilesystemIterator;
@@ -109,20 +110,21 @@ final class ComponentContractsTest extends TestCase
             fn (ModuleOperationLock $lock): string => ComponentRegistry::prepare($this->temporary, $catalogue, '1.1.0', [$ownerDigest => $owner], $lock));
     }
 
-    public function testRegistryHasEightBuiltInsAndExactOptionalComponent(): void
+    public function testRegistryIncludesMediaAndExactOptionalComponent(): void
     {
         $definition = $this->registry->get('example/faq');
         self::assertSame(['core/pages:components', 'core/pages:disclosure'], $definition->requirements);
-        self::assertCount(9, $this->registry->editor('ru'));
-        self::assertSame('Частые вопросы', $this->registry->editor('ru')[8]['name']);
+        self::assertCount(10, $this->registry->editor('ru'));
+        self::assertSame('Частые вопросы', $this->registry->editor('ru')[9]['name']);
+        self::assertSame('Медиафайл', $this->registry->editor('ru')[6]['name']);
 
         $disabled = ComponentRegistry::load($this->temporary, $this->generation, $this->registryHash, []);
-        self::assertCount(8, $disabled->editor('en'));
+        self::assertCount(9, $disabled->editor('en'));
         $this->expectExceptionMessage('component_definition_unavailable');
         $disabled->get('example/faq');
     }
 
-    public function testBuiltInConformanceFixtureUsesEveryDefinition(): void
+    public function testOriginalBuiltInConformanceFixtureRemainsValid(): void
     {
         $json = file_get_contents(dirname(__DIR__, 4) . '/tests/fixtures/components/built-ins.json');
         self::assertIsString($json);
@@ -131,6 +133,16 @@ final class ComponentContractsTest extends TestCase
         $projection = ComponentDocument::projection($document, $this->registry);
         self::assertStringContainsString('Home' . "\n" . '/', $projection);
         self::assertStringContainsString('Read more' . "\n" . '/pages/docs', $projection);
+    }
+
+    public function testBuiltInMediaValidatesOpaqueReferenceWithTheExistingSchema(): void
+    {
+        $id = str_repeat('a', 32);
+        $document = ComponentDocument::validate($this->document('annabel/media', ['mediaId' => $id]), $this->registry);
+        self::assertSame([$id], MediaLibrary::references($document));
+        self::assertSame($id, ComponentDocument::projection($document, $this->registry));
+        $this->expectExceptionMessage('media_invalid_reference');
+        ComponentDocument::validate($this->document('annabel/media', ['mediaId' => str_repeat('A', 32)]), $this->registry);
     }
 
     public function testRegistryRejectsMismatchedGeneration(): void

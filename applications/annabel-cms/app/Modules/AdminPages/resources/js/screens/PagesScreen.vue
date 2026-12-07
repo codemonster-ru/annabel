@@ -646,7 +646,8 @@ const dialogTrigger = shallowRef(null);
         <template v-if="page.content_document">
           <h2>{{ t('component.structured') }}</h2>
           <p v-if="converting">{{ t('component.conversion_save') }}</p>
-          <ComponentEditor v-else v-model="page.content_document" :definitions="definitions" :errors="errors" :disabled="saving" />
+          <ComponentEditor v-else v-model="page.content_document" :definitions="definitions" :errors="errors"
+            :disabled="saving" :can-choose-media="Boolean(can('media.view'))" />
           <CmButton v-if="previewAvailable" type="button" variant="secondary" :disabled="saving || !page.title" @click="previewContent">
             {{ t('component.preview') }}
           </CmButton>

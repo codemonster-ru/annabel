@@ -79,6 +79,12 @@ class ApplicationBootTest extends TestCase
                 'href' => '/admin/pages',
             ],
             [
+                'value' => 'admin.media',
+                'label' => 'Media',
+                'leadingIcon' => 'image',
+                'href' => '/admin/media',
+            ],
+            [
                 'value' => 'settings',
                 'label' => 'Settings',
                 'leadingIcon' => 'gear',
@@ -133,8 +139,12 @@ class ApplicationBootTest extends TestCase
         self::assertInstanceOf(AuthenticatorInterface::class, $app->make(AuthenticatorInterface::class));
         self::assertInstanceOf(UserSessionInterface::class, $app->make(UserSessionInterface::class));
         $permissions = $app->make(PermissionRegistry::class)->all();
-        self::assertCount(29, $permissions);
+        self::assertCount(33, $permissions);
         self::assertContains('pages.publish', array_column($permissions, 'code'));
+        self::assertContains('media.view', array_column($permissions, 'code'));
+        self::assertContains('media.upload', array_column($permissions, 'code'));
+        self::assertContains('media.update', array_column($permissions, 'code'));
+        self::assertContains('media.delete', array_column($permissions, 'code'));
         self::assertContains('roles.update', array_column($permissions, 'code'));
         self::assertContains('roles.permissions.manage', array_column($permissions, 'code'));
         self::assertContains('users.roles.manage', array_column($permissions, 'code'));

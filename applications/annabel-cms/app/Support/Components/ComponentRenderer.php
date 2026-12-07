@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Support\Components;
 
 use Codemonster\Cms\Support\Assets\AssetCollector;
+use Codemonster\Cms\Support\Media\MediaLibrary;
 use Codemonster\Cms\Support\RuntimeDirectory;
 use Codemonster\Http\Response;
 use Codemonster\Razor\Components\ComponentRegistry as UiRegistry;
@@ -40,6 +41,8 @@ final readonly class ComponentRenderer
         $location = new ComponentLocator();
         $prepared = [];
         $html = '';
+        $mediaReferences = $role === 'content-preview' ? [] : MediaLibrary::references($document);
+        $media = $mediaReferences === [] ? [] : app(MediaLibrary::class)->renderItems($mediaReferences);
         foreach ($document->blocks as $block) {
             $definition = $definitions[$block->type];
             try {
@@ -51,10 +54,14 @@ final readonly class ComponentRenderer
                 [$root, $engine, $texts] = $prepared[$block->type];
                 $location->begin($root, $definition->templates);
                 $remaining = $maxBytes - strlen($html);
+                $data = $this->data($block, $definition, $locale, $role, $texts, $remaining);
+                if ($block->type === MediaLibrary::COMPONENT) {
+                    $data['media'] = $media[$block->data->mediaId ?? ''] ?? null;
+                }
                 $fragment = $engine->renderBounded(
                     'component.main',
                     ComponentOutput::limits($remaining),
-                    $this->data($block, $definition, $locale, $role, $texts, $remaining),
+                    $data,
                 );
                 $html .= $fragment;
             } catch (Throwable $error) {

@@ -23,5 +23,5 @@ export function useUnsavedChanges(readDraft, enabled, warning) {
     return !dirty.value || window.confirm(warning());
   }
 
-  return { allowDiscard, markSaved };
+  return { dirty, allowDiscard, markSaved };
 }

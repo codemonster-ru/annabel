@@ -14,7 +14,6 @@ const messages = {
   duplicate: ['Duplicate', 'Дублировать'],
   include: ['Include {label}', 'Добавить поле «{label}»'],
   item: ['Item', 'Элемент'],
-  live_warning: ['Saving changes will update the published page immediately.', 'Сохранённые изменения сразу появятся на опубликованной странице.'],
   moved: ['Moved to position {position}.', 'Новая позиция — {position}.'],
   null_value: ['Use an empty value for {label}', 'Установить пустое значение для поля «{label}»'],
   preview: ['Preview draft content', 'Предпросмотр содержимого'],

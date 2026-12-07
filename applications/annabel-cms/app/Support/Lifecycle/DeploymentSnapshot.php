@@ -43,6 +43,12 @@ final class DeploymentSnapshot
             ComponentRows::appendFingerprint($inventory, $row);
         }
 
+        if ($registry !== null) {
+            foreach (ComponentRows::structuredDrafts() as $draft) {
+                ComponentDocument::persisted($draft['content_document'], $draft['content'], $registry);
+            }
+        }
+
         return hash_final($inventory);
     }
 

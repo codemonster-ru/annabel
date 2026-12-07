@@ -151,6 +151,9 @@ final class ReferenceFaqMigration
         if (!$changed) {
             return null;
         }
+        if (db()->table('page_drafts')->where('page_id', $row['id'])->exists()) {
+            throw new RuntimeException('faq_migration_page_draft_pending');
+        }
         $target = ComponentDocument::validate(ComponentDocument::encode($original), $this->target);
         $projection = ComponentDocument::projection($target, $this->target);
         if ($projection !== $row['content'] || (int) $row['revision'] >= 4294967294) {

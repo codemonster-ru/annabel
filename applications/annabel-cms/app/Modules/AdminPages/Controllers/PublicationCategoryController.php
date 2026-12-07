@@ -77,9 +77,11 @@ final readonly class PublicationCategoryController
             if ($row instanceof Response) {
                 return $row;
             }
-            if (db()->table('page_publication_categories')->where('category_id', $id)->exists()) {
+            if (db()->table('page_publication_categories')->where('category_id', $id)->exists()
+                || db()->table('page_draft_categories')->where('category_id', $id)->exists()
+            ) {
                 return Response::json([
-                    'message' => 'Remove this category from all publications before deleting it.',
+                    'message' => 'Remove this category from publications and drafts before deleting it.',
                     'code' => 'category_in_use',
                 ], 409, self::NO_STORE);
             }

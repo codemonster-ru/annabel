@@ -5,6 +5,7 @@ namespace Codemonster\Cms\Tests\Integration;
 use Codemonster\Annabel\Application;
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Services\AdminAssetManager;
+use Codemonster\Cms\Modules\AdminPages\Controllers\PageManagementController;
 use Codemonster\Cms\Modules\Auth\Models\User;
 use Codemonster\Cms\Modules\Auth\Services\AccessConfirmation;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
@@ -16,19 +17,23 @@ use Codemonster\Cms\Modules\Auth\Services\PasswordResetTokenService;
 use Codemonster\Cms\Modules\Auth\Services\PermissionRegistry;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Pages\Models\Page;
 use Codemonster\Cms\Modules\Setup\Services\CmsInstaller;
 use Codemonster\Cms\Modules\Setup\Services\DatabaseProbe;
 use Codemonster\Cms\Modules\Setup\Services\DatabaseTarget;
 use Codemonster\Cms\Modules\Setup\Services\EnvironmentFile;
 use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\DateTime\FrozenClock;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
+use Codemonster\Scheduler\Schedule;
 use Codemonster\Security\Csrf\CsrfTokenManager;
 use Codemonster\Session\Session;
 use PDO;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
 #[RunTestsInSeparateProcesses]
@@ -357,6 +362,8 @@ final class AccessControlMySqlTest extends TestCase
 
     public function testPagesAndSettingsRejectStaleWrites(): void
     {
+        $origin = 'https://cms.example.test';
+        config(['cms.origin' => $origin]);
         $this->login('first-admin', $this->firstAdminPassword);
         $created = $this->call('POST', '/admin/pages/data', [
             'slug' => 'unpublished',
@@ -370,13 +377,21 @@ final class AccessControlMySqlTest extends TestCase
         self::assertNotNull($page);
         $path = '/admin/pages/data/' . $page['id'];
         $form = ['revision' => '1', 'slug' => 'home', 'title' => 'First editor', 'content' => 'Updated text', 'is_active' => '1'];
-        self::assertSame(200, $this->call('POST', $path, $form)->getStatusCode());
+        $saved = $this->call('POST', $path, $form, $origin);
+        self::assertSame(200, $saved->getStatusCode(), $saved->getContent());
+        $payload = json_decode($saved->getContent(), true);
+        self::assertSame($page['title'], $payload['page']['title']);
+        self::assertSame('First editor', $payload['draft']['title']);
         $form['title'] = 'Stale editor';
-        $stale = $this->call('POST', $path, $form);
+        $stale = $this->call('POST', $path, $form, $origin);
         self::assertSame(409, $stale->getStatusCode());
         self::assertSame('revision_conflict', json_decode($stale->getContent(), true)['code']);
         self::assertSame(409, $this->call('POST', $path . '/delete', ['revision' => '1'])->getStatusCode());
-        self::assertSame('First editor', db()->table('pages')->where('id', $page['id'])->first()['title']);
+        $publish = '/admin/pages/' . $page['id'] . '/draft/publish';
+        self::assertSame(403, $this->call('POST', $publish, ['revision' => $payload['page']['revision']])->getStatusCode());
+        self::assertSame($page['title'], Page::findActiveBySlug('home')?->title);
+        self::assertSame(200, $this->call('POST', $publish, ['revision' => $payload['page']['revision']], $origin)->getStatusCode());
+        self::assertSame('First editor', Page::findActiveBySlug('home')?->title);
 
         $settings = '/admin/settings/general/data';
         $body = ['revision' => '1', 'site_name' => 'First setting', 'locale' => 'en'];
@@ -537,6 +552,182 @@ final class AccessControlMySqlTest extends TestCase
         self::assertNull(json_decode($cleared->getContent(), true)['page']['publication']);
         self::assertFalse(db()->table('page_media')->where('page_id', $page['id'])->where('media_id', $cover)->exists());
         self::assertSame(200, $this->call('POST', $categoryDelete, ['revision' => $expectedCategory['revision']], $origin)->getStatusCode());
+    }
+
+    public function testPublishedDraftRetainsPrivateContentAndReferencesUntilExplicitPromotion(): void
+    {
+        $origin = 'https://cms.example.test';
+        config(['cms.origin' => $origin]);
+        $this->login('first-admin', $this->firstAdminPassword);
+        $fields = ['slug' => 'visible-news', 'title' => 'Public title', 'meta_title' => 'Public SEO',
+            'content' => 'Public body', 'is_active' => '1'];
+        $original = $this->call('POST', '/admin/pages/data', $fields + ['publication' => ['kind' => 'article']], $origin);
+        self::assertSame(200, $original->getStatusCode(), $original->getContent());
+        $page = json_decode($original->getContent(), true)['page'];
+        $id = $page['id'];
+        $old = db()->table('pages')->where('id', $id)->first();
+        self::assertNotNull($old);
+        $categoryResponse = $this->call('POST', '/admin/publication-categories/create', ['name' => 'Pending rubric', 'slug' => 'pending'], $origin);
+        self::assertSame(201, $categoryResponse->getStatusCode(), $categoryResponse->getContent());
+        $category = json_decode($categoryResponse->getContent(), true)['item']['id'];
+        $cover = str_repeat('b', 32);
+        self::assertTrue(db()->table('media_files')->insert([
+            'id' => $cover, 'name' => 'alternative.png', 'mime' => 'image/png', 'size' => 80, 'width' => 1, 'height' => 1,
+            'created_at' => '2026-12-07 00:00:00',
+        ]));
+
+        $path = '/admin/pages/data/' . $id;
+        $edit = array_replace($fields, [
+            'slug' => 'pending-news', 'title' => 'Private title', 'meta_title' => 'Private SEO',
+            'content' => 'Private body', 'revision' => $page['revision'],
+        ]);
+        $publication = ['kind' => 'news', 'excerpt' => 'Private introduction', 'category_ids' => [$category], 'cover_media_id' => $cover];
+        $response = $this->call('POST', $path, $edit + ['publication' => $publication], $origin);
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        $staged = json_decode($response->getContent(), true);
+        self::assertTrue($staged['page']['has_live_version']);
+        self::assertSame('Public SEO', $staged['page']['meta_title']);
+        self::assertSame('Private SEO', $staged['draft']['meta_title']);
+        self::assertSame('Private body', $staged['draft']['content']);
+        self::assertSame('article', $staged['page']['publication']['kind']);
+        self::assertSame([$category], $staged['draft']['publication']['category_ids']);
+        self::assertSame(array_replace($old, ['revision' => $staged['draft']['revision']]), db()->table('pages')->where('id', $id)->first());
+        self::assertSame('Public body', Page::findActiveBySlug('visible-news')?->content);
+        self::assertNull(Page::findActiveBySlug('pending-news'));
+        self::assertFalse(db()->table('page_media')->where('media_id', $cover)->exists());
+        self::assertTrue(db()->table('page_draft_media')->where('media_id', $cover)->exists());
+        self::assertSame(404, $this->call('GET', '/media/' . $cover)->getStatusCode());
+        self::assertSame(409, $this->call('POST', '/admin/media/' . $cover . '/delete', ['revision' => 1], $origin)->getStatusCode());
+        self::assertSame(409, $this->call('POST', '/admin/publication-categories/' . $category . '/delete', ['revision' => 1], $origin)->getStatusCode());
+
+        $shown = json_decode($this->call('GET', $path)->getContent(), true);
+        self::assertSame($staged['draft'], $shown['draft']);
+        $listed = json_decode($this->call('GET', '/admin/pages/data')->getContent(), true);
+        self::assertStringNotContainsString('Private body', json_encode($listed, JSON_THROW_ON_ERROR));
+        $action = '/admin/pages/' . $id . '/draft/';
+        $scheduled = $this->call('POST', $action . 'schedule', [
+            'revision' => $shown['draft']['revision'], 'publish_at' => gmdate('Y-m-d\TH:i:s.000\Z', time() + 600),
+        ], $origin);
+        self::assertSame(200, $scheduled->getStatusCode(), $scheduled->getContent());
+        $pending = json_decode($scheduled->getContent(), true)['draft'];
+        self::assertNotNull($pending['scheduled_at']);
+        $resaved = $this->call('POST', $path, array_replace($edit, ['revision' => $pending['revision']]), $origin);
+        self::assertSame(200, $resaved->getStatusCode(), $resaved->getContent());
+        $pending = json_decode($resaved->getContent(), true)['draft'];
+        self::assertNull($pending['scheduled_at']);
+        self::assertSame('news', $pending['publication']['kind']);
+        self::assertSame($cover, $pending['publication']['cover_media_id']);
+        self::assertSame(409, $this->call('POST', $action . 'publish', ['revision' => $shown['draft']['revision']], $origin)->getStatusCode());
+
+        $promoted = $this->call('POST', $action . 'publish', ['revision' => $pending['revision']], $origin);
+        self::assertSame(200, $promoted->getStatusCode(), $promoted->getContent());
+        $published = json_decode($promoted->getContent(), true);
+        self::assertNull($published['draft']);
+        $live = Page::published()->where('pages.slug', 'pending-news')->first();
+        self::assertInstanceOf(Page::class, $live);
+        self::assertSame('Private body', $live->content);
+        self::assertNull(Page::findActiveBySlug('visible-news'));
+        self::assertSame('Private SEO', $published['page']['meta_title']);
+        self::assertTrue(db()->table('page_media')->where('media_id', $cover)->exists());
+        self::assertFalse(db()->table('page_draft_media')->where('media_id', $cover)->exists());
+        self::assertTrue(db()->table('page_publication_categories')->where('category_id', $category)->exists());
+        self::assertFalse(db()->table('page_draft_categories')->where('category_id', $category)->exists());
+
+        $clear = $this->call('POST', $path, array_replace($edit, ['revision' => $published['page']['revision'], 'publication' => null]), $origin);
+        self::assertSame(200, $clear->getStatusCode(), $clear->getContent());
+        $beforeDiscard = json_decode($clear->getContent(), true);
+        self::assertNull($beforeDiscard['draft']['publication']);
+        self::assertSame($cover, $beforeDiscard['page']['publication']['cover_media_id']);
+        $discarded = $this->call('POST', $action . 'discard', ['revision' => $beforeDiscard['draft']['revision']], $origin);
+        self::assertSame(200, $discarded->getStatusCode(), $discarded->getContent());
+        $afterDiscard = json_decode($discarded->getContent(), true);
+        self::assertNull($afterDiscard['draft']);
+        self::assertSame($cover, $afterDiscard['page']['publication']['cover_media_id']);
+        self::assertSame('Private body', $afterDiscard['page']['content']);
+    }
+
+    public function testScheduledDraftPromotionChecksWindowAndCurrentActorAuthority(): void
+    {
+        $origin = 'https://cms.example.test';
+        config(['cms.origin' => $origin]);
+        $clock = new FrozenClock(new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
+        $this->app->getContainer()->instance(ClockInterface::class, $clock);
+        $author = $this->user('draft-author');
+        $role = $this->role('draft-author-role', ['admin.access', 'pages.update.own']);
+        $this->assign($author, $role);
+        $this->login('first-admin', $this->firstAdminPassword);
+        $fields = ['slug' => 'scheduled-version', 'title' => 'Original', 'content' => 'Original edition', 'is_active' => '1'];
+        $created = $this->call('POST', '/admin/pages/data', $fields + ['owner_id' => $author]);
+        self::assertSame(200, $created->getStatusCode(), $created->getContent());
+        $page = json_decode($created->getContent(), true)['page'];
+        $editor = '/admin/pages/data/' . $page['id'];
+        $action = '/admin/pages/' . $page['id'] . '/draft/';
+        $this->login('draft-author', 'User-test-password');
+        $home = db()->table('pages')->where('slug', 'home')->first();
+        self::assertSame(403, $this->call('GET', '/admin/pages/data/' . $home['id'])->getStatusCode());
+
+        $next = array_replace($fields, ['title' => 'Scheduled edition', 'revision' => $page['revision']]);
+        $response = $this->call('POST', $editor, $next, $origin);
+        self::assertSame(200, $response->getStatusCode(), $response->getContent());
+        $draft = json_decode($response->getContent(), true)['draft'];
+        $future = $clock->advance(new \DateInterval('PT2M'));
+        $schedule = ['revision' => $draft['revision'], 'publish_at' => $future->now()->format('Y-m-d\TH:i:s.v\Z')];
+        self::assertSame(403, $this->call('POST', $action . 'publish', ['revision' => $draft['revision']], $origin)->getStatusCode());
+        self::assertSame(403, $this->call('POST', $action . 'schedule', $schedule, $origin)->getStatusCode());
+        db()->table('role_permission')->insert(['role_id' => $role, 'permission' => 'pages.publish.own']);
+        $scheduled = $this->call('POST', $action . 'schedule', $schedule, $origin);
+        self::assertSame(200, $scheduled->getStatusCode(), $scheduled->getContent());
+        self::assertSame('Original', Page::findActiveBySlug('scheduled-version')?->title);
+
+        db()->table('role_permission')->where('role_id', $role)->where('permission', 'pages.publish.own')->delete();
+        $this->app->getContainer()->instance(ClockInterface::class, $future);
+        $this->app->make(PageManagementController::class)->publishDue();
+        $failed = json_decode($this->call('GET', $editor)->getContent(), true);
+        self::assertSame('publication_forbidden', $failed['draft']['schedule_error']);
+        self::assertNull($failed['draft']['scheduled_at']);
+        self::assertSame('Original', $failed['page']['title']);
+
+        db()->table('role_permission')->insert(['role_id' => $role, 'permission' => 'pages.publish.own']);
+        $expiry = $future->advance(new \DateInterval('PT3M'));
+        $staged = $this->call('POST', $editor, array_replace($next, [
+            'revision' => $failed['draft']['revision'], 'active_until' => $expiry->now()->format('Y-m-d\TH:i:s.v\Z'),
+        ]), $origin);
+        self::assertSame(200, $staged->getStatusCode(), $staged->getContent());
+        $draft = json_decode($staged->getContent(), true)['draft'];
+        $late = $expiry->advance(new \DateInterval('PT1M'));
+        $invalid = $this->call('POST', $action . 'schedule', [
+            'revision' => $draft['revision'], 'publish_at' => $late->now()->format('Y-m-d\TH:i:s.v\Z'),
+        ], $origin);
+        self::assertSame(422, $invalid->getStatusCode(), $invalid->getContent());
+        self::assertArrayHasKey('publish_at', json_decode($invalid->getContent(), true)['errors']);
+        $due = $future->advance(new \DateInterval('PT1M'));
+        $scheduled = $this->call('POST', $action . 'schedule', [
+            'revision' => $draft['revision'], 'publish_at' => $due->now()->format('Y-m-d\TH:i:s.v\Z'),
+        ], $origin);
+        self::assertSame(200, $scheduled->getStatusCode(), $scheduled->getContent());
+        $this->app->getContainer()->instance(ClockInterface::class, $late);
+        $this->app->make(PageManagementController::class)->publishDue();
+        $closed = json_decode($this->call('GET', $editor)->getContent(), true);
+        self::assertSame('publication_window_closed', $closed['draft']['schedule_error']);
+        self::assertSame('Original', $closed['page']['title']);
+
+        $staged = $this->call('POST', $editor, array_replace($next, ['revision' => $closed['draft']['revision']]), $origin);
+        self::assertSame(200, $staged->getStatusCode(), $staged->getContent());
+        $draft = json_decode($staged->getContent(), true)['draft'];
+        $final = $late->advance(new \DateInterval('PT1M'));
+        $scheduled = $this->call('POST', $action . 'schedule', [
+            'revision' => $draft['revision'], 'publish_at' => $final->now()->format('Y-m-d\TH:i:s.v\Z'),
+        ], $origin);
+        self::assertSame(200, $scheduled->getStatusCode(), $scheduled->getContent());
+        $this->app->getContainer()->instance(ClockInterface::class, $final);
+        $scheduleResults = $this->app->make(Schedule::class)->runDue($final->now());
+        self::assertSame('succeeded', $scheduleResults[0]->status(), $scheduleResults[0]->exception()?->getMessage() ?? '');
+        $live = Page::published()->where('pages.slug', 'scheduled-version')->first();
+        self::assertInstanceOf(Page::class, $live);
+        self::assertSame('Scheduled edition', $live->title);
+        self::assertSame($author, $live->owner_id);
+        $after = json_decode($this->call('GET', $editor)->getContent(), true);
+        self::assertNull($after['draft']);
     }
 
     public function testResetRevokesExistingSessionAndRememberCredentials(): void

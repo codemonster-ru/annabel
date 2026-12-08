@@ -1,1 +1,0 @@
-import{H as e,Z as t}from"./admin-DCS2n1cB.js";import{t as n}from"./DistributionInventory-G90dfSf7.js";var r={__name:`LicenseScreen`,setup(r){return(r,i)=>(t(),e(n,{scope:`licenses`}))}};export{r as default};

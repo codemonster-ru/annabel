@@ -64,6 +64,48 @@ final class ModuleManifestTest extends TestCase
         });
     }
 
+    public function testSchemaTwoDigestMatchesStreamingAcrossTheReadBoundary(): void
+    {
+        $this->withV2Artifact(function (string $root, array $metadata): void {
+            $atLimit = str_repeat("\x00\xff", 32_768);
+            file_put_contents($root . '/module.json', json_encode($metadata, JSON_THROW_ON_ERROR));
+            file_put_contents($root . '/empty.bin', '');
+            file_put_contents($root . '/at-limit.bin', $atLimit);
+            file_put_contents($root . '/over-limit.bin', $atLimit . "\x00");
+
+            $digest = ArtifactIntegrity::digest($root);
+            self::assertSame($digest, ModuleManifest::digest($root));
+            self::assertSame($digest, ModuleManifest::read($root, digest: $digest, verifyDigest: true)->digest);
+
+            file_put_contents($root . '/at-limit.bin', "\x01" . substr($atLimit, 1));
+            $this->assertRejected(fn () => ModuleManifest::read($root, digest: $digest, verifyDigest: true), 'artifact_digest_mismatch');
+        });
+    }
+
+    public function testSchemaTwoRejectsAnUnreadableEmptyFile(): void
+    {
+        if (!function_exists('openssl_digest')) {
+            self::markTestSkipped('The optional OpenSSL digest is unavailable.');
+        }
+
+        $this->withV2Artifact(function (string $root, array $metadata): void {
+            file_put_contents($root . '/module.json', json_encode($metadata, JSON_THROW_ON_ERROR));
+            $file = $root . '/empty.bin';
+            file_put_contents($file, '');
+            self::assertTrue(chmod($file, 0000));
+            clearstatcache(true, $file);
+
+            try {
+                if (is_readable($file)) {
+                    self::markTestSkipped('The worker can read files regardless of these permissions.');
+                }
+                $this->assertRejected(fn () => ModuleManifest::digest($root), 'unreadable_artifact_entry');
+            } finally {
+                chmod($file, 0600);
+            }
+        });
+    }
+
     public function testReadsFixtureWithoutLoadingProviderClass(): void
     {
         $module = ModuleManifest::read(dirname(__DIR__, 2) . '/fixtures/modules/demo');

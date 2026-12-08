@@ -9,6 +9,8 @@ use RuntimeException;
 
 final class ArtifactIntegrity
 {
+    private const MAX_BUFFERED_DIGEST_BYTES = 65_536;
+
     public static function path(string $root, string $relative, bool $directory = false): string
     {
         return self::checkedPath($root, $relative, $directory);
@@ -82,7 +84,8 @@ final class ArtifactIntegrity
         if (!is_dir($root) || is_link($root) || realpath($root) !== $root) {
             throw new RuntimeException('invalid_artifact_root');
         }
-        $entries = $names = [];
+        $entries = $names = $bufferedSizes = [];
+        $bufferModuleFiles = $moduleProfile && $hashFiles && function_exists('openssl_digest');
         $iterator = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::SELF_FIRST,
@@ -111,13 +114,19 @@ final class ArtifactIntegrity
                     throw new RuntimeException('artifact_size_limit');
                 }
                 $maxBytes -= $stat['size'];
+                if ($bufferModuleFiles && $stat['size'] <= self::MAX_BUFFERED_DIGEST_BYTES) {
+                    $bufferedSizes[$name] = $stat['size'];
+                }
             }
             $entries[$name] = $isDirectory ? 'dir' : ($moduleProfile || !$hashFiles ? '' : self::fileDigest($path));
         }
         if ($moduleProfile && $hashFiles) {
             foreach ($entries as $name => $value) {
                 if ($value !== 'dir') {
-                    $entries[$name] = self::fileDigest($root . '/' . $name);
+                    $path = $root . '/' . $name;
+                    $entries[$name] = isset($bufferedSizes[$name])
+                        ? self::bufferedDigest($path, $bufferedSizes[$name])
+                        : self::fileDigest($path);
                 }
             }
         }
@@ -129,5 +138,28 @@ final class ArtifactIntegrity
     private static function fileDigest(string $path): string
     {
         return hash_file('sha256', $path) ?: throw new RuntimeException('unreadable_artifact_entry');
+    }
+
+    private static function bufferedDigest(string $path, int $size): string
+    {
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) {
+            throw new RuntimeException('unreadable_artifact_entry');
+        }
+
+        try {
+            if (stream_set_read_buffer($handle, 0) !== 0) {
+                throw new RuntimeException('unreadable_artifact_entry');
+            }
+            // Read the expected bytes and check EOF separately so a read error cannot look like EOF.
+            $bytes = $size === 0 ? '' : @fread($handle, $size);
+            if ($bytes === false || strlen($bytes) !== $size || @fread($handle, 1) !== '' || !feof($handle)) {
+                throw new RuntimeException('unreadable_artifact_entry');
+            }
+        } finally {
+            fclose($handle);
+        }
+
+        return @openssl_digest($bytes, 'sha256') ?: throw new RuntimeException('unreadable_artifact_entry');
     }
 }

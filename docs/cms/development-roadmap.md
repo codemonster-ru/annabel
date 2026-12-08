@@ -181,16 +181,18 @@ additional recovery qualification remain open.
 
 ## 10. Extension Distribution & Licensing
 
-**OPEN.** On 2026-12-07 the owner resumed Stage 10 engineering after closing
-Stage 11 and accepted PRs #37 and #38. Engineering acceptance covers distribution,
+**OPEN.** Feature Freeze applies. Engineering acceptance covers distribution,
 installation, updates, licensing, and recovery on exact CMS and Distribution
-Server artifacts in a reproducible isolated profile. C10.01–C10.05 remain
-NOT TESTED and are deferred to commercial launch. The owner authorized a
-journaled initial participation transition and phased resource qualification
-with a compact successor to R06 Revision 2. Formal stage closure remains an
-owner decision.
-[ANN-008 and ANN-009](standards-registry.md) remain Draft 0.2.
-[Stage 10 checkpoint](stage-10-checkpoint.ru.md) · [Engineering acceptance and requalification](stage-10-completion.ru.md)
+Server artifacts in a reproducible isolated profile. The owner accepted PRs
+#45 and #46 and approved the sequential W10 budget for the qualified persistent
+storage profile. The final Issuer build passed W10. W9 confirmed the measured
+S3 capacity, integrity and resource access boundaries. Comparable qualification
+against the applicable ANN-003 timing requirements remains an engineering gate.
+The owner authorized closure and approval of ANN-008 and ANN-009 under the
+recorded conditions. Both standards remain Draft 0.2 pending qualification.
+R06 Revision 2 retains zero credited observations. C10.01–C10.05 remain
+NOT TESTED and deferred to commercial launch.
+[Stage 10 checkpoint](stage-10-checkpoint.ru.md) · [Engineering matrix](stage-10-engineering-acceptance.ru.md) · [Owner decisions](stage-10-completion.ru.md#решения-владельца)
 
 - **Dependencies.** Stage 9, Release and Compatibility and Security evidence,
   and the approved first-party publisher and channel model.

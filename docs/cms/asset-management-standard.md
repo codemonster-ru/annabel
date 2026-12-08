@@ -132,7 +132,7 @@ PHP-FPM MUST mount both read-only. Nginx serves the published bodies from
 the exact generation, with the existing MIME, integrity and static 404
 requirements. PHP-FPM MUST NOT open, read or map published bodies.
 
-The exception covers CMS archive SHA-256
+The original qualified pins cover CMS archive SHA-256
 `1aea1f422b608dc08a17eee2af5f2b6d38710a172e1f9b75cee87a050e9cd3b4`,
 generation `86804f7521e0fa04080e0e57da0e7f8691889b5fc39802de9b05f187232f6ce4`,
 and the 15 active pins recorded by W9 in geometry receipt SHA-256
@@ -150,6 +150,21 @@ applicability analysis and verification of any changed inputs.
 The original source-body I/O result remains FAIL under the original
 zero-read rule. The qualified routes read 167,765,160 source bytes each
 with one prepared scope slice and zero published body access by PHP-FPM.
+Verification of the same source-read exception covers final CMS archive
+`65f7abdea36338db63bb1226c0c22e638af2647a182b918c5c59ac264c0ae320`,
+generation `6bd9d8c45f98611ad4bfd0779c1482e2be5fc730a04a166bf39605155aabb2af`,
+and registry `bc1d6d606216261324e66cb2437e617e8b4ca028b86c455f73c2369544ae7440`.
+All 15 active S3 pins and both routes match the original W9 geometry.
+On the isolated Linux ARM64 persistent profile, PHP-FPM had read-only
+release and asset mounts. Each traced Public and Admin HTML request read
+the same bounded source bytes and one prepared scope slice, with zero
+open, read or map operations on published bodies. Nginx served the exact
+generation with matching SRI and a static 404 for a missing asset. The
+changed source fixture was excluded from Runtime until its original bytes
+were restored.
+The trace summary is pinned by SHA-256
+`424aa77bcc8c5162cc3d31b1d6185dfe3370c6a573cc427f3e7e2ca730bc9c16`.
+
 This exception leaves HTTP and resolver timing budgets, Setup isolation
 and all other ANN-003 requirements applicable within their own profiles.
 The [Stage 10 W9 record](stage-10-engineering-acceptance.ru.md#применимый-остаток-r06)

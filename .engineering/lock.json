@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0-rc.3",
+  "commit": "d6a3e4a9211de3900f8b0cc1de39c4ef4397089a",
+  "sourceDigest": "1ef49c5d8dbdbc8bce142a5d473b3614e1eb4322d4296fc702332b8cf6cf1a0a",
+  "profile": "cms",
+  "files": {
+    ".agents/skills/annabel-engineering/SKILL.md": "421bfcdbb858e4001a5375f410430815da6a13edfbfa6c3e04c0bfc1e4dc0b49",
+    ".codex/agents/annabel_backend_developer.toml": "fb8d402def564da6e72a7eae19a527a73ad7c026248f1cf5131b5461e094114c",
+    ".codex/agents/annabel_business_analyst.toml": "d04a4a3dd5af00282e1de1364e6cce513c6be87d338253af2cc2ef9f430250fe",
+    ".codex/agents/annabel_code_reviewer.toml": "2e5a41745a6ccd03a10be1ec8f1602dd1ce9aedafc0fb7498a36fd9bb40dfbe9",
+    ".codex/agents/annabel_devops_engineer.toml": "7a59ecb9d660eca0b41e7ef625332e4a68dc18f38c83d25172b51241de8abb7e",
+    ".codex/agents/annabel_frontend_developer.toml": "bb9f942717d3474a0bb06c92173c56024443108ce4507abf6be466748e2628b7",
+    ".codex/agents/annabel_qa_engineer.toml": "35793eedef65f6c7fbc873a18acb0df42846ca5f501f01b1227d4a37eeb6984c",
+    ".codex/agents/annabel_release_manager.toml": "93ce5949c1bbc7332c40ae50c914b665b30a39234274d8339730e19a6ec0564e",
+    ".codex/agents/annabel_security_engineer.toml": "16a02144483c0cfdc91a8e7bd0bfa43543fd774e7152e3cbb47bb6261d63f4a4",
+    ".codex/agents/annabel_software_architect.toml": "55411a494541e68497eedb825000d14f6d3d8841f29f7672afd4336bfd7f88f5",
+    ".codex/agents/annabel_technical_writer.toml": "2023a6561d00da097b098053d881a1389471c8d5cad022a125172a22c1f12321",
+    ".codex/agents/annabel_ui_developer.toml": "0bdf2ac8aa685c1d8ea691f0546214127c9e396d6b364e231dadd850c03acf92",
+    ".codex/config.toml": "38d6e8fc1d3a90630a0bf7da4ce001f308a8373d96167745335b4bc94537aa5f",
+    ".engineering/workflow.md": "ab7b3866581ef8209267e559881bb4c4bb03ec54b3bcdce337dce6ee8c93547d",
+    "AGENTS.md": "fa19a046c3c745f355ad696c2f33b626b2e9088485530d9997ff265177bf02d8"
+  }
+}

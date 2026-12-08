@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "projectName": "Annabel",
+  "profile": "cms",
+  "skillName": "annabel-engineering",
+  "documents": [
+    "maintenance/AGENT-WORKFLOW.md",
+    "maintenance/AGENT-WORKFLOW.md#engineering-authority",
+    "CONTRIBUTING.md",
+    "maintenance/ARCHITECTURE.md",
+    "SECURITY.md",
+    "maintenance/RELEASE.md",
+    "docs/cms/architecture-baseline.md",
+    "docs/cms/development-roadmap.md",
+    "docs/cms/standards-registry.md",
+    "docs/cms/stage-10-checkpoint.ru.md"
+  ],
+  "roleNames": {
+    "backend-developer": "annabel_backend_developer",
+    "business-analyst": "annabel_business_analyst",
+    "code-reviewer": "annabel_code_reviewer",
+    "devops-engineer": "annabel_devops_engineer",
+    "frontend-developer": "annabel_frontend_developer",
+    "qa-engineer": "annabel_qa_engineer",
+    "release-manager": "annabel_release_manager",
+    "security-engineer": "annabel_security_engineer",
+    "software-architect": "annabel_software_architect",
+    "technical-writer": "annabel_technical_writer",
+    "ui-integration-developer": "annabel_ui_developer"
+  }
+}

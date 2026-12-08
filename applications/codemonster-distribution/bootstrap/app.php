@@ -65,7 +65,8 @@ $app->singleton(LicensingIssuer::class, static function (Container $app) use ($c
 
     return new LicensingIssuer($app->make(Journal::class), $app->make(Scope::class), $signer, $clock, $config->flag('clockConfirmed'));
 });
-$app->singleton(HolderDirectory::class, HolderDirectory::class);
+$app->singleton(HolderDirectory::class, static fn (Container $app) => new HolderDirectory($app->make(Journal::class),
+    $clock, $config->flag('clockConfirmed')));
 $app->singleton(Api::class, Api::class);
 
 return $app;

@@ -18,8 +18,10 @@ use Codemonster\Cms\Support\Distribution\Protocol\ReferenceProfile;
 use Codemonster\Cms\Support\Distribution\Protocol\Scope;
 use Codemonster\Cms\Support\Distribution\Protocol\TrustVerifier;
 use Codemonster\Cms\Support\Distribution\Protocol\Wire;
+use Codemonster\Distribution\Continuity\DecisionAudit;
 use Codemonster\Distribution\Continuity\Journal;
 use Codemonster\Distribution\Continuity\Publication;
+use Codemonster\Distribution\Continuity\TerminalDecision;
 use Psr\Clock\ClockInterface;
 use stdClass;
 
@@ -71,12 +73,13 @@ final readonly class LicensingIssuer
     }
 
     /** Commercial operator authority, separate from a holder's activation authorization. */
-    public function issue(string $licenseId, string $holder, stdClass $commercialTerms): void
+    public function issue(string $licenseId, string $holder, stdClass $commercialTerms, ?DecisionAudit $audit = null): void
     {
         Wire::identity($licenseId);
         Wire::identity($holder);
         $terms = LicenseTerms::read($commercialTerms);
-        $this->journal->change('license', $this->op('issue', $holder, $licenseId), null, function (stdClass $state) use ($licenseId, $holder, $terms): Publication {
+        $audit ??= new DecisionAudit('commercial', 'issue');
+        $this->journal->change('license', $this->op('issue', $holder, $licenseId), null, function (stdClass $state) use ($licenseId, $holder, $terms, $audit): Publication {
             $now = $this->now($state);
             IssuerCatalogue::target($state, $terms->productId, $terms->baseTargetRef, $now);
             if (!isset($state->holders->$holder)) {
@@ -85,6 +88,7 @@ final readonly class LicensingIssuer
             if (isset($state->licenses->$licenseId)) {
                 throw new ProtocolError('conflict');
             }
+            $audit->license($licenseId, 0);
             $state->licenses->$licenseId = (object) [
                 'id' => $licenseId, 'holder' => $holder, 'terms' => $terms, 'activationId' => bin2hex(random_bytes(16)),
                 'generation' => 0, 'serial' => 0, 'sequence' => 0, 'revoked' => false, 'slots' => new stdClass(),
@@ -92,16 +96,18 @@ final readonly class LicensingIssuer
             $state->time->floor = $now;
 
             return new Publication();
-        });
+        }, $audit);
     }
 
     /** Explicit commercial decision. Renewal itself never extends purchased windows. */
-    public function replaceTerms(string $licenseId, string $holder, stdClass $newTerms): void
+    public function replaceTerms(string $licenseId, string $holder, stdClass $newTerms, ?DecisionAudit $audit = null): void
     {
         $terms = LicenseTerms::read($newTerms);
-        $this->journal->change('license', $this->op('terms', $holder, $licenseId), null, function (stdClass $state) use ($licenseId, $holder, $terms): Publication {
+        $audit ??= new DecisionAudit('commercial', 'renew_windows');
+        $this->journal->change('license', $this->op('terms', $holder, $licenseId), null, function (stdClass $state) use ($licenseId, $holder, $terms, $audit): Publication {
             $now = $this->now($state);
             $license = $this->owned($state, $holder, $licenseId, $terms->productId);
+            $audit->license($license->id, $license->generation);
             if ($license->revoked || $license->terms->baseTargetRef !== $terms->baseTargetRef) {
                 throw new ProtocolError('not_allowed');
             }
@@ -110,20 +116,23 @@ final readonly class LicensingIssuer
             $state->time->floor = $now;
 
             return new Publication();
-        });
+        }, $audit);
     }
 
     /** Holder is authenticated by the private authority channel, which independently presents the approved digest. */
-    public function approve(string $holder, string $requestBytes, string $approvedDigest, int $notAfter): void
+    public function approve(string $holder, string $requestBytes, string $approvedDigest, int $notAfter, ?DecisionAudit $audit = null): void
     {
+        $audit ??= new DecisionAudit('commercial', 'approve');
         Wire::identity($holder);
         Wire::digest($approvedDigest);
         $this->journal->change('authorization', $this->op('approve', $holder, $approvedDigest), $approvedDigest,
-            function (stdClass $state) use ($holder, $requestBytes, $approvedDigest, $notAfter): Publication {
+            function (stdClass $state) use ($holder, $requestBytes, $approvedDigest, $notAfter, $audit): Publication {
                 $now = $this->now($state);
                 $request = $this->request($state, $requestBytes, $now);
                 $body = $request->signed;
                 $license = $this->owned($state, $holder, $body->licenseId, $body->productId);
+                $audit->license($license->id, $license->generation);
+                $audit->subject($holder);
                 if ($license->revoked || !hash_equals($approvedDigest, $request->sha256)) {
                     throw new ProtocolError('not_allowed');
                 }
@@ -147,20 +156,29 @@ final readonly class LicensingIssuer
                 $state->time->floor = $now;
 
                 return new Publication();
-            });
+            }, $audit);
     }
 
-    public function activation(string $holder, string $action, string $bytes): string
+    public function activation(string|HolderPrincipal $authority, string $action, string $bytes, ?DecisionAudit $audit = null): string
     {
+        $holder = self::holderId($authority);
+        $audit ??= self::operationAudit($authority, $action);
         $body = $this->codec->decode($bytes, DocumentType::Request)->signed;
         $key = $this->op($action, $holder, $body->requestId);
         $digest = hash('sha256', $bytes);
 
-        return $this->journal->change('activation', $key, $digest, function (stdClass $state) use ($action, $holder, $bytes, $key, $digest): Publication {
+        return $this->journal->change('activation', $key, $digest, function (stdClass $state) use ($action, $holder, $bytes, $key, $digest, $authority, $audit): Publication {
             $now = $this->now($state);
+            if ($authority instanceof HolderPrincipal) {
+                $decision = $authority->authorize($state, $now);
+                if ($decision instanceof TerminalDecision) {
+                    return new Publication(terminal: $decision);
+                }
+            }
             $request = $this->request($state, $bytes, $now);
             $body = $request->signed;
             $license = $this->owned($state, $holder, $body->licenseId, $body->productId);
+            $audit->license($license->id, $license->generation);
             if ($body->action !== $action || $license->revoked) {
                 throw new ProtocolError('not_allowed');
             }
@@ -178,6 +196,7 @@ final readonly class LicensingIssuer
                 IssuerSigner::utc($approval->issued), IssuerSigner::utc($approval->deadline)))->check($request, $holder, $now);
             $approval->state = 'consumed';
             $slot = $this->advanceSlot($state, $license, $body);
+            $audit->license($license->id, $slot->generation);
             $license->serial = Wire::integer($license->serial + 1);
             $slot->serial = $license->serial;
             $grant = $this->signer->leaf(DocumentType::Grant, $this->binding($license, $slot) + [
@@ -199,32 +218,36 @@ final readonly class LicensingIssuer
             $state->time->floor = $now;
 
             return new Publication($frame, $frame);
-        });
+        }, $audit);
     }
 
-    public function status(string $holder, string $body): string
+    public function status(HolderPrincipal $authority, string $body, ?DecisionAudit $audit = null): string
     {
-        return $this->manage($holder, 'status', $body);
+        return $this->manage($authority, 'status', $body, $audit);
     }
 
-    public function deactivate(string $holder, string $body): string
+    public function deactivate(string|HolderPrincipal $authority, string $body, ?DecisionAudit $audit = null): string
     {
-        return $this->manage($holder, 'deactivate', $body);
+        return $this->manage($authority, 'deactivate', $body, $audit);
     }
 
     /** Revocation is an issuer operator action. An activation revoke pins the exact expected active generation. */
-    public function revoke(string $licenseId, string $product, string $scope, ?int $generation, string $operationId): void
+    public function revoke(string $licenseId, string $product, string $scope, ?int $generation, string $operationId, ?DecisionAudit $audit = null): void
     {
         Wire::identity($licenseId);
         Wire::product($product);
         Wire::includes($scope, ['activation', 'license']);
-        $this->journal->change('license', Wire::digest($operationId), null, function (stdClass $state) use ($licenseId, $product, $scope, $generation): Publication {
+        $audit ??= new DecisionAudit('commercial', 'revoke_' . $scope);
+        $this->journal->change('license', Wire::digest($operationId), null, function (stdClass $state) use ($licenseId, $product, $scope, $generation, $audit): Publication {
             $now = $this->now($state);
             $license = $state->licenses->$licenseId ?? null;
             $slot = $license === null ? null : self::slot($license, $license->generation);
-            if ($license === null || $license->terms->productId !== $product || $license->revoked
-                || ($scope === 'activation' && ($license->generation !== $generation || $slot === null || $slot->state !== 'active'))
-            ) {
+            if ($license === null || $license->terms->productId !== $product) {
+                throw new ProtocolError('not_allowed');
+            }
+            $audit->license($license->id, $license->generation);
+            if ($license->revoked || ($scope === 'activation' && ($license->generation !== $generation
+                || $slot === null || $slot->state !== 'active'))) {
                 throw new ProtocolError('not_allowed');
             }
             $license->revoked = $scope === 'license';
@@ -236,26 +259,33 @@ final readonly class LicensingIssuer
             $state->time->floor = $now;
 
             return new Publication();
-        });
+        }, $audit);
     }
 
     /** @return array{targetRef:string,archiveSha256:string,expiresAt:string,token:string} */
-    public function issueDownload(string $holder, string $bytes): array
+    public function issueDownload(HolderPrincipal $authority, string $bytes, ?DecisionAudit $audit = null): array
     {
+        $holder = $authority->id;
+        $audit ??= self::operationAudit($authority, 'download_grant');
         $body = $this->managementBody($bytes, ['targetRef', 'archiveSha256']);
         $key = $this->op('download-grant', $holder, $body->requestId);
         $digest = hash('sha256', $bytes);
         Wire::digest($body->targetRef);
         Wire::digest($body->archiveSha256);
 
-        return $this->journal->change('authorization', $key, $digest, function (stdClass $state) use ($holder, $body, $key, $digest): Publication {
+        return $this->journal->change('authorization', $key, $digest, function (stdClass $state) use ($holder, $body, $key, $digest, $authority, $audit): Publication {
             $now = $this->now($state);
-            [$license, $slot] = $this->authorizedSlot($state, $holder, $body);
+            $holderDeadline = $authority->authorize($state, $now);
+            if ($holderDeadline instanceof TerminalDecision) {
+                return new Publication(terminal: $holderDeadline);
+            }
+            [$license, $slot] = $this->authorizedSlot($state, $holder, $body, $audit);
             $old = $this->retry($state, $key, $digest);
             if ($old !== null) {
                 throw new ProtocolError('conflict');
             }
-            $deadline = $this->downloadDeadline($state, $license, $slot, $body->targetRef, $body->archiveSha256, $now);
+            $deadline = min($holderDeadline,
+                $this->downloadDeadline($state, $license, $slot, $body->targetRef, $body->archiveSha256, $now));
             $token = bin2hex(random_bytes(32));
             $verifier = hash('sha256', $token);
             foreach ($state->downloads as $record) {
@@ -273,7 +303,7 @@ final readonly class LicensingIssuer
 
             return new Publication(['targetRef' => $body->targetRef, 'archiveSha256' => $body->archiveSha256,
                 'expiresAt' => IssuerSigner::utc($deadline), 'token' => $token]);
-        });
+        }, $audit);
     }
 
     /** Called under scoped gateway authorization before an exact bounded attempt. */
@@ -281,17 +311,20 @@ final readonly class LicensingIssuer
     {
         $verifier = hash('sha256', Wire::digest($token));
         Wire::digest($archiveSha256);
+        $audit = new DecisionAudit('authorizer', 'download_authorize');
 
         return $this->journal->change('authorization', $this->op('download', $verifier, $archiveSha256), null,
-            function (stdClass $state) use ($verifier, $archiveSha256): Publication {
+            function (stdClass $state) use ($verifier, $archiveSha256, $audit): Publication {
                 $now = $this->now($state);
                 $record = $state->downloads->$verifier ?? null;
-                if ($record === null || $record->state !== 'open' || $record->uses >= 3 || $record->deadline <= $now
-                    || !hash_equals($record->archiveSha256, $archiveSha256)
-                ) {
+                if ($record === null || !hash_equals($record->archiveSha256, $archiveSha256)) {
                     throw new ProtocolError('not_allowed');
                 }
                 $license = $state->licenses->{$record->licenseId};
+                $audit->license($license->id, $record->generation);
+                if ($record->state !== 'open' || $record->uses >= 3 || $record->deadline <= $now) {
+                    throw new ProtocolError('not_allowed');
+                }
                 $slot = self::slot($license, $record->generation);
                 if ($license->activationId !== $record->activationId || $license->generation !== $record->generation
                     || $license->terms->productId !== $record->product || $slot === null
@@ -303,18 +336,26 @@ final readonly class LicensingIssuer
                 $state->time->floor = $now;
 
                 return new Publication($deadline);
-            });
+            }, $audit);
     }
 
-    private function manage(string $holder, string $action, string $bytes): string
+    private function manage(string|HolderPrincipal $authority, string $action, string $bytes, ?DecisionAudit $audit): string
     {
+        $holder = self::holderId($authority);
+        $audit ??= self::operationAudit($authority, $action);
         $body = $this->managementBody($bytes, $action === 'status' ? [] : ['expectedGrantSerial']);
         $key = $this->op($action, $holder, $body->requestId);
         $digest = hash('sha256', $bytes);
 
-        return $this->journal->change('activation', $key, $digest, function (stdClass $state) use ($holder, $action, $body, $key, $digest): Publication {
+        return $this->journal->change('activation', $key, $digest, function (stdClass $state) use ($holder, $action, $body, $key, $digest, $authority, $audit): Publication {
             $now = $this->now($state);
-            [$license, $slot] = $this->authorizedSlot($state, $holder, $body);
+            if ($authority instanceof HolderPrincipal) {
+                $decision = $authority->authorize($state, $now);
+                if ($decision instanceof TerminalDecision) {
+                    return new Publication(terminal: $decision);
+                }
+            }
+            [$license, $slot] = $this->authorizedSlot($state, $holder, $body, $audit);
             $old = $this->retry($state, $key, $digest);
             if ($old !== null) {
                 $this->requireReceiptCurrent($old, $license, $now, false);
@@ -332,7 +373,7 @@ final readonly class LicensingIssuer
             $state->time->floor = $now;
 
             return new Publication($status->bytes, $status->bytes);
-        });
+        }, $audit);
     }
 
     private function advanceSlot(stdClass $state, stdClass $license, stdClass $request): stdClass
@@ -455,14 +496,16 @@ final readonly class LicensingIssuer
     }
 
     /** @return array{stdClass,stdClass} */
-    private function authorizedSlot(stdClass $state, string $holder, stdClass $body): array
+    private function authorizedSlot(stdClass $state, string $holder, stdClass $body, DecisionAudit $audit): array
     {
         $license = $this->owned($state, $holder, $body->licenseId, $body->productId);
+        $audit->license($license->id, $license->generation);
         $slot = self::slot($license, $body->activationGeneration);
         if ($slot === null || $license->activationId !== $body->activationId || $slot->installationId !== $body->installationId) {
             throw new ProtocolError('not_allowed');
         }
 
+        $audit->license($license->id, $slot->generation);
         return [$license, $slot];
     }
 
@@ -543,6 +586,21 @@ final readonly class LicensingIssuer
         }
 
         return $now;
+    }
+
+    private static function holderId(string|HolderPrincipal $authority): string
+    {
+        return $authority instanceof HolderPrincipal ? $authority->id : $authority;
+    }
+
+    private static function operationAudit(string|HolderPrincipal $authority, string $action): DecisionAudit
+    {
+        $audit = new DecisionAudit('commercial', $action);
+        if ($authority instanceof HolderPrincipal) {
+            $audit->authenticate($authority->id, $authority->generation);
+        }
+
+        return $audit;
     }
 
     private function op(string $action, string $holder, string $id): string

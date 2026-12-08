@@ -157,7 +157,11 @@ class ModuleListController
 
     public function operationStatus(string $operation): Response
     {
-        return Response::json(app(ExtensionLifecycleCoordinator::class)->status($this->actor(), $operation), 200, self::NO_STORE);
+        return Response::json(
+            app(ExtensionLifecycleCoordinator::class)->status($this->actor(), $operation, includeHistory: true),
+            200,
+            self::NO_STORE,
+        );
     }
 
     public function enable(Request $request, string $name): Response

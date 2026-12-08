@@ -36,6 +36,7 @@ use Psr\Clock\ClockInterface;
 final class ExtensionLifecycleCoordinator
 {
     private const SHORT = ['enable', 'disable', 'uninstall'];
+    private const STATUS_HISTORY_LIMIT = 64;
 
     public function __construct(
         private readonly ModuleManager $modules,
@@ -383,7 +384,7 @@ final class ExtensionLifecycleCoordinator
     }
 
     /** @return array<string,mixed> */
-    public function status(AuthenticatedUser $actor, string $operationId): array
+    public function status(AuthenticatedUser $actor, string $operationId, bool $includeHistory = false): array
     {
         if (!$actor->superadministrator || preg_match('/\A[a-f0-9]{32}\z/D', $operationId) !== 1) {
             throw new HttpException(404);
@@ -393,7 +394,7 @@ final class ExtensionLifecycleCoordinator
             throw new HttpException(404);
         }
 
-        $outcome = self::outcome($row);
+        $outcome = self::outcome($row, $includeHistory);
         if ($outcome['checkpoint'] === 'theme_reconciled' && $outcome['phase'] === 'applying'
             && $this->modules->writersClosedFor() === $operationId
         ) {
@@ -648,14 +649,34 @@ final class ExtensionLifecycleCoordinator
      * @param array<string,mixed> $row
      * @return array<string,mixed>
      */
-    private static function outcome(array $row): array
+    private static function outcome(array $row, bool $includeHistory = false): array
     {
         $steps = $row['receipts'] === null ? [] : json_decode($row['receipts'], true, 8, JSON_THROW_ON_ERROR);
 
-        return ['id' => $row['operation_id'], 'correlation' => $row['correlation_id'],
+        $outcome = ['id' => $row['operation_id'], 'correlation' => $row['correlation_id'],
             'revision' => (int) $row['revision'], 'phase' => $row['phase'], 'failure' => $row['failure_category'],
             'kind' => $row['extension_kind'], 'extension' => $row['extension_id'],
             'checkpoint' => (end($steps)['step'] ?? null)];
+
+        if ($includeHistory) {
+            $recent = array_slice($steps, -self::STATUS_HISTORY_LIMIT);
+            $checkpoints = [];
+            foreach ($recent as $receipt) {
+                $step = $receipt['step'] ?? null;
+                $phase = $receipt['phase'] ?? null;
+                $at = $receipt['at'] ?? null;
+                if (!is_string($step) || preg_match('/\A[a-z][a-z0-9_]{0,47}\z/D', $step) !== 1
+                    || !is_string($phase) || OperationPhase::tryFrom($phase) === null
+                    || !is_string($at) || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\z/D', $at) !== 1
+                ) {
+                    continue;
+                }
+                $checkpoints[] = ['step' => $step, 'phase' => $phase, 'at' => str_replace(' ', 'T', $at) . 'Z'];
+            }
+            $outcome['history'] = ['checkpoints' => $checkpoints, 'omitted' => count($steps) - count($checkpoints)];
+        }
+
+        return $outcome;
     }
 
     private function conflict(string $code): never

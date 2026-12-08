@@ -1,9 +1,9 @@
 # Annabel agent workflow
 
-The primary Codex agent is the Engineering Orchestrator. It owns task
-decomposition, assignments, integration, and the evidence package for
-acceptance. The project roles run as named [Codex subagents][subagents].
-The `annabel-engineering` skill guides the orchestrator through this workflow.
+Apply the generated [Engineering Core and CMS workflow][engineering] and
+the project rules below. The Engineering Orchestrator uses the generated
+`annabel-engineering` skill and supplies the relevant project rules and
+original acceptance criteria to each assigned [named Codex subagent][subagents].
 
 The existing [contribution guide][contributing], [package architecture][architecture],
 [security policy][security], and [release policy][release] apply in every mode.
@@ -13,20 +13,12 @@ Follow the task's authorized scope and the stricter applicable requirement.
 
 ## Work modes
 
-| Mode | When it applies | Execution and checks | Correction limit |
-| --- | --- | --- | --- |
-| FAST | A small, low-risk change with a clear scope. | The orchestrator may implement it. Assign specialists only for concrete tasks. Run the required targeted checks. | 2 |
-| STANDARD | Ordinary functional work within approved contracts. | Named implementers own production changes. Independent Code Reviewer and QA Engineer verify the candidate. Add other roles as needed. | 3 |
-| STRICT | Architecture, security, public contracts, migrations, core upgrades, licensing, module installation, critical subsystems, or formal Stage closure. | Named implementers own production changes. Independent Code Reviewer and QA Engineer, Security Engineer for affected security controls, and every other applicable specialist cover the approved gate matrix. | 5 |
-
-Set the mode and effective correction limit in the task contract. The initial
-limits are defaults that can be configured per task within its authority.
-Record the reason for an override and keep the count when resuming. Count
-each round that returns an integrated candidate for correction and requires
-reverification. If the same defect recurs, investigate the underlying cause
-before the next correction and assign a different specialist when justified.
-At the limit, escalate unresolved blockers with their evidence and the next
-decision needed. Acceptance still requires every mandatory gate.
+Use Core's mode and its default correction limit. Annabel core upgrades,
+licensing, module installation and formal Stage closure are STRICT. Record
+the effective correction limit and reason for any authorized task-specific
+override. If the same defect recurs, investigate the cause and assign a
+different specialist when justified. Acceptance still requires every mandatory
+gate.
 
 ## Team
 
@@ -51,55 +43,124 @@ only in assigned paths. QA and Security preserve the candidate and write test
 outputs to the authorized evidence area. Each subagent returns a result to
 the orchestrator, who owns further assignments and scope changes.
 
+Use the role-specific project instructions in this section together with each
+generated role contract. Before assigning a role, pass the link to this
+section and the specific role supplement with the original requirements.
+Generic roles cannot implement Annabel changes or replace the required named
+roles. Project supplements apply within the assigned scope.
+
+### `annabel_backend_developer`
+
+Use the approved task contract and verify the assigned worktree and base.
+Implement the backend change and focused tests within the assigned paths.
+Preserve package and module boundaries, authorization, compatibility, and
+published migration history. Run relevant existing checks and report commands,
+results, changed paths, and data or migration implications. Hand the candidate
+to the orchestrator for independent review and QA. Escalate conflicts,
+out-of-scope paths, and changes to approved contracts before proceeding.
+
+### `annabel_business_analyst`
+
+Read the request, task contract, and relevant product decisions. Derive
+observable acceptance criteria and identify affected consumers, dependencies,
+and unresolved assumptions. Keep repository access read-only. Report the
+criteria and open questions to the orchestrator for Architect and QA. Escalate
+new product commitments, commercial terms, or scope decisions to the owner
+through the orchestrator.
+
+### `annabel_code_reviewer`
+
+Use the original requirements, approved criteria, base, and exact candidate.
+Check their identity before reviewing. Draw initial findings from the diff,
+entry points, and existing constraints before consulting the author's assessment.
+Keep the candidate read-only. Report a verdict and each finding with severity,
+blocking status, affected criterion, location, and evidence. Return fixes to
+the orchestrator and recheck affected findings when given a new candidate.
+
+### `annabel_devops_engineer`
+
+Use the task's approved build, CI, or environment scope. Verify the worktree
+and ownership of fixture data, ports, caches, and volumes before running jobs.
+Prepare the authorized profile and record versions, outputs, artifact digests,
+and applicable restore or rollback evidence. Escalate changes to protected
+infrastructure, secrets, release credentials, or deployment authority.
+
+### `annabel_frontend_developer`
+
+Use the approved requirements, server contracts, and existing CodeMonster UI
+components. Verify the assigned worktree and write scope. Implement application
+behavior, loading and error states, and affected Admin or Setup build wiring.
+Check the applicable Vite entry and behavior, then report changed paths and
+evidence for independent review and QA. Escalate backend contract changes or
+shared component changes through the orchestrator.
+
+### `annabel_qa_engineer`
+
+Derive scenarios from the original requirements and approved criteria. Verify
+the candidate and the authorized environment or profile. Run applicable
+positive and negative checks with isolated fixtures and write outputs only to
+the assigned evidence area. Keep candidate sources read-only. Report each
+criterion with status, commands, observations, and evidence. Identify missing
+access or prerequisites and preserve the scope of any unrun checks.
+
+### `annabel_release_manager`
+
+Read the release policy, candidate identity, applicable checks, receipts,
+and owner decisions. Keep refs and environments read-only. Verify provenance,
+compatibility, CI on the relevant revision, and open prerequisites. Return
+READY FOR OWNER REVIEW or BLOCKED with the exact scope and evidence. Refer all
+merge, tag, publication, release, and deployment actions to the orchestrator
+for explicit owner authority.
+
+### `annabel_security_engineer`
+
+Verify the exact candidate and review affected authority, trust boundaries,
+sensitive data, state transitions, and recovery against the security policy
+and applicable standards. Keep candidate sources read-only. Use authorized
+isolated fixtures for defensive checks. Report findings, observed protection,
+and unverified prerequisites to the orchestrator. Follow SECURITY.md for
+sensitive evidence and escalate any need for real credentials or host access.
+
+### `annabel_software_architect`
+
+Read the approved requirements, affected contracts, and relevant architecture
+standards. Assess dependency direction, public contracts, stored data,
+reversibility, and security boundaries. Keep repository access read-only.
+Return a proposed design with trade-offs, affected consumers, implementation
+boundaries, and acceptance checks. Identify decisions requiring the owner's
+approval before implementation.
+
+### `annabel_technical_writer`
+
+Use the approved behavior and verification record. Edit assigned documentation
+paths in the existing language and structure. Verify examples, links, version
+references, and migration or operational instructions. Report the audience,
+changes, and remaining gaps. Escalate changes to normative status, accepted
+exceptions, or Stage closure to the orchestrator.
+
+### `annabel_ui_developer`
+
+Read the approved behavior and relevant Razor or CodeMonster UI contracts.
+Verify the assigned worktree and paths. Implement the Annabel presentation
+with existing components, tokens, native semantics, and progressive enhancement
+where applicable. Report changed paths and evidence for the applicable
+rendering, keyboard, accessibility, and responsive checks. Escalate changes
+that belong to the independently maintained CodeMonster UI or UI Razor.
+
 ## Task and result contracts
 
-Use structured messages in the native agent threads. A task contract includes
-these fields, with unavailable or inapplicable values stated explicitly.
-
-| Field | Contents |
-| --- | --- |
-| Task | Stable ID, mode, Stage and Workstream if applicable, and correction limit. |
-| Authority | Owner decisions, allowed operations, escalation conditions, and reference to the original request. |
-| Inputs | Original requirements, approved criteria and gate IDs, relevant standards, dependencies, and execution profile. |
-| Assignment | Exact native role, bounded objective, read and write paths, worktree, required outputs, and completion conditions. |
-| Revision | Base commit and candidate identity for a later assignment against a candidate. |
-
-Each result identifies the task, role and native thread, revision and execution
-profile observed, changed files, status by criterion, commands and observations,
-evidence references, findings, and open prerequisites. Use existing acceptance
-record statuses or, where they are unspecified, PASS, PARTIAL, FAIL, NOT TESTED,
-or BLOCKED. Explain skipped steps and distinguish missing evidence from an
-observed failure. Keep sensitive results within the security reporting channel.
-
-Pin a candidate to a commit and verify clean inputs, or record the base commit
-and a SHA-256 manifest of the reviewed source snapshot. Include staged and
-unstaged changes, relevant untracked files, deletions, and file modes in the
-snapshot, plus the hashes of build artifacts and fixtures where required.
-For CI, record both the run ID and the checkout SHA actually tested. A check
-transfers to a later revision only when its relevant inputs are proven identical
-and the applicable gate permits it. Rerun affected checks after integration,
-correction, or a change to the checked profile.
+Use Core's task and result contracts. Include the Stage and Workstream IDs
+when applicable. Mark unavailable and inapplicable contract fields explicitly,
+record why a check was skipped, and include the actual CI run ID and checkout
+SHA. Keep sensitive results within the security reporting channel. Include the
+hashes of relevant build artifacts and fixtures in the reviewed snapshot.
 
 ## Execution and independent controls
 
-1. Establish authority, base, mode, criteria, and applicable Stage and gate IDs.
-   Resolve only decisions reserved for the owner before the affected work.
-2. Assign scoped work. Give QA the original requirements to derive scenarios
-   independently. Record dependencies and file ownership before edits.
-3. Collect and integrate authorized outputs. Check the actual diff against
-   scope, then freeze the candidate for independent verification.
-4. Give each required named verifier the original requirements, approved
-   criteria, exact candidate, and relevant profile in a separate thread.
-   Use fresh context or withhold the author's assessment until the verifier has
-   made its initial findings. Keep the candidate stable during the checks.
-5. Return blocking findings to an authorized implementer. After correction,
-   issue the new candidate to affected independent verifiers and preserve the
-   earlier results against their original revision. The author and orchestrator
-   cannot supply the independent verdict on a candidate they implemented.
-6. Deliver a report with gate status, all findings, evidence, and any owner
-   decision. A mandatory role unavailable by exact native name makes its check
-   BLOCKED. Record the client, the failed or missing capability, and the needed
-   action. A generic agent or a role-played answer cannot fill that check.
+Use Core's independent integration and verification procedure. Include
+applicable Annabel Stage and gate IDs in the task contract. When an exact
+required native role is unavailable, record the client, the missing or failed
+capability, and the action needed to clear the blocked gate.
 
 ### Findings
 
@@ -219,30 +280,21 @@ until its client and profile can demonstrate those controls.
 
 ## Resume from a checkpoint
 
-The orchestrator owns the checkpoint. Reuse an authorized task handoff or
-Stage evidence record when it already holds this information. Otherwise use
-one task-local checkpoint in a durable, authorized engineering evidence area
-and put its path in the handoff. Link to the governing registers and raw
-evidence. Keep local absolute paths and sensitive evidence in that approved
-area.
+Apply Core's resumption checks. Reuse an authorized handoff or Stage evidence
+record when available. Otherwise, keep one durable task-local checkpoint in
+the authorized evidence area and include its path in the handoff. Keep local
+absolute paths and sensitive evidence in that approved area.
 
-Record the task ID, Stage and Workstream, requirement source and exact
-criteria, mode, correction count and limit, assigned roles and observed
-thread states, current phase, decisions and their scope, base and candidate
-identity, branch and worktree paths, allowed operations and paths, completed
-checks with their evidence and profiles, findings and blockers, and the next
-authorized action. Update the record when assignments, candidate, decisions,
-or gates change and before handing off across sessions. Publish a complete
-record atomically when keeping it as a file, with one writer per checkpoint.
+Link the governing registers and raw evidence. Record the Stage and Workstream,
+criterion sources, limits, decisions, branch and worktree, and next authorized
+action. Update the record when assignments, candidate, decisions, or gates
+change and before handing off across sessions. Publish the complete checkpoint
+atomically with one writer per record.
 
-In the new session, read the checkpoint and governing instructions first.
-Resolve paths against the actual repository, compare HEAD, branch, index,
-status and the snapshot or artifact digest, and check that approvals,
-standards and evidence still apply. Mark changed inputs stale and replan
-affected checks. Confirm a recorded active thread in the current client
-before waiting for it. If the client cannot confirm it, preserve its last
-observed result and reconstruct the pending assignment as needed. Resume
-with the next action whose preconditions and authority still hold.
+On resumption, revalidate the index as well as worktree status and candidate
+identity. Confirm a recorded active thread in the current client before
+waiting. When the client cannot confirm it, preserve its last observed
+result and reconstruct the pending assignment as needed.
 
 ## Stage and release evidence
 
@@ -262,14 +314,13 @@ roadmap for current status and any required authorization to resume work.
 
 ## Add a role or skill
 
-Add a role only for a distinct responsibility that the current roles cannot
-cover. Use a project-local `.codex/agents/*.toml` file with a unique matching
-filename and `name`, a focused `description`, and `developer_instructions`.
-Update the team table and verify discovery and a bounded named launch in a
-trusted project session. Inherit the parent's model and reasoning by default.
-Use a project skill under `.agents/skills/` for a distinct reusable procedure
-and document when it applies. Verify skill discovery and keep shared rules
-at their existing source.
+Add a distinct role or reusable skill through the Engineering source or
+supported Project manifest fields. Update the team table and verify discovery
+and a bounded named launch in a trusted project session. Every managed role
+uses a project-local `.codex/agents/*.toml` file with matching filename and
+`name`, a focused `description`, and `developer_instructions`. Inherit the
+parent's model and reasoning by default. Keep the reusable workflow under
+`.agents/skills/` and verify discovery after changes.
 
 ## Examples
 
@@ -296,3 +347,4 @@ at their existing source.
 [lifecycle]: ../docs/cms/extension-lifecycle-standard.md
 [stage-checkpoint]: ../docs/cms/stage-10-checkpoint.ru.md
 [ecosystem]: ../tools/prepare-ecosystem.php
+[engineering]: ../.engineering/workflow.md

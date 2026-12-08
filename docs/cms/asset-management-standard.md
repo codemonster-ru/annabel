@@ -29,7 +29,7 @@ uses its own fixed typography and no Public bundle.
 - Activation MUST verify HTTP against exact bytes. Deployment MUST switch the matching release, generation, admission, database and private state during maintenance and restart PHP-FPM with fresh private executable caches. An unavailable required generation MUST return a controlled failure.
 - The default profile retains previous generations for 30 days, keeps at least two, supports a 30-day rollback and a 7-day live tab. Retention MUST cover the maximum applicable HTML TTL, stale period, rollback and live-tab window. Public HTML SHOULD avoid shared caching by default. Admin and Setup MUST use private, no-store.
 - Reuse of a generation ID MUST preserve bytes. Retirement MUST be explicit, refuse active or required rollback generations and check archive recoverability. Emergency withdrawal MUST be explicit and may break already issued HTML. Rollback MUST restore the matching complete release and state.
-- Runtime MUST avoid network lookup and MUST NOT rehash frontend bodies in normal HTML requests. Publication MUST expose operator-safe diagnostics and a verification path. Public errors MUST omit private paths and sensitive metadata.
+- Runtime MUST avoid network lookup and MUST NOT rehash frontend bodies in normal HTML requests, subject to the [Stage 10 S3 source tree exception](#stage-10-s3-source-tree-exception). Publication MUST expose operator-safe diagnostics and a verification path. Public errors MUST omit private paths and sensitive metadata.
 - Changes to the catalogue schema or validation policy MUST carry an explicit version. Producers and consumers MUST declare exact compatibility where required. An incompatible version or owner MUST fail before asset tags are sent.
 - Conformance requires the reference Public and Vanilla pages, Admin, Setup, admitted and disabled module behavior, dependency errors, byte corruption, generation switch, stale HTML and rollback on the recorded platform. Production host qualification is separate.
 
@@ -43,7 +43,7 @@ remain available for their retained Stage 5 releases.
 - Qualification MUST record warm requests, replacement workers with a populated shared OPcache, and a full FPM restart separately. Record fresh deployment caches and a dropped guest page cache as distinct conditions.
 - Qualification MUST use comparable artifact and process configurations. Record archive member times and OPcache eligibility with the measurements.
 - The maintenance readiness smoke MUST verify the pinned generation before ingress reopens. Use credential-free GETs and retain the existing Setup authorization boundary. Measure readiness separately from full cold FPM, publication, activation and process restart.
-- A normal HTML response MUST read at most one prepared metadata slice for its scope and MUST NOT read JavaScript, CSS or font bodies for asset validation. An ordinary Public Page MUST load zero bytes of Vanilla JavaScript.
+- A normal HTML response MUST read at most one prepared metadata slice for its scope and MUST NOT read JavaScript, CSS or font bodies for asset validation. The separate [S3 source tree exception](#stage-10-s3-source-tree-exception) applies exclusively to S3 artifact integrity. An ordinary Public Page MUST load zero bytes of Vanilla JavaScript.
 
 The following p95 budgets apply to the qualified Stage 5 local profile. HTTP
 triplets are Public / Admin / Setup. Qualify a commercial host separately.
@@ -120,6 +120,40 @@ environment applies within the scope of that approval. Historical profiles,
 results, and exceptions retain their original scope. Artifact identity and
 integrity, Setup isolation, and authority checks MUST be verified in their
 applicable scope independently of the performance verdict.
+
+### Stage 10 S3 source tree exception
+
+The owner approved this conditional exception on 2026-12-08. For the
+qualified Stage 10 W9 installation, PHP-FPM MAY read source ESM and CSS
+bodies once as part of the full SHA-256 verification of the exact
+admitted [ANN-006](module-standard.md) source tree before loading optional
+PHP. The operator owns the admitted trees and immutable asset generations.
+PHP-FPM MUST mount both read-only. Nginx serves the published bodies from
+the exact generation, with the existing MIME, integrity and static 404
+requirements. PHP-FPM MUST NOT open, read or map published bodies.
+
+The exception covers CMS archive SHA-256
+`1aea1f422b608dc08a17eee2af5f2b6d38710a172e1f9b75cee87a050e9cd3b4`,
+generation `86804f7521e0fa04080e0e57da0e7f8691889b5fc39802de9b05f187232f6ce4`,
+and the 15 active pins recorded by W9 in geometry receipt SHA-256
+`c87bee4c7ee03cfa352b0544d574cc9cb1c34c33f4755b4576a4cf79e80033e5`.
+The isolated runtime uses Linux ARM64, PHP-FPM 8.5.13, MySQL 8.4.9 and
+Nginx 1.28.3. The measured HTML routes are Public `/` and authenticated
+`/admin/settings/general`. The bound on source bytes is the sum of the
+pinned tree payloads. Ten boundary trees each have 16 MiB, 512 entries
+and depth 12. The other five active carriers retain their individual
+pins. Work scales with payload bytes, entries and path depth. Memory
+remains bounded by the streaming digest and the bounded tree inventory.
+A different active set, storage arrangement or artifact requires an
+applicability analysis and verification of any changed inputs.
+
+The original source-body I/O result remains FAIL under the original
+zero-read rule. The qualified routes read 167,765,160 source bytes each
+with one prepared scope slice and zero published body access by PHP-FPM.
+This exception leaves HTTP and resolver timing budgets, Setup isolation
+and all other ANN-003 requirements applicable within their own profiles.
+The [Stage 10 W9 record](stage-10-engineering-acceptance.ru.md#применимый-остаток-r06)
+reports the measured CPU, memory, latency and limits of comparability.
 
 ## Reference consumers
 

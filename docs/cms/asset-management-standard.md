@@ -170,6 +170,63 @@ and all other ANN-003 requirements applicable within their own profiles.
 The [Stage 10 W9 record](stage-10-engineering-acceptance.ru.md#применимый-остаток-r06)
 reports the measured CPU, memory, latency and limits of comparability.
 
+### Stage 10 W9 timing exception
+
+On 2026-12-08 the owner recorded **ACCEPTED WITH OWNER EXCEPTION**
+for the 19 absolute p95 failures below in the isolated Stage 10
+engineering profile. Each exceeding measurement retains **FAIL**.
+The scope is the intersection of the listed phase, route, activation
+profile and exact measurement pins.
+
+- CMS source `dbfc63da69839b04293615f63989d39392ee2af3` and archive
+  SHA-256 `65f7abdea36338db63bb1226c0c22e638af2647a182b918c5c59ac264c0ae320`.
+  Asset generation `6bd9d8c45f98611ad4bfd0779c1482e2be5fc730a04a166bf39605155aabb2af`
+  and registry `bc1d6d606216261324e66cb2437e617e8b4ca028b86c455f73c2369544ae7440`.
+- Both profiles use the same 18 installed module records and exact
+  digests. The SHA-256 of the `A0-final-pins.json` receipt for zero
+  active S3 is `6184bcc9e6116f479e5d358382f11ab982338643de60cca3bea868f7f4c1c68d`.
+  The SHA-256 of `B15-initial-pins.json` for 15 active S3 is
+  `0c20e6a50df60f70a5b1757b484ad8af68560ea1b71f2ec68fec79e838fdc867`.
+- One isolated Linux ARM64 installation, local persistent storage,
+  CPU set 0–3, PHP-FPM 8.5.13 as UID 33 with two static workers,
+  MySQL 8.4.9 and Nginx 1.28.3. OPcache timestamps are off for the
+  immutable release. The recorded service images, mounts and phase
+  procedure are bound by the HTTP protocol manifest SHA-256
+  `bf75343c2cc10add206ade02366f8d1e6e7f156531a9b30d4bc545bc4d8748ad`.
+- Public `/` and `/admin/login` are anonymous. Admin
+  `/admin/settings/general` uses the recorded S1 session. HTTP time is
+  the full response over verified loopback TLS after the handshake.
+  Full FPM cold retains Razor and the guest page cache. The post-readiness
+  phase starts with a fresh private Razor cache. The timed smoke uses
+  credential-free Public and Admin login, one exact SRI resource per
+  route and the closed Setup response (404).
+
+| Phase | Route | Limit (ms) | A0 p95 (ms) and result | B15 p95 (ms) and result |
+| --- | --- | ---: | ---: | ---: |
+| Replacement worker with shared OPcache | `/` | 8 | 18.890250 **FAIL** | 141.606750 **FAIL** |
+| Replacement worker with shared OPcache | `/admin/login` | 7.5 | 10.815000 **FAIL** | 11.313334 **FAIL** |
+| Replacement worker with shared OPcache | `/admin/settings/general` | 7.5 | 12.559583 **FAIL** | 136.982166 **FAIL** |
+| Fully cold FPM | `/` | 43 | 53.566416 **FAIL** | 187.112334 **FAIL** |
+| Fully cold FPM | `/admin/login` | 42 | 50.011542 **FAIL** | 51.627417 **FAIL** |
+| Fully cold FPM | `/admin/settings/general` | 42 | 73.558333 **FAIL** | 199.862208 **FAIL** |
+| First request after readiness | `/` | 7 | 18.679458 **FAIL** | 145.182125 **FAIL** |
+| First request after readiness | `/admin/login` | 5 | 26.881209 **FAIL** | 12.480875 **FAIL** |
+| First request after readiness | `/admin/settings/general` | 5 | 14.877333 **FAIL** | 147.721625 **FAIL** |
+| Readiness smoke sequence | Recorded credential-free sequence | 150 | 96.990750 **PASS** | 301.422375 **FAIL** |
+
+The final W9 evidence manifest SHA-256 is
+`854b8a1d74d7707162804028e95e98d10b6847df69713b084b8cfc46af1be197`.
+The machine comparison SHA-256 is
+`2b9a5a114a706aefd900ef28aad31d765fbf617e9daa0fe63a0d6e5629f20378`.
+The 3 of 3 like-workload warm comparisons and 12 of 12 resolver rows
+passed their existing limits. The within-version capacity deltas and
+the historical qualification results retain their recorded scope.
+Relative budgets, resolver and regression checks, SHA-256, signatures,
+integrity, authority and writer-fence requirements remain in force.
+Changed inputs require applicable requalification. Extending an exception
+to other rows, artifacts or profiles requires a separate owner decision.
+[Engineering record](stage-10-engineering-acceptance.ru.md#проверка-w9-на-итоговой-сборке)
+
 ## Reference consumers
 
 The [Pages controller](../../applications/annabel-cms/app/Modules/Pages/Controllers/PageController.php)

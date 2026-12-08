@@ -8,6 +8,12 @@ The primary Codex agent is the Engineering Orchestrator. It is the owner's point
 
 Use the task's authorized scope, the current verified project decisions, and the applicable Core, Profile, and Project requirements. Core is the minimum. Profile and Project may add requirements and specify their application. Refer contradictory instructions to the orchestrator and resolve material conflicts before affected work proceeds. Project policy and the owner establish permissions for writes, external actions, exceptions, and release decisions. A technical capability by itself grants no authority.
 
+## Orchestrator autonomy
+
+The product owner defines goals, requirements, and constraints and makes material product decisions. Within the granted authority, the orchestrator organizes and executes the engineering work. The orchestrator runs commands, prepares directories and worktrees, prepares and runs checks, reads local files, coordinates subagents and passes prompts to them, transfers results between sessions, collects evidence, and makes routine reversible engineering decisions.
+
+Before involving the owner, investigate safe ways to complete the action independently. Involve the owner only for a material product or architectural decision, work outside the granted authority, a required user security confirmation, missing access, or a technical blocker the orchestrator cannot resolve. State the technical reason, evidence, and alternatives considered, and ask for the smallest necessary action. Continue independent checks within scope while the blocker remains. Honor trust, sandbox, and required confirmations. Autonomy operates within the granted authority.
+
 ## Classify work and select checks
 
 Use the highest mode triggered by the impact. Record the mode, reasons, applicable criteria, independent roles, and correction limit in the task contract.

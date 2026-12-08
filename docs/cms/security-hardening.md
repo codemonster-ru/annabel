@@ -244,12 +244,12 @@ host UIDs, mounts and permissions, PHP-FPM and OPcache settings, backup and
 restore, SMTP when enabled, and MySQL TLS for remote database connections.
 Keep recovery email disabled for accounts whose address provenance is unknown.
 
-## Future extension work
+## Extension security requirements
 
 Asset Management must preserve ownership, checked paths and generation
 integrity when publishing or switching assets. Theme preview and fallback
 must use admitted server templates. Component data, IDs and unknown
 types require validation and safe rendering. Module Standard and Extension
 Lifecycle must bind contributed resources, routes and authority to the
-admitted active artifact. These requirements carry forward to their
-respective standards.
+admitted active artifact. See the [standards registry](standards-registry.md)
+for the applicable contracts and accepted profiles.

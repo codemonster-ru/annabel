@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Codemonster\Distribution\Tests;
 
 use Closure;
+use Codemonster\Cms\Support\Distribution\Protocol\EnvelopeCodec;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtectedTrustStore;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\TrustSnapshot;
@@ -315,6 +316,83 @@ final class HolderDirectoryTest extends TestCase
         $head = $witness->load();
         $this->exerciseRetention($journal, $clock, $temporary);
         self::assertSame($head->sha256, $witness->load()->sha256);
+        $this->exerciseProjectionBytes($db, $journal, $witness, $clock);
+    }
+
+    private function exerciseProjectionBytes(PDO $db, Journal $journal, TrustStore $witness, ClockInterface $clock): void
+    {
+        $codec = new EnvelopeCodec();
+        $journal->change('authorization', hash('sha256', 'projection-fixture'), null, static function (stdClass $state): Publication {
+            $state->operations->{'projection-deep'} = (object) ['value' => (object) ['serial' => 1]];
+            $state->operations->{'projection-empty'} = new stdClass();
+            $state->operations->{'projection-null'} = (object) ['value' => null];
+            $state->operations->{'projection-reordered'} = (object) ['last' => 1, 'first' => null];
+            $state->operations->{'projection-stable'} = (object) ['nullable' => null, 'serial' => 1];
+
+            return new Publication();
+        });
+        $before = $db->query('SELECT projection FROM distribution_state.projection')->fetchColumn();
+        $head = $witness->load()->state;
+
+        $mutation = static function (stdClass $state): Publication {
+            $state->operations->{'projection-deep'}->value->serial = 2;
+            $state->operations->{'projection-empty'} = [];
+            $state->operations->{'projection-null'} = false;
+            $state->operations->{'projection-reordered'} = (object) ['last' => 1.0, 'first' => null];
+
+            return new Publication('accepted', 'durable fixture response');
+        };
+        $expectedState = json_decode($before, false, 33, JSON_THROW_ON_ERROR);
+        $mutation($expectedState);
+        $after = $codec->encode($expectedState);
+        $afterSha256 = hash('sha256', $after);
+        $delta = $codec->encode((object) [
+            'before' => hash('sha256', $before), 'after' => $afterSha256,
+            'changes' => [
+                (object) ['map' => 'operations', 'key' => 'projection-deep',
+                    'before' => hash('sha256', '{"value":{"serial":1}}'), 'after' => (object) ['value' => (object) ['serial' => 2]]],
+                (object) ['map' => 'operations', 'key' => 'projection-empty', 'before' => hash('sha256', '{}'), 'after' => []],
+                (object) ['map' => 'operations', 'key' => 'projection-null', 'before' => hash('sha256', '{"value":null}'), 'after' => false],
+            ],
+        ]);
+        $operationId = hash('sha256', 'projection-change');
+        $digest = hash('sha256', 'projection-request');
+        $result = 'durable fixture response';
+        $seq = $head['journalSeq'] + 1;
+        $event = (object) [
+            'format' => 1, 'serviceId' => 'test-service', 'journalSeq' => $seq,
+            'previousSha256' => $head['eventSha256'], 'stream' => 'authorization',
+            'operationId' => $operationId, 'requestSha256' => $digest, 'committedAt' => $clock->now()->format('Y-m-d\TH:i:s\Z'),
+            'deltaRef' => (object) ['sha256' => hash('sha256', $delta), 'bytes' => strlen($delta)],
+            'resultRef' => (object) ['sha256' => hash('sha256', $result), 'bytes' => strlen($result)],
+        ];
+        $eventBytes = $codec->encode($event);
+        $expected = array_replace($head, [
+            'journalSeq' => $seq, 'eventSha256' => hash('sha256', $eventBytes), 'projectionSha256' => $afterSha256,
+            'blobSetSha256' => hash('sha256', $codec->encode([$head['blobSetSha256'], $event->deltaRef, $event->resultRef])),
+        ]);
+
+        self::assertSame('accepted', $journal->change('authorization', $operationId, $digest, $mutation));
+        $stored = $db->query('SELECT event_bytes, delta_bytes, result_bytes FROM distribution_continuity.events ORDER BY sequence DESC LIMIT 1')
+            ->fetch(PDO::FETCH_ASSOC);
+        self::assertSame(['event_bytes' => $eventBytes, 'delta_bytes' => $delta, 'result_bytes' => $result], $stored);
+        self::assertSame(
+            ['checkpoint' => $codec->encode((object) $expected), 'projection' => $after],
+            $db->query('SELECT checkpoint, projection FROM distribution_state.projection')->fetch(PDO::FETCH_ASSOC),
+        );
+        self::assertSame('accepted', $journal->change('authorization', $operationId, $digest, $mutation));
+        $this->reject('continuity_unavailable', static fn () => $journal->change(
+            'authorization',
+            hash('sha256', 'invalid-deletion'),
+            null,
+            static function (stdClass $state): Publication {
+                unset($state->operations->{'projection-deep'});
+
+                return new Publication();
+            },
+        ));
+        self::assertSame($seq, $journal->reconcile(false));
+        self::assertSame($codec->encode((object) $expected), $codec->encode((object) $witness->load()->state));
     }
 
     private function exerciseRetention(Journal $journal, ClockInterface $clock, string $temporary): void

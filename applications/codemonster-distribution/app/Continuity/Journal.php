@@ -109,7 +109,8 @@ final readonly class Journal
                 [$witness, $state, $checkpoint, $confirmedBytes] = $this->confirmed();
                 $publication = $operation($state);
                 $terminal = $publication->terminal;
-                if ($this->codec->encode($state) === $confirmedBytes) {
+                $projection = $this->codec->encode($state);
+                if ($projection === $confirmedBytes) {
                     if ($terminal !== null) {
                         throw new ProtocolError('continuity_unavailable');
                     }
@@ -117,7 +118,8 @@ final readonly class Journal
                     return [$publication, $witness, null];
                 }
 
-                $delta = $this->delta($this->state($confirmedBytes), $state);
+                $projectionSha256 = hash('sha256', $projection);
+                $delta = $this->delta($this->state($confirmedBytes), $state, $checkpoint->projectionSha256, $projectionSha256);
                 $eventAudit = $terminal?->audit ?? $audit;
                 $decisionTime = $terminal?->decidedAt ?? $this->clock->now()->getTimestamp();
                 $deltaBytes = $this->bounded($this->codec->encode($delta));
@@ -133,10 +135,10 @@ final readonly class Journal
                     DecisionAudit::checkCommitted($event->audit);
                 }
                 $bytes = $this->codec->encode($event);
-                $new = $this->checkpoint($checkpoint, $event, $bytes, $state);
+                $new = $this->checkpoint($checkpoint, $event, $bytes, $state, $projectionSha256);
                 $insert = $this->db->prepare('INSERT INTO distribution_continuity.events (sequence, event_bytes, delta_bytes, result_bytes) VALUES (?, ?, ?, ?)');
                 $insert->execute([$event->journalSeq, $bytes, $deltaBytes, $publication->durable]);
-                $this->save($new, $state);
+                $this->save($new, $projection);
 
                 return [$publication, $witness, $new];
             });
@@ -186,8 +188,8 @@ final readonly class Journal
                     throw new ProtocolError('continuity_unavailable');
                 }
                 $delta = Wire::object($this->object($row['delta_bytes']), ['before', 'after', 'changes']);
-                $this->fold($state, $delta);
-                $point = (object) $this->checkpoint($point, $event, $row['event_bytes'], $state);
+                $projectionSha256 = $this->fold($state, $delta);
+                $point = (object) $this->checkpoint($point, $event, $row['event_bytes'], $state, $projectionSha256);
                 if ($point->journalSeq === $target->journalSeq) {
                     $witnessFound = $this->codec->encode($point) === $this->codec->encode($target);
                 }
@@ -195,11 +197,12 @@ final readonly class Journal
             if (!$witnessFound || $point->journalSeq > $target->journalSeq + 1 || $projection === false) {
                 throw new ProtocolError('continuity_unavailable');
             }
-            if ($projection['checkpoint'] !== $this->codec->encode($point) || $projection['projection'] !== $this->codec->encode($state)) {
+            $projectionBytes = $this->codec->encode($state);
+            if ($projection['checkpoint'] !== $this->codec->encode($point) || $projection['projection'] !== $projectionBytes) {
                 if (!$restoreProjection || $point->journalSeq !== $target->journalSeq) {
                     throw new ProtocolError('continuity_unavailable');
                 }
-                $this->save((array) $point, $state);
+                $this->save((array) $point, $projectionBytes);
             }
 
             return [$witness, (array) $point];
@@ -261,30 +264,37 @@ final readonly class Journal
     }
 
     /** @param array<string,mixed> $point */
-    private function save(array $point, stdClass $state): void
+    private function save(array $point, string $projection): void
     {
         $sql = $this->db->prepare('UPDATE distribution_state.projection SET checkpoint = ?, projection = ? WHERE slot = 1');
-        $sql->execute([$this->codec->encode((object) $point), $this->bounded($this->codec->encode($state))]);
+        $sql->execute([$this->codec->encode((object) $point), $this->bounded($projection)]);
     }
 
-    private function delta(stdClass $before, stdClass $after): stdClass
+    private function delta(stdClass $before, stdClass $after, string $beforeSha256, string $afterSha256): stdClass
     {
         $changes = [];
         foreach (self::MAPS as $map) {
             foreach ($after->$map as $key => $value) {
                 $previous = $before->$map->$key ?? null;
+                // Exact PHP equality is sufficient. JCS also equates reordered objects and normalized numbers.
+                if ($previous === $value || (
+                    $previous instanceof stdClass && $value instanceof stdClass
+                    && get_object_vars($previous) === get_object_vars($value)
+                )) {
+                    continue;
+                }
                 if ($this->codec->encode($previous) !== $this->codec->encode($value)) {
                     $changes[] = (object) ['map' => $map, 'key' => $key, 'before' => $this->hash($previous), 'after' => $value];
                 }
             }
         }
-        $delta = (object) ['before' => $this->hash($before), 'after' => $this->hash($after), 'changes' => $changes];
+        $delta = (object) ['before' => $beforeSha256, 'after' => $afterSha256, 'changes' => $changes];
         $this->fold($before, $delta);
 
         return $delta;
     }
 
-    private function fold(stdClass $state, stdClass $delta): void
+    private function fold(stdClass $state, stdClass $delta): string
     {
         if ($this->hash($state) !== $delta->before) {
             throw new ProtocolError('continuity_unavailable');
@@ -297,17 +307,20 @@ final readonly class Journal
             }
             $state->{$change->map}->{$change->key} = $change->after;
         }
-        if ($this->hash($state) !== $delta->after) {
+        $projectionSha256 = $this->hash($state);
+        if ($projectionSha256 !== $delta->after) {
             throw new ProtocolError('continuity_unavailable');
         }
+
+        return $projectionSha256;
     }
 
     /** @return array<string,mixed> */
-    private function checkpoint(stdClass $point, stdClass $event, string $bytes, stdClass $state): array
+    private function checkpoint(stdClass $point, stdClass $event, string $bytes, stdClass $state, string $projectionSha256): array
     {
         return [
             'format' => 1, 'serviceId' => $this->serviceId, 'journalSeq' => $event->journalSeq,
-            'eventSha256' => hash('sha256', $bytes), 'projectionSha256' => $this->hash($state),
+            'eventSha256' => hash('sha256', $bytes), 'projectionSha256' => $projectionSha256,
             'rootFloors' => $state->roots->floors ?? [], 'metadataFloors' => $state->metadata->floors ?? [],
             'blobSetSha256' => $this->hash([$point->blobSetSha256, $event->deltaRef, $event->resultRef]),
         ];

@@ -181,17 +181,15 @@ additional recovery qualification remain open.
 
 ## 10. Extension Distribution & Licensing
 
-**OPEN.** Feature Freeze applies. Engineering acceptance covers distribution,
-installation, updates, licensing, and recovery on exact CMS and Distribution
-Server artifacts in a reproducible isolated profile. The owner accepted PRs
-#45 and #46 and approved the sequential W10 budget for the qualified persistent
-storage profile. The final Issuer build passed W10. W9 confirmed the measured
-S3 capacity, integrity and resource access boundaries. Comparable qualification
-against the applicable ANN-003 timing requirements remains an engineering gate.
-The owner authorized closure and approval of ANN-008 and ANN-009 under the
-recorded conditions. Both standards remain Draft 0.2 pending qualification.
+**CLOSED.** On 2026-12-08 the owner accepted distribution, installation,
+updates, licensing and recovery on exact CMS and Distribution Server
+artifacts in the qualified isolated engineering profile. Feature Freeze
+applies. ANN-008 and ANN-009 revision 0.2 are **Accepted** in this scope.
+W10 passed the approved sequential budget. W9 absolute timing failures
+retain **FAIL** and their disposition is **ACCEPTED WITH OWNER EXCEPTION**
+for the [exact ANN-003 rows and pins](asset-management-standard.md#stage-10-w9-timing-exception).
 R06 Revision 2 retains zero credited observations. C10.01–C10.05 remain
-NOT TESTED and deferred to commercial launch.
+**NOT TESTED · DEFERRED** for commercial qualification.
 [Stage 10 checkpoint](stage-10-checkpoint.ru.md) · [Engineering matrix](stage-10-engineering-acceptance.ru.md) · [Owner decisions](stage-10-completion.ru.md#решения-владельца)
 
 - **Dependencies.** Stage 9, Release and Compatibility and Security evidence,
@@ -200,7 +198,7 @@ NOT TESTED and deferred to commercial launch.
   update channels, revocation, and supported license or entitlement states.
   Commercial terms and production support procedures belong to commercial launch.
 - **Done when.** A published test extension can be verified, admitted,
-  updated, recovered, and revoked in the trusted model. The proposed licensing
+  updated, recovered, and revoked in the trusted model. The accepted licensing
   rules and supported entitlement transitions have documented tests, and
   applicable security, data integrity, and resource controls are verified.
 

@@ -7,6 +7,7 @@ namespace Codemonster\Cms\Tests\Unit\Support\Lifecycle;
 use Codemonster\Annabel\Application;
 use Codemonster\Cms\Modules\Core\ModuleBootFailure;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Support\Lifecycle\ExtensionLifecycleCoordinator;
 use Codemonster\Cms\Support\Lifecycle\OperationJournal;
 use Codemonster\Cms\Support\Lifecycle\OperationPhase;
 use Codemonster\Cms\Support\Lifecycle\OperationPlan;
@@ -18,6 +19,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
 use ReflectionClass;
+use ReflectionMethod;
 use RuntimeException;
 
 final class OperationJournalTest extends TestCase
@@ -75,6 +77,54 @@ final class OperationJournalTest extends TestCase
         $journal->prepare($plan, $second, '1');
         self::assertNotSame($revision, $journal->observedRevision($installation, 'module', 'example/minimal'));
         self::assertSame($second, $journal->active($installation)['operation_id']);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testOperatorStatusUsesABoundedHistoryWithoutReceiptEvidence(): void
+    {
+        $journal = $this->journal();
+        $installation = str_repeat('a', 32);
+        $operation = str_repeat('1', 32);
+        $evidence = str_repeat('e', 64);
+        $plan = new OperationPlan(
+            $installation,
+            str_repeat('b', 64),
+            str_repeat('c', 64),
+            'module',
+            'example/minimal',
+            'install',
+            null,
+            ['version' => '1.0.0', 'digest' => $evidence],
+            [],
+            [],
+        );
+        $journal->prepare($plan, $operation, '1');
+        $journal->record($installation, $operation, 1, OperationPhase::Applying, 's1_s3_prepare', $evidence);
+        for ($revision = 2; $revision <= 65; ++$revision) {
+            $journal->record($installation, $operation, $revision, OperationPhase::Applying, 'migration_intent', $evidence);
+        }
+        $journal->record($installation, $operation, 66, OperationPhase::Applying, 'schema_installed_disabled', $evidence);
+
+        $row = $journal->find($installation, $operation);
+        $outcome = new ReflectionMethod(ExtensionLifecycleCoordinator::class, 'outcome');
+        $summary = $outcome->invoke(null, $row);
+        $detail = $outcome->invoke(null, $row, true);
+
+        self::assertArrayNotHasKey('history', $summary);
+        self::assertSame($summary, array_diff_key($detail, ['history' => true]));
+        self::assertSame(67, $detail['revision']);
+        self::assertSame('applying', $detail['phase']);
+        self::assertSame('schema_installed_disabled', $detail['checkpoint']);
+        self::assertSame(2, $detail['history']['omitted']);
+        $checkpoint = ['step' => 'migration_intent', 'phase' => 'applying', 'at' => gmdate('Y-m-d\TH:i:s\Z', 1796112000)];
+        self::assertSame([
+            ...array_fill(0, 63, $checkpoint),
+            ['step' => 'schema_installed_disabled'] + $checkpoint,
+        ], $detail['history']['checkpoints']);
+        self::assertStringNotContainsString($evidence, json_encode($detail, JSON_THROW_ON_ERROR));
+        self::assertSame($detail, $outcome->invoke(null, $journal->find($installation, $operation), true));
+        self::assertSame($row, $journal->find($installation, $operation));
     }
 
     #[RunInSeparateProcess]

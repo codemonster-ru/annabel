@@ -9,6 +9,9 @@ for pair in gateway:2101 issuer:2102 publisher:2103 commercial:2104 authorized:2
     test -r "/g5/config/$role.json"
 done
 for role in issuer commercial authorized; do usermod -a -G 2201 "distribution-$role"; done
+# Ingress mounts /g5/audit only. Commercial decisions stay in its private sibling.
+test ! -L /g5/operation-audit
+install -d -m 0700 -o 2104 -g 2200 /g5/operation-audit
 install -d -m 0755 /run/distribution
 install -d -m 2750 -o 2106 -g 2200 /run/distribution/witness
 install -d -m 2750 -o 2105 -g 2200 /run/distribution/authorizer

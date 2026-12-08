@@ -91,40 +91,67 @@ final readonly class Journal
     }
 
     /** @param Closure(stdClass): Publication $operation */
-    public function change(string $stream, string $operationId, ?string $requestDigest, Closure $operation): mixed
-    {
+    public function change(
+        string $stream,
+        string $operationId,
+        ?string $requestDigest,
+        Closure $operation,
+        ?DecisionAudit $audit = null,
+    ): mixed {
         Wire::includes($stream, ['metadata', 'release', 'license', 'activation', 'authorization']);
         Wire::digest($operationId);
         if ($requestDigest !== null) {
             Wire::digest($requestDigest);
         }
-        [$publication, $witness, $next] = $this->transaction(function () use ($stream, $operationId, $requestDigest, $operation): array {
-            [$witness, $state, $checkpoint] = $this->confirmed();
-            $before = $this->state($this->codec->encode($state));
-            $publication = $operation($state);
-            $delta = $this->delta($before, $state);
-            if ($delta->changes === []) {
-                return [$publication, $witness, null];
+        $audit?->operation($operationId, $requestDigest);
+        try {
+            [$publication, $witness, $next] = $this->transaction(function () use ($stream, $operationId, $requestDigest, $operation, $audit): array {
+                [$witness, $state, $checkpoint, $confirmedBytes] = $this->confirmed();
+                $publication = $operation($state);
+                $terminal = $publication->terminal;
+                if ($this->codec->encode($state) === $confirmedBytes) {
+                    if ($terminal !== null) {
+                        throw new ProtocolError('continuity_unavailable');
+                    }
+
+                    return [$publication, $witness, null];
+                }
+
+                $delta = $this->delta($this->state($confirmedBytes), $state);
+                $eventAudit = $terminal?->audit ?? $audit;
+                $decisionTime = $terminal?->decidedAt ?? $this->clock->now()->getTimestamp();
+                $deltaBytes = $this->bounded($this->codec->encode($delta));
+                $event = (object) [
+                    'format' => $eventAudit === null ? 1 : 2, 'serviceId' => $this->serviceId, 'journalSeq' => $checkpoint->journalSeq + 1,
+                    'previousSha256' => $checkpoint->eventSha256, 'stream' => $terminal === null ? $stream : 'authorization',
+                    'operationId' => $terminal?->operationId ?? $operationId,
+                    'requestSha256' => $requestDigest, 'committedAt' => gmdate('Y-m-d\TH:i:s\Z', $decisionTime),
+                    'deltaRef' => self::ref($deltaBytes), 'resultRef' => $publication->durable === null ? null : self::ref($publication->durable),
+                ];
+                if ($eventAudit !== null) {
+                    $event->audit = $eventAudit->committed();
+                    DecisionAudit::checkCommitted($event->audit);
+                }
+                $bytes = $this->codec->encode($event);
+                $new = $this->checkpoint($checkpoint, $event, $bytes, $state);
+                $insert = $this->db->prepare('INSERT INTO distribution_continuity.events (sequence, event_bytes, delta_bytes, result_bytes) VALUES (?, ?, ?, ?)');
+                $insert->execute([$event->journalSeq, $bytes, $deltaBytes, $publication->durable]);
+                $this->save($new, $state);
+
+                return [$publication, $witness, $new];
+            });
+
+            if ($next !== null) {
+                $this->witness->advance($witness, $next);
+            } else {
+                $audit?->replay();
             }
-
-            $deltaBytes = $this->bounded($this->codec->encode($delta));
-            $event = (object) [
-                'format' => 1, 'serviceId' => $this->serviceId, 'journalSeq' => $checkpoint->journalSeq + 1,
-                'previousSha256' => $checkpoint->eventSha256, 'stream' => $stream, 'operationId' => $operationId,
-                'requestSha256' => $requestDigest, 'committedAt' => gmdate('Y-m-d\TH:i:s\Z', $this->clock->now()->getTimestamp()),
-                'deltaRef' => self::ref($deltaBytes), 'resultRef' => $publication->durable === null ? null : self::ref($publication->durable),
-            ];
-            $bytes = $this->codec->encode($event);
-            $new = $this->checkpoint($checkpoint, $event, $bytes, $state);
-            $insert = $this->db->prepare('INSERT INTO distribution_continuity.events (sequence, event_bytes, delta_bytes, result_bytes) VALUES (?, ?, ?, ?)');
-            $insert->execute([$event->journalSeq, $bytes, $deltaBytes, $publication->durable]);
-            $this->save($new, $state);
-
-            return [$publication, $witness, $new];
-        });
-
-        if ($next !== null) {
-            $this->witness->advance($witness, $next);
+            if ($publication->terminal?->deny === true) {
+                throw new WitnessedDenial($publication->terminal->operationId);
+            }
+        } catch (Throwable $failure) {
+            $audit?->refused($failure);
+            throw $failure;
         }
 
         return $publication->reply;
@@ -142,11 +169,15 @@ final readonly class Journal
             $witnessFound = $target->journalSeq === 0 && $this->codec->encode($target) === $this->codec->encode($point);
             $rows = $this->db->query('SELECT sequence, event_bytes, delta_bytes, result_bytes FROM distribution_continuity.events ORDER BY sequence');
             foreach ($rows as $row) {
-                $event = Wire::object($this->object($row['event_bytes']), [
-                    'format', 'serviceId', 'journalSeq', 'previousSha256', 'stream', 'operationId', 'requestSha256',
-                    'committedAt', 'deltaRef', 'resultRef',
-                ]);
-                if ($event->format !== 1 || $event->serviceId !== $this->serviceId
+                $event = $this->object($row['event_bytes']);
+                $fields = ['format', 'serviceId', 'journalSeq', 'previousSha256', 'stream', 'operationId', 'requestSha256',
+                    'committedAt', 'deltaRef', 'resultRef'];
+                if (($event->format ?? null) === 2) {
+                    $fields[] = 'audit';
+                    DecisionAudit::checkCommitted($event->audit ?? null);
+                }
+                Wire::object($event, $fields);
+                if (!in_array($event->format, [1, 2], true) || $event->serviceId !== $this->serviceId
                     || $event->journalSeq !== $point->journalSeq + 1 || (int) $row['sequence'] !== $event->journalSeq
                     || $event->previousSha256 !== $point->eventSha256
                     || $this->codec->encode($event->deltaRef) !== $this->codec->encode(self::ref($row['delta_bytes']))
@@ -178,7 +209,7 @@ final readonly class Journal
         return $checkpoint['journalSeq'];
     }
 
-    /** @return array{TrustSnapshot,stdClass,stdClass} */
+    /** @return array{TrustSnapshot,stdClass,stdClass,string} */
     private function confirmed(bool $write = true): array
     {
         $row = $this->row($write);
@@ -198,7 +229,7 @@ final readonly class Journal
             }
         }
 
-        return [$witness, $this->state($row['projection']), $point];
+        return [$witness, $this->state($row['projection']), $point, $row['projection']];
     }
 
     private function witnessPoint(TrustSnapshot $witness): stdClass

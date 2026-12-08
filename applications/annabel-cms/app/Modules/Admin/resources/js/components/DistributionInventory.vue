@@ -58,7 +58,7 @@ async function load(page = 1, focus = null) {
 }
 
 function readAgain() {
-  if (data.value) return load(data.value.page || 1);
+  if (data.value) return load(data.value.page || 1, selected.value?.targetRef);
   return load(lastRequest.page, lastRequest.focus);
 }
 

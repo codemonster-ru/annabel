@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-rc.4",
-  "commit": "79226bd2969ac38d7e8854bf4236705c386684db",
-  "sourceDigest": "97306c02ec90af7efd6a8ab74c016514561ea7b2afaa97025ceca45ac32ec58e",
+  "version": "1.0.0",
+  "commit": "b71bafbe5105d6615fd51ccb7e28e662e5268fae",
+  "sourceDigest": "1d7080f2dddbf0fc6306f2657df10b3826ef1a0e4d57bf478c3eeed94b430382",
   "profile": "cms",
   "files": {
     ".agents/skills/annabel-engineering/SKILL.md": "421bfcdbb858e4001a5375f410430815da6a13edfbfa6c3e04c0bfc1e4dc0b49",

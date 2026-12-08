@@ -16,6 +16,7 @@ const loading = ref(true);
 const error = ref('');
 const selectedKey = ref('');
 const pageHeading = ref(null);
+let lastRequest = { page: 1, focus: null };
 const licenseView = computed(() => props.scope === 'licenses');
 const rows = computed(() => data.value?.rows ?? []);
 const projection = computed(() => data.value?.projection);
@@ -32,6 +33,7 @@ const pages = computed(() => Math.max(1, Math.ceil((data.value?.total ?? 0) / (d
 
 async function load(page = 1, focus = null) {
   const read = begin();
+  lastRequest = { page, focus };
   loading.value = true;
   error.value = '';
   const query = new URLSearchParams({ scope: props.scope, page: String(page) });
@@ -53,6 +55,11 @@ async function load(page = 1, focus = null) {
   } finally {
     if (read.current()) loading.value = false;
   }
+}
+
+function readAgain() {
+  if (data.value) return load(data.value.page || 1);
+  return load(lastRequest.page, lastRequest.focus);
 }
 
 onMounted(() => {
@@ -97,7 +104,7 @@ function destination(row) {
     <CmCard>
       <div class="distribution-inventory__heading">
         <h2>{{ t(licenseView ? 'distribution.licenses' : 'distribution.releases') }}</h2>
-        <CmButton variant="secondary" :aria-disabled="loading" @click="!loading && load(data?.page || 1)">
+        <CmButton variant="secondary" :aria-disabled="loading" @click="!loading && readAgain()">
           {{ t('distribution.read_again') }}
         </CmButton>
       </div>

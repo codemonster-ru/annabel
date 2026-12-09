@@ -48,6 +48,16 @@ Use native named subagents in a fresh trusted session and verify the selected cl
 
 Schedule only the roles needed in the current phase. Collect results, observe released or reused slots when capacity matters, and preserve a checkpoint before changing sessions. On resume, compare the task authority, criteria, actual worktree and status, revisions and digests, thread state, findings, and next authorized action. Recheck any gates whose inputs changed. Keep sensitive data and raw evidence in the authorized project area.
 
+## Evidence lifecycle and task closure
+
+Use the private CodeMonster evidence store outside product repositories. Assign a task ID and an explicit temporary area at `working/<project>/<task-id>` before producing artifacts. Keep current evidence for open work in the authorized area. Put the minimum accepted package in `retained/<project>/<task-id>` and record it in the central index. Preserve access controls and keep secrets and user data in their authorized storage.
+
+Retain the final checkpoint with the exact candidate SHA, mandatory gate results, independent verdicts, CI links, applicable manifests and SHA-256 checksums, and proof of material decisions. Keep full traces, worktree archives, container images and volumes only when their value for acceptance, reproduction or recovery is recorded. Keep unique offline inputs and observations that cannot be reproduced. By default dispose of reproducible dependencies, caches, temporary browsers and builds, and intermediate subagent outputs.
+
+After completion and applicable acceptance, the orchestrator verifies the task status and criteria, selects the minimum package, copies it to retained, checks its integrity, and records the final evidence manifest. It then inventories the task-owned disposable paths, previews cleanup with the pinned Engineering helper, applies the verified plan, and records the result. A required unresolved criterion, unknown ownership, missing evidence, drift, active use, or an unavailable pinned helper blocks the affected cleanup. Preserve the affected data and report the blocker. Treat the trusted closure record as approval for the named inventory and confirm all producers have exited. Only the exact task area is eligible. A file's age grants no authority.
+
+Remove temporary worktrees separately using the project's Git workflow. Verify the exact worktree identity, absence of active use, recoverable commits and required state, and the absence of user changes and unrecorded files before removal. Preserve historical manifests and map relocated legacy paths. Unique recovery material, shared or user data, and evidence for unfinished tasks stay outside automatic cleanup.
+
 ## Git and release
 
 Preserve user changes and understand merge side effects before publication or integration. Use the project's Git workflow and authorized operations. Before merge, verify the current head and integration base against the actual candidate and ensure mandatory evidence applies. Track resulting integration checks when required by Project. Use the project's release policy, verify the exact artifact, and distinguish readiness, approval, tagging, publication, and deployment. The orchestrator escalates restricted actions through the owner. A readiness result alone authorizes none of them.

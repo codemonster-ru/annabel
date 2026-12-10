@@ -149,10 +149,11 @@ that belong to the independently maintained CodeMonster UI or UI Razor.
 
 ## Task and result contracts
 
-Use Core's task and result contracts. Include the Stage and Workstream IDs
-when applicable. Mark unavailable and inapplicable contract fields explicitly,
-record why a check was skipped, and include the actual CI run ID and checkout
-SHA. Keep sensitive results within the security reporting channel. Include the
+Use Core's task and result contracts and its
+[CI evidence requirements](../.engineering/workflow.md#integrate-and-verify-independently).
+Include the Stage and Workstream IDs when applicable. Mark unavailable and
+inapplicable contract fields explicitly, and record why a check was skipped.
+Keep sensitive results within the security reporting channel. Include the
 hashes of relevant build artifacts and fixtures in the reviewed snapshot.
 
 ## Execution and independent controls
@@ -244,11 +245,11 @@ deployment, and irreversible actions outside the agreed scope.
   checkpoint the task and resume in a fresh supported session. Keep a thread
   available for a bounded follow-up only while capacity permits.
 - Before writes, confirm the worktree root, HEAD, branch, status, and allowed
-  paths for every author. Assign one active writer per worktree. Parallel
-  writers require separately verified writable worktrees with disjoint
-  ownership or an explicit integration order. Use serial writes when the
-  client cannot bind agents to separate writable trees. Integrate and verify
-  changes on a separate integration branch or worktree after checking the diff.
+  paths for every author. Apply Core's
+  [worktree ownership rules](../.engineering/workflow.md#integrate-and-verify-independently).
+  Use serial writes when the client cannot bind agents to separate writable
+  trees. Integrate and verify changes on a separate integration branch or
+  worktree after checking the diff.
 - Keep user changes in their original checkout unless the user approves an
   explicit transfer. Isolate fixture databases, ports, mounts, and generated
   outputs. Serialize `composer test:ecosystem` when sharing the fixed

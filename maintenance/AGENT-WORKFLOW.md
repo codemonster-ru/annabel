@@ -61,12 +61,12 @@ out-of-scope paths, and changes to approved contracts before proceeding.
 
 ### `annabel_business_analyst`
 
-Read the request, task contract, and relevant product decisions. Derive
-observable acceptance criteria and identify affected consumers, dependencies,
-and unresolved assumptions. Keep repository access read-only. Report the
-criteria and open questions to the orchestrator for Architect and QA. Escalate
-new product commitments, commercial terms, or scope decisions to the owner
-through the orchestrator.
+Apply the [generated analyst contract](../.codex/agents/annabel_business_analyst.toml).
+Read the request, task contract, and relevant product decisions. Identify
+affected consumers, dependencies, and unresolved assumptions. Keep repository
+access read-only. Report the criteria and open questions to the orchestrator
+for Architect and QA. Escalate new product commitments, commercial terms, or
+scope decisions to the owner through the orchestrator.
 
 ### `annabel_code_reviewer`
 

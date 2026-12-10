@@ -8,6 +8,7 @@ use Codemonster\DateTime\SystemClock;
 use Codemonster\Queue\Contracts\JobInterface;
 use Codemonster\Queue\Contracts\JobOptionsInterface;
 use Codemonster\Queue\Contracts\WorkableQueueInterface;
+use PDO;
 use Psr\Clock\ClockInterface;
 
 class DatabaseQueue implements WorkableQueueInterface
@@ -166,12 +167,17 @@ class DatabaseQueue implements WorkableQueueInterface
     protected function fail(QueuedJob $job, ?\Throwable $exception): void
     {
         $this->settleAtomically(function () use ($job, $exception): void {
-            $removed = $this->reservation($job)->delete();
-            if ($removed === 0) {
-                return;
+            $mysql = $this->connection->getPdo()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+            if (!$mysql) {
+                // Acquire the SQLite writer lock without touching any rows or firing triggers.
+                $this->connection->statement(sprintf(
+                    'UPDATE %s SET reserved_at = reserved_at WHERE 1 = 0',
+                    $this->wrapTable($this->table),
+                ));
             }
-            if ($removed !== 1) {
-                throw new QueueException('Queue failure settlement must remove exactly one live job.');
+
+            if (!$this->lockedJobExists($this->reservation($job), $mysql)) {
+                return;
             }
 
             // Connection::update returns the affected row count for a write statement.
@@ -192,7 +198,25 @@ class DatabaseQueue implements WorkableQueueInterface
             if ($inserted !== 1) {
                 throw new QueueException('Queue failure settlement must insert exactly one failed job.');
             }
+
+            $this->delete($job);
+            $jobRow = $this->connection->table($this->table)->where('id', $job->id());
+            if ($this->lockedJobExists($jobRow, $mysql)) {
+                throw new QueueException('Queue failure settlement could not remove the live job.');
+            }
         });
+    }
+
+    private function lockedJobExists(QueryBuilderInterface $query, bool $mysql): bool
+    {
+        if (!$mysql) {
+            return $query->exists();
+        }
+
+        // A locking read sees the current row even if the caller opened an older snapshot.
+        $query->select('id')->limit(1);
+
+        return $this->connection->selectOne($query->toSql() . ' FOR UPDATE', $query->getBindings()) !== null;
     }
 
     private function reservation(QueuedJob $job): QueryBuilderInterface

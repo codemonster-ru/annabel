@@ -80,6 +80,7 @@ final class DatabaseQueueSettlementTest extends TestCase
         }
 
         if ($this->sqlitePath !== null) {
+            unset($this->observer, $this->writer);
             unlink($this->sqlitePath);
         }
     }
@@ -269,9 +270,131 @@ final class DatabaseQueueSettlementTest extends TestCase
         self::assertSame(0, $this->observer->table($this->failed)->count());
     }
 
+    public function test_fail_calls_delete_hook_once_with_failed_record_visible_for_current_attempt(): void
+    {
+        $oldQueue = $this->hookQueue($this->writer);
+        $oldJob = $this->claim($oldQueue);
+        $currentQueue = $this->hookQueue($this->observer, 1);
+        $currentJob = $currentQueue->pop();
+        self::assertNotNull($currentJob);
+        self::assertSame(2, $currentJob->attempts());
+
+        $oldJob->fail();
+        self::assertSame([], $oldQueue->failedRowsBeforeDelete);
+        self::assertSame(0, $this->observer->table($this->failed)->count());
+
+        $currentJob->fail();
+        $currentJob->fail();
+
+        self::assertSame([1], $currentQueue->failedRowsBeforeDelete);
+        self::assertSame(0, $this->writer->table($this->jobs)->count());
+        self::assertSame(1, $this->writer->table($this->failed)->count());
+    }
+
+    public function test_fail_rolls_back_when_delete_hook_returns_without_deleting(): void
+    {
+        $queue = $this->hookQueue($this->writer);
+        $queue->skipDelete = true;
+        $job = $this->claim($queue);
+        $before = $this->observer->table($this->jobs)->get();
+
+        try {
+            $job->fail();
+            self::fail('Expected queue settlement to reject a skipped delete.');
+        } catch (QueueException $exception) {
+            self::assertStringContainsString('could not remove the live job', $exception->getMessage());
+        }
+
+        self::assertSame([1], $queue->failedRowsBeforeDelete);
+        self::assertSame($before, $this->observer->table($this->jobs)->get());
+        self::assertSame(0, $this->observer->table($this->failed)->count());
+    }
+
+    public function test_fail_rolls_back_both_writes_when_delete_hook_then_throws(): void
+    {
+        $queue = $this->hookQueue($this->writer);
+        $queue->deleteError = new RuntimeException('fixture delete hook failed');
+        $job = $this->claim($queue);
+        $before = $this->observer->table($this->jobs)->get();
+
+        try {
+            $job->fail();
+            self::fail('Expected the delete hook error to propagate.');
+        } catch (RuntimeException $exception) {
+            self::assertSame($queue->deleteError, $exception);
+        }
+
+        self::assertSame([1], $queue->failedRowsBeforeDelete);
+        self::assertSame($before, $this->observer->table($this->jobs)->get());
+        self::assertSame(0, $this->observer->table($this->failed)->count());
+    }
+
+    public function test_older_caller_snapshot_cannot_authorize_stale_failure(): void
+    {
+        if (!$this->mysql) {
+            $this->writer->statement('PRAGMA journal_mode = WAL');
+        }
+
+        $oldQueue = $this->hookQueue($this->writer);
+        $old = $this->claim($oldQueue);
+        if ($this->mysql) {
+            $this->writer->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        }
+        $this->writer->beginTransaction();
+        self::assertSame(1, $this->writer->table($this->jobs)->where('attempts', 1)->count());
+        $current = $this->queue($this->observer, 1)->pop();
+        self::assertNotNull($current);
+        self::assertSame(2, $current->attempts());
+
+        if ($this->mysql) {
+            $old->fail();
+        } else {
+            $this->assertSettlementRejected($old, 'database is locked');
+        }
+
+        self::assertSame([], $oldQueue->failedRowsBeforeDelete);
+        self::assertTrue($this->writer->getPdo()->inTransaction());
+        $this->writer->rollBack();
+        self::assertSame(1, $this->observer->table($this->jobs)->where('attempts', 2)->count());
+        self::assertSame(0, $this->observer->table($this->failed)->count());
+    }
+
+    public function test_sqlite_trigger_that_skips_live_delete_rolls_back_failed_record(): void
+    {
+        if ($this->mysql) {
+            self::markTestSkipped('SQLite trigger behavior.');
+        }
+
+        $job = $this->claim();
+        $before = $this->observer->table($this->jobs)->get();
+        $this->writer->statement("CREATE TRIGGER reject_live_update BEFORE UPDATE ON `{$this->jobs}` BEGIN SELECT RAISE(ABORT, 'unexpected update'); END");
+        $this->writer->statement("CREATE TRIGGER skip_live_delete BEFORE DELETE ON `{$this->jobs}` BEGIN SELECT RAISE(IGNORE); END");
+
+        try {
+            $job->fail();
+            self::fail('Expected queue settlement to reject a skipped delete.');
+        } catch (QueueException $exception) {
+            self::assertStringContainsString('could not remove the live job', $exception->getMessage());
+        }
+
+        self::assertSame($before, $this->observer->table($this->jobs)->get());
+        self::assertSame(0, $this->observer->table($this->failed)->count());
+    }
+
     private function queue(Connection $connection, int $seconds = 0): DatabaseQueue
     {
         return new DatabaseQueue(
+            $connection,
+            table: $this->jobs,
+            failedTable: $this->failed,
+            retryAfter: 1,
+            clock: $this->clock($seconds),
+        );
+    }
+
+    private function hookQueue(Connection $connection, int $seconds = 0): SettlementDeleteHookQueue
+    {
+        return new SettlementDeleteHookQueue(
             $connection,
             table: $this->jobs,
             failedTable: $this->failed,
@@ -287,9 +410,9 @@ final class DatabaseQueueSettlementTest extends TestCase
         return new FrozenClock($now->add(new DateInterval("PT{$seconds}S")));
     }
 
-    private function claim(): QueuedJob
+    private function claim(?DatabaseQueue $queue = null): QueuedJob
     {
-        $queue = $this->queue($this->writer);
+        $queue ??= $this->queue($this->writer);
         $queue->push(new SettlementTestJob());
         $job = $queue->pop();
         self::assertNotNull($job);
@@ -326,6 +449,28 @@ final class QueueInterleavingConnection extends Connection
         $this->afterUpdate?->__invoke($affected);
 
         return $affected;
+    }
+}
+
+final class SettlementDeleteHookQueue extends DatabaseQueue
+{
+    /** @var list<int> */
+    public array $failedRowsBeforeDelete = [];
+
+    public bool $skipDelete = false;
+    public ?RuntimeException $deleteError = null;
+
+    protected function delete(QueuedJob $job): void
+    {
+        $this->failedRowsBeforeDelete[] = $this->connection->table($this->failedTable)->count();
+        if ($this->skipDelete) {
+            return;
+        }
+
+        parent::delete($job);
+        if ($this->deleteError !== null) {
+            throw $this->deleteError;
+        }
     }
 }
 

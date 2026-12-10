@@ -2,8 +2,11 @@
 
 The project owner approved the direction recorded below on 29 November 2026.
 The [architecture audit](architecture-audit-2026-11-28.md) preserves the source
-and release evidence from 28 November 2026. Open decisions and roadmap entries
-record work to agree or qualify before implementation.
+and release evidence from 28 November 2026. The approved direction and open
+decisions record the intentions and dispositions at the time. See the
+[standards registry](standards-registry.md) and
+[development roadmap](development-roadmap.md) for current acceptance, stage
+scope, and outstanding external and commercial qualifications.
 
 ## Current architecture
 
@@ -15,25 +18,25 @@ record work to agree or qualify before implementation.
   [Module manager](../../applications/annabel-cms/app/Modules/Core/ModuleManager.php)
 - Admin and Setup are separate Vite builds. PHP renders their shells and Vue
   mounts in the browser. Admin screen descriptors are discovered at build time.
-  The audited `main` uses CodeMonster UI 2.0.0. The audited public CMS release,
-  `v1.1.0`, still ships VueForge. [CMS npm manifest](../../applications/annabel-cms/package.json) ·
+  The audited `main` used CodeMonster UI 2.0.0. The audited public CMS release,
+  `v1.1.0`, shipped VueForge. [CMS npm manifest](../../applications/annabel-cms/package.json) ·
   [Admin screen registry](../../applications/annabel-cms/app/Modules/Admin/resources/js/adminFeatures.js) ·
   [CMS v1.1.0 lockfile](https://github.com/codemonster-ru/annabel-cms/blob/08f51b0687cc7dc9f5d943d5cc77380aeb3557c2/package-lock.json)
 - Pages uses Razor for public HTML and a PHP view for 404. CMS registers UI
   Razor components and publishes packaged CSS through Composer. UI Razor
-  `v1.1.0` carries CSS and tokens from UI 1.x. The audited public page links
-  those styles and renders without a client runtime. [Pages controller](../../applications/annabel-cms/app/Modules/Pages/Controllers/PageController.php) ·
+  `v1.1.0` carried CSS and tokens from UI 1.x. The audited public page linked
+  those styles and rendered without a client runtime. [Pages controller](../../applications/annabel-cms/app/Modules/Pages/Controllers/PageController.php) ·
   [Razor view](../../applications/annabel-cms/app/Modules/Pages/views/show.razor.php) ·
   [Published UI Razor asset manifest](https://github.com/codemonster-ru/ui-razor/blob/cc5cecd0c12bc1278deea477a5b3f1ec050ceb2b/resources/assets/manifest.json)
-- The stage 4 CMS candidate locks published UI Razor `v2.0.0`. Pages use
+- The stage 4 CMS candidate locked published UI Razor `v2.0.0`. Pages used
   server-rendered components with system theme selection and external styles.
-  The Composer package supplies a single versioned CSS, tokens, icons, fonts
-  and ESM asset set. Admin and Setup retain their separate Vite bundles.
+  The Composer package supplied a single versioned CSS, tokens, icons, fonts
+  and ESM asset set. Admin and Setup retained their separate Vite bundles.
   [Stage 4 evidence](ui-razor-2-acceptance.md)
 - Local module installation and updates operate on code already delivered to
   the deployment. The module registry tracks enablement and installed version.
-  Themes, CMS block schemas, a generalized asset registry, remote package
-  distribution, and extension licensing remain future work.
+  At the baseline, themes, CMS block schemas, a generalized asset registry,
+  remote package distribution, and extension licensing were future work.
   [Module installer](../../applications/annabel-cms/app/Modules/Core/Services/ModuleInstaller.php) ·
   [Module updater](../../applications/annabel-cms/app/Modules/Core/Services/ModuleUpdater.php) ·
   [System update inventory](../../applications/annabel-cms/app/Modules/AdminModules/Controllers/SystemUpdateController.php)
@@ -68,7 +71,7 @@ module, authorization, asset, and deployment conventions.
 | --- | --- |
 | Annabel Framework and supporting packages | Application lifecycle, DI, HTTP, routing, middleware, events, persistence, migrations, configuration, sessions, security primitives, and reusable infrastructure. Keep the package dependency direction and public API rules in the [monorepo architecture guide](../../maintenance/ARCHITECTURE.md). |
 | Annabel Razor | Template compilation and evaluation, escaping primitives, layouts, includes, the component registry, props, slots, and compiler diagnostics. The engine is reusable outside CMS and UI Razor. |
-| Annabel CMS | Installation, accounts, permissions, content, site settings, Admin and Setup, module lifecycle, theme selection, CMS block data, product assets, and future extension distribution and licensing. CMS assembles UI components and owns product-specific workflows. |
+| Annabel CMS | Installation, accounts, permissions, content, site settings, Admin and Setup, module lifecycle, theme selection, CMS block data, product assets, and extension distribution and licensing as planned at the baseline. CMS assembles UI components and owns product-specific workflows. |
 | CodeMonster UI | Canonical markup and behavior contracts, CSS and tokens, icon geometry, Vue adapter and layouts, and optional Vanilla controllers. |
 | UI Razor | PHP implementation of the canonical UI components, prop and slot mapping, safe HTML, UI asset compatibility, and parity tests with the upstream contracts. The package owns its Composer release and compatibility declaration. |
 
@@ -80,8 +83,8 @@ module, authorization, asset, and deployment conventions.
   admitted version and state. Signature verification concerns package identity
   and integrity. Isolation is a separate question.
 - Executable Razor and `module.php` belong to the trusted deployment. Editor
-  content remains data. The delivery channel for installing extensions after
-  deployment remains an open decision.
+  content remains data. The baseline left the delivery channel for installing
+  extensions after deployment open.
 - Preserve existing public APIs and stored data under the
   [release policy](../../maintenance/RELEASE.md). Review changes to extension
   contracts, data migration, and asset ownership with their consumers before
@@ -89,9 +92,12 @@ module, authorization, asset, and deployment conventions.
 - Apply the approved boundaries to the scope being changed. The [security
   register](security-register.md) and [technical debt register](technical-debt-register.md)
   record existing gaps. The [standards registry](standards-registry.md)
-  identifies future specifications and their prerequisites.
+  tracks standards, their acceptance scope, and their prerequisites.
 
 ## Open decisions
+
+The table preserves the open questions and decision gates recorded at the
+baseline. Consult the current registry and roadmap before carrying them forward.
 
 | Decision | Question to resolve | Needed before |
 | --- | --- | --- |
@@ -110,5 +116,5 @@ rules. Start CMS work here, then follow the relevant register, roadmap stage,
 and standard once accepted. Treat an open decision as an owner decision and
 keep scope within the request. Refer security reports to the existing
 [security policy](../../SECURITY.md). This targeted guidance belongs with the
-baseline. A repository-wide `AGENTS.md` would duplicate existing instructions
-for this work.
+baseline. For repository-wide engineering instructions, follow the generated
+[root AGENTS.md](../../AGENTS.md).

@@ -272,11 +272,16 @@ assigning work with mandatory isolation requirements.
 Record the client and root session ID. When child UUIDs are unavailable,
 record the native child references and scope them to that root session.
 
-The owner accepted the CLI pilot for integration. Track Desktop GUI
-compatibility as a follow-up operational check and record its observed
-status. Each task still requires its applicable named roles, independent
-checks, and effective permission controls. Keep a required gate BLOCKED
-until its client and profile can demonstrate those controls.
+The owner accepted the CLI pilot for integration. The exact Stage 2 checkpoint
+(Engineering `0f84c880198056feadbf7745448b01aa8077066f`,
+`docs/annabel-pilot-acceptance.md`, lines 24–28) records Desktop loading the
+project instructions, discovering the skill, launching one exact named role,
+following up in the same child, and observing completion. Enforced native
+per-agent isolation in Desktop, V2 depth enforcement, explicit child closure,
+and standalone CLI native role qualification remain unverified. Each task still
+requires its applicable named roles, independent checks, and effective
+permission controls. Keep a required gate BLOCKED until its client and profile
+can demonstrate those controls.
 
 ## Resume from a checkpoint
 

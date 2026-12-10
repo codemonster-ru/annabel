@@ -44,9 +44,12 @@ exceptions, and extension points. Internal API is implementation machinery:
 bootstrap discovery, CLI command implementations, generated manifests, lazy
 adapters, and process helpers.
 
-Breaking changes to public API require a major version bump or a documented
-migration path. Internal API may change in minor releases, but should still be
-kept readable and covered by tests because framework code depends on it.
+The [release policy](RELEASE.md) governs Semantic Versioning once a package
+reaches `1.0.0`. For those packages, breaking public API changes require a major
+version bump. Document the migration path for intentional breaking changes and
+follow the release policy for its security exception. Internal API may change
+in minor releases, but should still be kept readable and covered by tests
+because framework code depends on it.
 
 The public/internal classification is enforced by `composer api:contract`.
 Every class, interface, or trait under `packages/*/src` must be covered by that
@@ -56,7 +59,8 @@ public signature changes must update `maintenance/api-snapshot.json`.
 
 ## Release Gates
 
-`composer quality` is the release gate:
+`composer quality` is the release gate. It includes the checks below. See
+the `quality` script in [composer.json](../composer.json) for the full gate.
 
 - Composer validation for every package and the skeleton.
 - Architecture dependency boundary check.

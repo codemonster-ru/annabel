@@ -16,6 +16,7 @@ class SQLiteGrammar extends Grammar
         $columns = [];
         $constraints = [];
         $indexes = [];
+        $indexScope = null;
         $primary = null;
 
         foreach ($blueprint->indexes as $index) {
@@ -32,7 +33,9 @@ class SQLiteGrammar extends Grammar
                     $constraints[] = $constraint . 'UNIQUE (' . $this->compileIndexColumns($index['columns']) . ')';
                     break;
                 case 'index':
-                    $indexes[] = $this->compileCreateIndex($blueprint->table, $index);
+                    // SQLite keeps physical index names after a table rename.
+                    $indexScope ??= 'annabel_' . bin2hex(random_bytes(16));
+                    $indexes[] = $this->compileCreateIndex($blueprint->table, $index, $indexScope);
                     break;
             }
         }
@@ -42,18 +45,13 @@ class SQLiteGrammar extends Grammar
         foreach ($blueprint->columns as $column) {
             $name = strtolower($column->name);
 
-            if ($column->type === 'id' || !empty($column->modifiers['autoIncrement'])) {
-                if ($primaryColumns === [$name]) {
-                    $column = (clone $column)->primary();
-                    $inlinePrimary = true;
-                }
-
+            if ($primaryColumns === [$name] && ($column->type === 'id' || !empty($column->modifiers['autoIncrement']))) {
+                $column = (clone $column)->primary();
+                $inlinePrimary = true;
                 if ($column->type === 'id') {
-                    $column = (clone $column)->autoIncrement();
+                    $column->autoIncrement();
                 }
-            }
-
-            if (in_array($name, $primaryColumns, true)) {
+            } elseif (in_array($name, $primaryColumns, true)) {
                 $column = (clone $column)->nullable(false);
             }
 
@@ -159,15 +157,13 @@ class SQLiteGrammar extends Grammar
     }
 
     /** @param IndexDefinition $index */
-    private function compileCreateIndex(string $table, array $index): string
+    private function compileCreateIndex(string $table, array $index, string $indexScope): string
     {
         $name = $index['name'] ?? implode('_', [...$index['columns'], 'index']);
-        // SQLite index names are database-wide. Qualify names so tables can reuse a local name.
-        $qualifiedName = strlen($table) . '_' . $table . '_' . $name;
 
         return sprintf(
             'CREATE INDEX %s ON %s (%s)',
-            $this->quoteIdentifier($qualifiedName),
+            $this->quoteIdentifier($indexScope . '_' . $table . '_' . $name),
             $this->quoteIdentifier($table),
             $this->compileIndexColumns($index['columns']),
         );

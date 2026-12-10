@@ -88,6 +88,11 @@ $table->primary('id');
 ```
 
 For SQLite, declare primary keys, unique keys, and indexes in `create()`.
+Automatic IDs require `id()` to be the sole primary key. When you declare a
+different or composite primary key, supply any `id()` value yourself. SQLite
+uses generated physical names for ordinary indexes. Use `PRAGMA index_list` to
+inspect a table's indexes.
+
 SQLite's schema builder supports renaming tables and columns and adding columns
 with `table()`. Table-level key additions and removals, column drops, and column
 changes require a separate migration strategy.

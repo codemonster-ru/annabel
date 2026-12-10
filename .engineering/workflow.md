@@ -98,6 +98,29 @@ Remove temporary worktrees separately using the project's Git workflow. Verify t
 
 Preserve user changes and understand merge side effects before publication or integration. Use the project's Git workflow and authorized operations. Before merge, verify the current head and integration base against the actual candidate and ensure mandatory evidence applies. Track resulting integration checks when required by Project. Use the project's release policy, verify the exact artifact, and distinguish readiness, approval, tagging, publication, and deployment. The orchestrator escalates restricted actions through the owner. A readiness result alone authorizes none of them.
 
+### Commit messages
+
+For new commits, including in Engineering itself, write a short, specific English subject in sentence case. Start with a capitalized imperative verb, preserve the spelling of product names and public identifiers, and omit Conventional Commits prefixes and the final period. Use up to 100 characters for the full subject, including applicable suffixes. Name the component or subsystem when it clarifies the change. Use the body when the change needs rationale, context, compatibility notes, material limitations, or issue references.
+
+- `Add a quick start for Floater.js`
+- `Fix stale SSR Service links`
+
+Use a descriptive merge subject and omit literal commit SHAs. Keep standard GitHub merge and revert subjects and the `(#123)` suffix for squash merges. Give squash pull requests an imperative title. Apply the convention in the source monorepo for generated split commits and let the existing publishing workflow update the mirrors.
+
+Keep the existing Commit subjects checks on pushes and pull requests. Where the workflow applies, require the pull request check before merging to the default branch. Review the wording, specificity, and imperative verb during review.
+
+### Commit scope and timing
+
+Use one coherent engineering change per commit, including across packages when they share one responsibility. Keep unrelated changes in separate commits. Separate independent refactoring from behavior changes when practical, and keep formatting and technical changes separate from unrelated functional changes. Include related tests and applicable defect regression tests in the same commit. Keep each commit coherent, buildable, and working where practical.
+
+For large tasks, create commits as independent engineering changes are completed, within the granted authority. Set commit boundaries by engineering responsibility, regardless of the number of files, lines, classes, agents, or actions. Keep a single change together and apply no arbitrary size limits. Run the checks applicable to each change before committing. Apply a full CI or independent acceptance cycle to an intermediate commit only where the existing workflow requires it. Follow the existing independent acceptance rules for the final candidate.
+
+Inspect the staged diff before committing and include only changes within the commit's responsibility. Preserve unrelated user changes. Modify a user's index only when necessary and authorized. Rewriting user or published history and force pushing require explicit authorization.
+
+### Merge strategy
+
+Prefer a merge commit for a pull request with several logical commits when the original SHAs, sequence, and pull request boundary matter. Squash merge is suitable for a pull request that represents one logical change when Project policy permits it. Use rebase merge only with the applicable authority and current engineering evidence for the integration. All methods require existing merge authority and applicable admission checks. Follow the existing mandatory rules for procedural Engineering rollout.
+
 ## CMS profile
 
 Use the project's architecture, extension and release rules, supported environments, and applicable acceptance records. Identify whether the candidate changes authoring, administration, setup, delivery, project contracts, or platform data and trust boundaries. Choose Backend Developer, Application Frontend Developer, and UI Integration Developer according to ownership. Escalate upstream interface or component contract changes as their own authorized scope.

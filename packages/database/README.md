@@ -21,6 +21,13 @@ Use PHP 8.2 or later and Composer 2.
 composer require codemonster-ru/database
 ```
 
+## SQLite foreign keys
+
+SQLite connections opened by the package enforce foreign keys. For an existing
+database, check `PRAGMA foreign_key_check` on a copy before upgrading. An
+error such as `foreign key mismatch` can indicate a missing parent key. Resolve
+reported schema or data problems as part of the upgrade plan.
+
 ## Guarding individual migrations and seeders
 
 Pass an optional callable as the last constructor argument to

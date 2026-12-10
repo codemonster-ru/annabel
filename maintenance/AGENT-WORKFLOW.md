@@ -13,12 +13,12 @@ Follow the task's authorized scope and the stricter applicable requirement.
 
 ## Work modes
 
-Use Core's mode and its default correction limit. Annabel core upgrades,
-licensing, module installation and formal Stage closure are STRICT. Record
-the effective correction limit and reason for any authorized task-specific
-override. If the same defect recurs, investigate the cause and assign a
-different specialist when justified. Acceptance still requires every mandatory
-gate.
+Use Core's [mode and default correction limit](../.engineering/workflow.md#classify-work-and-select-checks)
+and [mandatory gate procedure](../.engineering/workflow.md#integrate-and-verify-independently).
+Annabel core upgrades, licensing, module installation and formal Stage closure
+are STRICT. Record the effective correction limit and reason for any authorized
+task-specific override. If the same defect recurs, investigate the cause and
+assign a different specialist when justified.
 
 ## Team
 

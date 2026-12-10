@@ -41,3 +41,16 @@ use Codemonster\Queue\DatabaseQueue;
 $clock = new FrozenClock(new \DateTimeImmutable('2026-06-09 10:15:00 UTC'));
 $queue = new DatabaseQueue($connection, clock: $clock);
 ```
+
+## SQL reservations
+
+When a job is released or picked up for a newer attempt, settlement calls on
+the previous reservation have no effect. Lease expiry allows another worker
+to claim the job. Job handlers should tolerate repeat execution when a worker
+exceeds the lease or exits before acknowledging the job.
+
+Failing the current reservation moves the job to failed storage in one
+transaction on SQLite or MySQL with InnoDB tables. When the caller already
+has a transaction open on that connection, the move becomes durable when the
+caller commits. Discard handles for reservations acquired in a transaction
+if that transaction rolls back.

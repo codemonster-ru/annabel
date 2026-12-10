@@ -3,6 +3,7 @@
 namespace Codemonster\Queue;
 
 use Codemonster\Database\Contracts\ConnectionInterface;
+use Codemonster\Database\Contracts\QueryBuilderInterface;
 use Codemonster\DateTime\SystemClock;
 use Codemonster\Queue\Contracts\JobInterface;
 use Codemonster\Queue\Contracts\JobOptionsInterface;
@@ -62,20 +63,28 @@ class DatabaseQueue implements WorkableQueueInterface
                 return null;
             }
 
+            $attempts = $row['attempts'] ?? null;
+            if (!is_int($attempts) && !is_string($attempts)) {
+                throw new QueueException('Queued row contains invalid metadata.');
+            }
+
             $now = $this->now();
-            $affected = $this->connection->update(
-                sprintf(
-                    'UPDATE %s SET reserved_at = ?, attempts = attempts + 1 WHERE id = ? AND queue = ? AND available_at <= ? AND (reserved_at IS NULL OR reserved_at <= ?)',
-                    $this->wrapTable($this->table),
-                ),
-                [$now, $row['id'], $queue, $now, $this->expiredAt($now)],
-            );
+            $claimedAttempts = (int) $attempts + 1;
+            $affected = $this->eligibleJobs($queue, $now)
+                ->where('id', $row['id'])
+                ->where('attempts', $attempts)
+                ->update(['reserved_at' => $now, 'attempts' => $claimedAttempts]);
 
             if ($affected !== 1) {
                 continue;
             }
 
-            $reserved = $this->connection->table($this->table)->where('id', $row['id'])->first();
+            $reserved = $this->connection->table($this->table)
+                ->where('id', $row['id'])
+                ->where('queue', $queue)
+                ->where('attempts', $claimedAttempts)
+                ->where('reserved_at', $now)
+                ->first();
 
             return $reserved ? $this->restore($reserved) : null;
         }
@@ -88,15 +97,16 @@ class DatabaseQueue implements WorkableQueueInterface
      */
     protected function candidate(string $queue): ?array
     {
-        $now = $this->now();
+        return $this->eligibleJobs($queue, $this->now())->orderBy('id')->first();
+    }
 
+    private function eligibleJobs(string $queue, int $now): QueryBuilderInterface
+    {
         return $this->connection
             ->table($this->table)
             ->where('queue', $queue)
             ->where('available_at', '<=', $now)
-            ->whereRaw('(reserved_at IS NULL OR reserved_at <= ?)', [$this->expiredAt($now)])
-            ->orderBy('id')
-            ->first();
+            ->whereRaw('(reserved_at IS NULL OR reserved_at <= ?)', [$this->expiredAt($now)]);
     }
 
     /**
@@ -142,12 +152,12 @@ class DatabaseQueue implements WorkableQueueInterface
 
     protected function delete(QueuedJob $job): void
     {
-        $this->connection->table($this->table)->where('id', $job->id())->delete();
+        $this->reservation($job)->delete();
     }
 
     protected function release(QueuedJob $job, int $delay): void
     {
-        $this->connection->table($this->table)->where('id', $job->id())->update([
+        $this->reservation($job)->update([
             'reserved_at' => null,
             'available_at' => $this->now() + max(0, $delay),
         ]);
@@ -155,15 +165,73 @@ class DatabaseQueue implements WorkableQueueInterface
 
     protected function fail(QueuedJob $job, ?\Throwable $exception): void
     {
-        $this->connection->table($this->failedTable)->insert([
-            'connection' => $job->connection(),
-            'queue' => $job->queue(),
-            'payload' => $this->serializer()->serialize($job->job()),
-            'exception' => $exception ? $exception::class . ': ' . $exception->getMessage() : null,
-            'failed_at' => $this->now(),
-        ]);
+        $this->settleAtomically(function () use ($job, $exception): void {
+            $removed = $this->reservation($job)->delete();
+            if ($removed === 0) {
+                return;
+            }
+            if ($removed !== 1) {
+                throw new QueueException('Queue failure settlement must remove exactly one live job.');
+            }
 
-        $this->delete($job);
+            // Connection::update returns the affected row count for a write statement.
+            $inserted = $this->connection->update(
+                sprintf(
+                    'INSERT INTO %s (`connection`, `queue`, `payload`, `exception`, `failed_at`) VALUES (?, ?, ?, ?, ?)',
+                    $this->wrapTable($this->failedTable),
+                ),
+                [
+                    $job->connection(),
+                    $job->queue(),
+                    $this->serializer()->serialize($job->job()),
+                    $exception ? $exception::class . ': ' . $exception->getMessage() : null,
+                    $this->now(),
+                ],
+            );
+
+            if ($inserted !== 1) {
+                throw new QueueException('Queue failure settlement must insert exactly one failed job.');
+            }
+        });
+    }
+
+    private function reservation(QueuedJob $job): QueryBuilderInterface
+    {
+        return $this->connection->table($this->table)
+            ->where('id', $job->id())
+            ->where('queue', $job->queue())
+            ->where('attempts', $job->attempts())
+            ->whereNotNull('reserved_at');
+    }
+
+    private function settleAtomically(\Closure $settle): void
+    {
+        if (!$this->connection->getPdo()->inTransaction()) {
+            $this->connection->transaction($settle);
+
+            return;
+        }
+
+        $this->settleAtSavepoint($settle);
+    }
+
+    private function settleAtSavepoint(\Closure $settle): void
+    {
+        $savepoint = 'annabel_queue_' . bin2hex(random_bytes(8));
+        $this->connection->statement("SAVEPOINT $savepoint");
+
+        try {
+            $settle();
+        } catch (\Throwable $exception) {
+            if ($this->connection->getPdo()->inTransaction()) {
+                $this->connection->statement("ROLLBACK TO SAVEPOINT $savepoint");
+                $this->connection->statement("RELEASE SAVEPOINT $savepoint");
+            }
+
+            throw $exception;
+        }
+
+        $this->connection->statement("RELEASE SAVEPOINT $savepoint");
     }
 
     protected function normalizeQueue(?string $queue): string

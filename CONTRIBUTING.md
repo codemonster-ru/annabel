@@ -34,9 +34,7 @@ local sibling sources and where framework integration belongs.
   For changes that affect a starter application's boot or request flow, run
   `composer test:ecosystem`.
 
-Use a concise English commit subject in the imperative mood and sentence case.
-Omit Conventional Commits prefixes and the final period. For example,
-`Document session timeout settings`.
+Follow the [commit message conventions](./.engineering/workflow.md#commit-messages).
 
 In the pull request, describe the change, the affected packages, and the checks
 you ran. Before preparing a release, run `composer quality` and follow the

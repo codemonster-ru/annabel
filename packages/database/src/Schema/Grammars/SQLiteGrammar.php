@@ -6,28 +6,75 @@ use Codemonster\Database\Schema\Blueprint;
 use Codemonster\Database\Schema\ColumnDefinition;
 use Codemonster\Database\Schema\ForeignKeyDefinition;
 use Codemonster\Database\Schema\Grammar;
+use InvalidArgumentException;
 
+/** @phpstan-import-type IndexDefinition from Blueprint */
 class SQLiteGrammar extends Grammar
 {
     public function compileCreate(Blueprint $blueprint): array
     {
         $columns = [];
+        $constraints = [];
+        $indexes = [];
+        $primary = null;
 
-        foreach ($blueprint->columns as $col) {
-            $columns[] = $this->compileColumn($col);
+        foreach ($blueprint->indexes as $index) {
+            switch ($index['type']) {
+                case 'primary':
+                    if ($primary !== null) {
+                        throw new InvalidArgumentException('SQLite tables can only have one primary key.');
+                    }
+                    $primary = $index['columns'];
+                    break;
+                case 'unique':
+                    $name = $index['name'];
+                    $constraint = $name === null ? '' : 'CONSTRAINT ' . $this->quoteIdentifier($name) . ' ';
+                    $constraints[] = $constraint . 'UNIQUE (' . $this->compileIndexColumns($index['columns']) . ')';
+                    break;
+                case 'index':
+                    $indexes[] = $this->compileCreateIndex($blueprint->table, $index);
+                    break;
+            }
+        }
+
+        $primaryColumns = array_map('strtolower', $primary ?? []);
+        $inlinePrimary = false;
+        foreach ($blueprint->columns as $column) {
+            $name = strtolower($column->name);
+
+            if ($column->type === 'id' || !empty($column->modifiers['autoIncrement'])) {
+                if ($primaryColumns === [$name]) {
+                    $column = (clone $column)->primary();
+                    $inlinePrimary = true;
+                }
+
+                if ($column->type === 'id') {
+                    $column = (clone $column)->autoIncrement();
+                }
+            }
+
+            if (in_array($name, $primaryColumns, true)) {
+                $column = (clone $column)->nullable(false);
+            }
+
+            $columns[] = $this->compileColumn($column);
+        }
+
+        if ($primary !== null && !$inlinePrimary) {
+            $constraints[] = 'PRIMARY KEY (' . $this->compileIndexColumns($primary) . ')';
         }
 
         foreach ($blueprint->foreignKeys as $fk) {
-            $columns[] = $this->compileInlineForeign($blueprint, $fk);
+            $constraints[] = $this->compileInlineForeign($blueprint, $fk);
         }
 
         $sql = sprintf(
             'CREATE TABLE "%s" (%s)',
             $blueprint->table,
-            implode(', ', $columns),
+            implode(', ', [...$columns, ...$constraints]),
         );
 
-        return [$sql];
+        return [$sql, ...$indexes];
     }
 
     public function compileDrop(string $table): array
@@ -111,6 +158,33 @@ class SQLiteGrammar extends Grammar
         return '-- SQLite does not support ADD CONSTRAINT FOREIGN KEY after table creation';
     }
 
+    /** @param IndexDefinition $index */
+    private function compileCreateIndex(string $table, array $index): string
+    {
+        $name = $index['name'] ?? implode('_', [...$index['columns'], 'index']);
+        // SQLite index names are database-wide. Qualify names so tables can reuse a local name.
+        $qualifiedName = strlen($table) . '_' . $table . '_' . $name;
+
+        return sprintf(
+            'CREATE INDEX %s ON %s (%s)',
+            $this->quoteIdentifier($qualifiedName),
+            $this->quoteIdentifier($table),
+            $this->compileIndexColumns($index['columns']),
+        );
+    }
+
+    /** @param list<string> $columns */
+    private function compileIndexColumns(array $columns): string
+    {
+        return implode(', ', array_map($this->quoteIdentifier(...), $columns));
+    }
+
+    private function quoteIdentifier(string $name): string
+    {
+        // Backticks keep unknown column names from being interpreted as string literals.
+        return '`' . str_replace('`', '``', $name) . '`';
+    }
+
     /**
      * IMPORTANT: The name and signature must match Grammar::compileColumn()
      */
@@ -121,7 +195,7 @@ class SQLiteGrammar extends Grammar
         $sql = sprintf('"%s" %s', $col->name, $type);
 
         // NOT NULL / NULL (SQLite allows NULL by default)
-        if (($col->modifiers['nullable'] ?? true) === false) {
+        if (($col->modifiers['nullable'] ?? true) === false || !empty($col->modifiers['primary'])) {
             $sql .= ' NOT NULL';
         }
 

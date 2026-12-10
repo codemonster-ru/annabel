@@ -87,6 +87,11 @@ $table->unique(['team_id', 'slug']);
 $table->primary('id');
 ```
 
+For SQLite, declare primary keys, unique keys, and indexes in `create()`.
+SQLite's schema builder supports renaming tables and columns and adding columns
+with `table()`. Table-level key additions and removals, column drops, and column
+changes require a separate migration strategy.
+
 ## Foreign keys
 
 Define foreign keys to enforce relationships between tables at the database

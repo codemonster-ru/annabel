@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.0.0] - 2026-12-12
+
+- Use Framework 2.0, HTTP Client 2.0, Logging 2.0 and Queue 2.0 in new projects.
+- Apply the SQL reservation migration to existing installations and review the new JSON CSRF and error defaults. Update existing project files selectively.
+
 ## [1.15.2] - 2026-06-12
 
 ### Added

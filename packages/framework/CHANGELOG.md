@@ -4,7 +4,11 @@
 
 All notable changes to **codemonster-ru/annabel** will be documented in this file.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-12
+
+- Breaking: default CSRF validation also applies to protected JSON state-changing routes. Configure any intentional stateless routes explicitly.
+- Breaking: stock JSON 5xx responses use a neutral message except for explicitly approved public exception types.
+- Use the Queue 2.0 SQL reservation migration and review HTTP Client and Logging 2.0 behavior before upgrading.
 
 ### Upgrade notes
 

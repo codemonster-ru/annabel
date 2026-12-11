@@ -11,7 +11,13 @@ export function useExtensionOperation() {
   const id = ref('');
   const unknown = ref(false);
   let timer;
+  let readGeneration = 0;
   let disposed = false;
+
+  function supersedeRead() {
+    clearTimeout(timer);
+    return ++readGeneration;
+  }
 
   function accept(result) {
     if (!validId(result?.id)) return;
@@ -22,34 +28,36 @@ export function useExtensionOperation() {
   }
 
   async function refresh(next = id.value || sessionStorage.getItem(storageKey)) {
-    if (!validId(next) || disposed) return;
+    if (!validId(next) || disposed || (id.value && id.value !== next)) return;
+    const generation = supersedeRead();
     if (!id.value) id.value = next;
-    clearTimeout(timer);
+    const current = () => !disposed && generation === readGeneration && id.value === next;
     try {
       const result = await requestAdmin('/admin/settings/modules/data/operations/' + next, {
         cache: 'no-store', signal: AbortSignal.timeout(6000),
       });
-      if (disposed || (id.value && id.value !== next)) return;
+      if (!current()) return;
       if (result.ok) accept(result.payload);
       else {
         unknown.value = true;
         if (result.status === 401 || result.status === 403) return;
       }
     } catch {
-      if (!disposed) unknown.value = true;
+      if (!current()) return;
+      unknown.value = true;
     }
-    if (!disposed && id.value === next && (unknown.value || activePhases.includes(operation.value?.phase))) {
+    if (current() && (unknown.value || activePhases.includes(operation.value?.phase))) {
       timer = setTimeout(() => refresh(next), 2500);
     }
   }
 
   async function submit(url, body, operationId) {
     if (!validId(operationId)) return { ok: false, message: t('operation.preview_required') };
+    supersedeRead();
     id.value = operationId;
     operation.value = null;
     unknown.value = false;
     sessionStorage.setItem(storageKey, operationId);
-    clearTimeout(timer);
     try {
       const result = await requestAdmin(url, { method: 'POST', body, signal: AbortSignal.timeout(10000) });
       if (!result.ok) {
@@ -59,26 +67,34 @@ export function useExtensionOperation() {
         await refresh(operationId);
         return { ok: false, message: result.payload.message || t('operation.status_unconfirmed') };
       }
-      accept(result.payload);
-      if (activePhases.includes(result.payload.phase)) {
-        timer = setTimeout(() => refresh(operationId), 2500);
+      if (!disposed && id.value === operationId) {
+        supersedeRead();
+        accept(result.payload);
+        if (activePhases.includes(result.payload.phase)) {
+          timer = setTimeout(() => refresh(operationId), 2500);
+        }
       }
 
       return { ok: true, outcome: result.payload };
     } catch {
       await refresh(operationId);
-      return { ok: operation.value !== null, outcome: operation.value, message: t('operation.status_unconfirmed') };
+      const outcome = operation.value?.id === operationId ? operation.value : null;
+      return { ok: outcome !== null, outcome, message: t('operation.status_unconfirmed') };
     }
   }
 
   function resume(serverOperation) {
-    if (serverOperation) accept(serverOperation);
+    if (disposed) return;
+    if (validId(serverOperation?.id)) {
+      supersedeRead();
+      accept(serverOperation);
+    }
     if (!serverOperation || activePhases.includes(operation.value?.phase)) refresh();
   }
 
   onScopeDispose(() => {
     disposed = true;
-    clearTimeout(timer);
+    supersedeRead();
   });
 
   return { operation, unknown, id, submit, refresh, resume };

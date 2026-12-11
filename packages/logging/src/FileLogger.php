@@ -7,6 +7,7 @@ use Codemonster\DateTime\SystemClock;
 use Psr\Clock\ClockInterface;
 use Psr\Log\AbstractLogger;
 use Stringable;
+use Throwable;
 
 class FileLogger extends AbstractLogger
 {
@@ -62,17 +63,21 @@ class FileLogger extends AbstractLogger
 
         foreach ($context as $key => $value) {
             if ($value === null || is_scalar($value) || $value instanceof Stringable) {
-                $replace['{' . $key . '}'] = (string) $value;
+                try {
+                    $replace['{' . $key . '}'] = (string) $value;
+                } catch (Throwable) {
+                    // Leave the placeholder unchanged when a context value cannot be rendered.
+                }
             }
         }
 
         return strtr($message, $replace);
     }
 
-    /** @param array<string, mixed> $context */
+    /** @param array<array-key, mixed> $context */
     protected function formatContext(array $context): string
     {
-        if (isset($context['exception']) && $context['exception'] instanceof \Throwable) {
+        if (isset($context['exception']) && $context['exception'] instanceof Throwable) {
             $e = $context['exception'];
             $context['exception'] = [
                 'class' => $e::class,
@@ -82,8 +87,26 @@ class FileLogger extends AbstractLogger
             ];
         }
 
-        $json = json_encode($context, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $isList = array_is_list($context);
+        $fields = [];
+        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
+        foreach ($context as $key => $value) {
+            try {
+                $encoded = json_encode($value, $flags);
+                $fields[] = $isList ? $encoded : json_encode((string) $key, $flags) . ':' . $encoded;
+            } catch (Throwable) {
+                if ($isList) {
+                    $fields[] = 'null';
+                }
+            }
+        }
 
-        return $json === false || $json === '[]' ? '' : $json;
+        if ($fields === []) {
+            return '';
+        }
+
+        $json = implode(',', $fields);
+
+        return $isList ? '[' . $json . ']' : '{' . $json . '}';
     }
 }

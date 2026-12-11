@@ -23,3 +23,8 @@ $bridge = new SsrBridge([
 
 $html = $bridge->render('Home', ['name' => 'Ada']);
 ```
+
+In the default local transport, the bridge runs the CLI from the installed
+`@codemonster-ru/ssr-service` npm package at
+`node_modules/@codemonster-ru/ssr-service/dist/bin/cli.js`. Set `script` to
+override this path when using a custom renderer.

@@ -73,6 +73,9 @@ db()->table('posts')
 
 Use `leftJoin()`, `rightJoin()`, and `crossJoin()` when needed.
 
+On SQLite, pass a PHP integer to `having()` or `orHaving()` for a numeric
+aggregate threshold. A numeric string is still passed as text.
+
 ## Insert
 
 Insert one or more rows using associative column data.

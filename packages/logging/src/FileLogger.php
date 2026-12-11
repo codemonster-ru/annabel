@@ -74,7 +74,7 @@ class FileLogger extends AbstractLogger
         return strtr($message, $replace);
     }
 
-    /** @param array<string, mixed> $context */
+    /** @param array<array-key, mixed> $context */
     protected function formatContext(array $context): string
     {
         if (isset($context['exception']) && $context['exception'] instanceof Throwable) {
@@ -87,16 +87,26 @@ class FileLogger extends AbstractLogger
             ];
         }
 
+        $isList = array_is_list($context);
         $fields = [];
         $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
         foreach ($context as $key => $value) {
             try {
-                $fields[] = json_encode($key, $flags) . ':' . json_encode($value, $flags);
+                $encoded = json_encode($value, $flags);
+                $fields[] = $isList ? $encoded : json_encode((string) $key, $flags) . ':' . $encoded;
             } catch (Throwable) {
-                // Keep the remaining context even if a field cannot be encoded.
+                if ($isList) {
+                    $fields[] = 'null';
+                }
             }
         }
 
-        return $fields === [] ? '' : '{' . implode(',', $fields) . '}';
+        if ($fields === []) {
+            return '';
+        }
+
+        $json = implode(',', $fields);
+
+        return $isList ? '[' . $json . ']' : '{' . $json . '}';
     }
 }

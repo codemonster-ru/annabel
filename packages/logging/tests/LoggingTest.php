@@ -147,4 +147,28 @@ class LoggingTest extends TestCase
             unlink($path);
         }
     }
+
+    public function test_protected_context_formatter_preserves_lists_and_numeric_object_keys(): void
+    {
+        $logger = new class ('unused.log') extends FileLogger
+        {
+            /** @param array<array-key, mixed> $context */
+            public function formattedContext(array $context): string
+            {
+                return $this->formatContext($context);
+            }
+        };
+        $broken = new class implements JsonSerializable
+        {
+            public function jsonSerialize(): mixed
+            {
+                throw new RuntimeException('Unexpected serialization details');
+            }
+        };
+
+        self::assertSame('[1,2]', $logger->formattedContext([1, 2]));
+        self::assertSame('{"2":3,"healthy":42}', $logger->formattedContext([2 => 3, 'healthy' => 42]));
+        self::assertSame('[1,null,2]', $logger->formattedContext([1, $broken, 2]));
+        self::assertSame('', $logger->formattedContext([]));
+    }
 }

@@ -223,3 +223,95 @@ test('a persisted ID is restored when session storage is available', async (t) =
   assert.equal(status.operation.value.phase, 'completed');
   assert.equal(stored.get('annabel.lifecycle.operation'), operationId);
 });
+
+test('a late successful POST cannot replace a newer read or discard an outstanding read', async (t) => {
+  const { status, requests } = setup(t);
+  const post = status.submit('/admin/operation/submit', new FormData(), operationId);
+  const completed = status.refresh(operationId);
+  requests[1].resolve(json({ id: operationId, phase: 'completed', revision: 3 }));
+  await completed;
+  const outstanding = status.refresh(operationId);
+
+  requests[0].resolve(json({ id: operationId, phase: 'applying', revision: 2 }));
+  const result = await post;
+  assert.equal(result.ok, true);
+  assert.equal(result.outcome.revision, 3);
+  assert.equal(status.operation.value.phase, 'completed');
+
+  requests[2].resolve(json({ id: operationId, phase: 'completed', revision: 4 }));
+  await outstanding;
+  assert.equal(status.operation.value.revision, 4);
+  t.mock.timers.tick(2500);
+  assert.equal(requests.length, 3);
+});
+
+test('a stale same-ID resume cannot replace completed status or restart polling', async (t) => {
+  const { status, requests } = setup(t);
+  const fresh = status.refresh(operationId);
+  requests[0].resolve(json({ id: operationId, phase: 'completed', revision: 3 }));
+  await fresh;
+
+  status.resume({ id: operationId, phase: 'applying', revision: 2 });
+  assert.equal(status.operation.value.revision, 3);
+  assert.equal(status.operation.value.phase, 'completed');
+
+  t.mock.timers.tick(2500);
+  assert.equal(requests.length, 1);
+});
+
+test('rejected resume snapshots preserve active polling and the accepted operation revision', async (t) => {
+  const { status, requests } = setup(t);
+  const fresh = status.refresh(operationId);
+  requests[0].resolve(json({ id: operationId, phase: 'applying', revision: 3 }));
+  await fresh;
+  t.mock.timers.tick(500);
+
+  status.resume({ id: operationId, phase: 'prepared', revision: 2 });
+  status.resume({ id: operationId, phase: 'prepared' });
+  assert.equal(status.operation.value.revision, 3);
+  assert.equal(status.operation.value.phase, 'applying');
+  assert.equal(requests.length, 1);
+  t.mock.timers.tick(2000);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].path, operationPath + operationId);
+});
+
+test('late POST failures preserve a confirmed terminal status without another GET', async (t) => {
+  for (const kind of ['network failure', 'HTTP failure']) {
+    await t.test(kind, async (t) => {
+      const { status, requests } = setup(t);
+      const post = status.submit('/admin/operation/submit', new FormData(), operationId);
+      const read = status.refresh(operationId);
+      requests[1].resolve(json({ id: operationId, phase: 'completed', revision: 3 }));
+      await read;
+
+      if (kind === 'network failure') requests[0].reject(new Error('POST response lost'));
+      else requests[0].resolve(json({}, 503));
+      await new Promise(setImmediate);
+      if (requests[2]) requests[2].resolve(json({}, 503));
+      const result = await post;
+
+      assert.equal(result.ok, kind === 'network failure');
+      assert.equal(status.operation.value.revision, 3);
+      assert.equal(status.unknown.value, false);
+      t.mock.timers.tick(2500);
+      assert.equal(requests.length, 2);
+    });
+  }
+});
+
+test('a late conflict keeps the existing preview-required result without recovering', async (t) => {
+  const { status, requests } = setup(t);
+  const post = status.submit('/admin/operation/submit', new FormData(), operationId);
+  const read = status.refresh(operationId);
+  requests[1].resolve(json({ id: operationId, phase: 'completed', revision: 3 }));
+  await read;
+  requests[0].resolve(json({}, 409));
+
+  const result = await post;
+  assert.equal(result.ok, false);
+  assert.equal(result.stale, true);
+  assert.equal(status.operation.value.revision, 3);
+  assert.equal(status.unknown.value, false);
+  assert.equal(requests.length, 2);
+});

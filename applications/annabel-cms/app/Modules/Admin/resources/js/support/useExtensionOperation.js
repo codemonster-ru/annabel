@@ -4,6 +4,7 @@ import { requestAdmin } from './adminApi.js';
 
 const storageKey = 'annabel.lifecycle.operation';
 const activePhases = ['prepared', 'applying', 'verified'];
+const terminalPhases = ['completed', 'aborted'];
 const validId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
 
 function storedOperationId() {
@@ -35,12 +36,17 @@ export function useExtensionOperation() {
     return ++readGeneration;
   }
 
-  function accept(result) {
-    if (!validId(result?.id)) return;
+  function accept(result, replaceRead = false) {
+    if (!validId(result?.id)) return false;
+    const previous = operation.value;
+    if (previous?.id === result.id && Number.isSafeInteger(previous.revision)
+      && (!Number.isSafeInteger(result.revision) || result.revision < previous.revision)) return false;
+    if (replaceRead) supersedeRead();
     id.value = result.id;
     operation.value = result;
     unknown.value = false;
     rememberOperation(result.id);
+    return true;
   }
 
   async function refresh(next) {
@@ -76,26 +82,34 @@ export function useExtensionOperation() {
     operation.value = null;
     unknown.value = false;
     rememberOperation(operationId);
+    const recover = () => {
+      const current = operation.value;
+      if (current?.id === operationId && !unknown.value && terminalPhases.includes(current.phase)) return;
+      return refresh(operationId);
+    };
     try {
       const result = await requestAdmin(url, { method: 'POST', body, signal: AbortSignal.timeout(10000) });
       if (!result.ok) {
         if (result.status === 409) {
           return { ok: false, stale: true, message: t('operation.preview_required') };
         }
-        await refresh(operationId);
+        await recover();
         return { ok: false, message: result.payload.message || t('operation.status_unconfirmed') };
       }
+      let outcome = result.payload;
       if (!disposed && id.value === operationId) {
-        supersedeRead();
-        accept(result.payload);
-        if (activePhases.includes(result.payload.phase)) {
-          timer = setTimeout(() => refresh(operationId), 2500);
+        if (accept(outcome, true)) {
+          if (activePhases.includes(outcome.phase)) {
+            timer = setTimeout(() => refresh(operationId), 2500);
+          }
+        } else if (operation.value?.id === operationId) {
+          outcome = operation.value;
         }
       }
 
-      return { ok: true, outcome: result.payload };
+      return { ok: true, outcome };
     } catch {
-      await refresh(operationId);
+      await recover();
       const outcome = operation.value?.id === operationId ? operation.value : null;
       return { ok: outcome !== null, outcome, message: t('operation.status_unconfirmed') };
     }
@@ -103,10 +117,7 @@ export function useExtensionOperation() {
 
   function resume(serverOperation) {
     if (disposed) return;
-    if (validId(serverOperation?.id)) {
-      supersedeRead();
-      accept(serverOperation);
-    }
+    if (validId(serverOperation?.id) && !accept(serverOperation, true)) return;
     if (!serverOperation || activePhases.includes(operation.value?.phase)) refresh();
   }
 

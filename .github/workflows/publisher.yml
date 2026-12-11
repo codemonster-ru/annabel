@@ -1,0 +1,120 @@
+name: Package Publisher
+
+on:
+    workflow_dispatch:
+        inputs:
+            mode:
+                description: Publication mode
+                type: choice
+                options: [branch, stable]
+                required: true
+            source:
+                description: Qualified canonical main commit (full SHA)
+                type: string
+                required: true
+            packages:
+                description: Comma-separated package IDs for branch publication
+                type: string
+                required: false
+            tag:
+                description: Existing canonical package tag for stable publication
+                type: string
+                required: false
+
+permissions:
+    contents: read
+    actions: read
+
+concurrency:
+    group: annabel-package-publication
+    cancel-in-progress: false
+
+defaults:
+    run:
+        shell: bash
+
+env:
+    GIT_TERMINAL_PROMPT: '0'
+    PUBLISH_MODE: ${{ inputs.mode }}
+    PUBLISH_SOURCE: ${{ inputs.source }}
+    PUBLISH_PACKAGES: ${{ inputs.packages }}
+    PUBLISH_TAG: ${{ inputs.tag }}
+    ANNABEL_PUBLISH_ENABLED: ${{ vars.ANNABEL_PUBLISH_ENABLED }}
+
+jobs:
+    plan:
+        if: >-
+            ${{ github.repository == 'codemonster-ru/annabel'
+                && github.event_name == 'workflow_dispatch'
+                && github.ref == 'refs/heads/main'
+                && github.ref_protected
+                && github.actor_id == '33142935'
+                && github.run_attempt == '1'
+                && vars.ANNABEL_PUBLISH_ENABLED == 'true' }}
+        runs-on: ubuntu-latest
+        outputs:
+            plan: ${{ steps.plan.outputs.plan }}
+            sha256: ${{ steps.plan.outputs.sha256 }}
+        steps:
+            - &publisher-checkout
+              uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+              with:
+                  ref: ${{ github.sha }}
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Prepare read-only publication plan
+              id: plan
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  plan="$RUNNER_TEMP/package-publication.json"
+                  python3 .github/scripts/package_publisher.py plan "$plan"
+                  checksum="$(sha256sum "$plan")"
+                  sha256="${checksum%% *}"
+                  encoded="$(base64 --wrap=0 "$plan")"
+                  {
+                      printf 'plan=%s\n' "$encoded"
+                      printf 'sha256=%s\n' "$sha256"
+                  } >> "$GITHUB_OUTPUT"
+                  {
+                      printf '### Publication plan awaiting owner approval\n\n'
+                      printf 'Run `%s`, attempt `%s`, workflow SHA `%s`.\n\n' \
+                          "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKFLOW_SHA"
+                      printf 'Plan SHA-256 `%s`.\n\n' "$sha256"
+                      printf '```json\n'
+                      cat "$plan"
+                      printf '\n```\n'
+                  } >> "$GITHUB_STEP_SUMMARY"
+
+    branch:
+        name: Publish selected branches
+        if: ${{ inputs.mode == 'branch' && vars.ANNABEL_PUBLISH_ENABLED == 'true' }}
+        needs: plan
+        runs-on: ubuntu-latest
+        environment: annabel-publisher
+        permissions:
+            contents: read
+            actions: read
+        steps: &publisher-steps
+            - *publisher-checkout
+            - name: Restore approved plan
+              env:
+                  PLAN_BASE64: ${{ needs.plan.outputs.plan }}
+              run: printf '%s' "$PLAN_BASE64" | base64 --decode > "$RUNNER_TEMP/package-publication.json"
+            - name: Revalidate and publish approved plan
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  ANNABEL_PUBLISH_TOKEN: ${{ secrets.ANNABEL_PUBLISH_TOKEN }}
+                  PUBLISH_PLAN_SHA: ${{ needs.plan.outputs.sha256 }}
+              run: python3 .github/scripts/package_publisher.py publish "$RUNNER_TEMP/package-publication.json"
+
+    stable:
+        name: Publish stable release
+        if: ${{ inputs.mode == 'stable' && vars.ANNABEL_PUBLISH_ENABLED == 'true' }}
+        needs: plan
+        runs-on: ubuntu-latest
+        environment: annabel-publisher
+        permissions:
+            contents: write
+            actions: read
+        steps: *publisher-steps

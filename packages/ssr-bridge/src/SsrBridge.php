@@ -40,7 +40,7 @@ class SsrBridge
             'mode' => 'production', // SSR runtime mode: development | production
             'script' => 'node_modules/@codemonster-ru/ssr-service/dist/bin/cli.js',
             'cwd' => getcwd(),
-            'url' => 'http://localhost:3000',
+            'url' => '',
             'client_path' => '',
             'server_entry' => '',
             'manifest_path' => '',
@@ -101,8 +101,15 @@ class SsrBridge
 
     protected function renderHttp(string $payload): string
     {
-        if (!$this->config['url']) {
+        $url = $this->config['url'];
+        if ($url === '') {
             throw new RuntimeException('SSR URL is not configured.');
+        }
+
+        $parts = parse_url($url);
+        $scheme = strtolower($parts['scheme'] ?? '');
+        if (!in_array($scheme, ['http', 'https'], true) || empty($parts['host'])) {
+            throw new RuntimeException('SSR URL must identify an HTTP or HTTPS renderer.');
         }
 
         $opts = [
@@ -111,17 +118,41 @@ class SsrBridge
                 'header' => "Content-Type: application/json\r\n",
                 'content' => $payload,
                 'timeout' => 10,
+                'follow_location' => 0,
             ],
         ];
 
         $context = stream_context_create($opts);
-        $result = file_get_contents($this->config['url'] . '/render', false, $context);
+        $stream = @fopen($url . '/render', 'r', false, $context);
 
-        if ($result === false) {
+        if ($stream === false) {
             throw new RuntimeException('Remote SSR request failed.');
         }
 
-        return $result;
+        try {
+            $headers = stream_get_meta_data($stream)['wrapper_data'] ?? [];
+            $status = null;
+            if (is_array($headers)) {
+                foreach ($headers as $line) {
+                    if (is_string($line) && preg_match('/^HTTP\/\S+ ([1-5]\d{2})(?:\s|$)/', $line, $matches)) {
+                        $status = (int) $matches[1];
+                    }
+                }
+            }
+
+            if ($status === null || $status < 200 || $status >= 300) {
+                throw new RuntimeException('Remote SSR request failed.');
+            }
+
+            $result = stream_get_contents($stream);
+            if ($result === false) {
+                throw new RuntimeException('Remote SSR request failed.');
+            }
+
+            return $result;
+        } finally {
+            fclose($stream);
+        }
     }
 
     protected function renderLocal(string $payload): string

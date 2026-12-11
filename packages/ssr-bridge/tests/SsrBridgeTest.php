@@ -50,4 +50,89 @@ final class SsrBridgeTest extends TestCase
             $this->assertSame('Unknown SSR mode: foo', $e->getMessage());
         }
     }
+
+    #[Test]
+    #[DataProvider('invalidHttpUrls')]
+    public function httpRequiresAnExplicitHttpRenderer(?string $url, string $expected): void
+    {
+        $config = ['transport' => 'http'];
+        if ($url !== null) {
+            $config['url'] = $url;
+        }
+        $bridge = new SsrBridge($config);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage($expected);
+        $bridge->render('Home');
+    }
+
+    /** @return array<string, array{string|null, string}> */
+    public static function invalidHttpUrls(): array
+    {
+        return [
+            'no renderer' => [null, 'SSR URL is not configured.'],
+            'wrong scheme' => ['file:///tmp/unused', 'SSR URL must identify an HTTP or HTTPS renderer.'],
+            'missing host' => ['/render', 'SSR URL must identify an HTTP or HTTPS renderer.'],
+        ];
+    }
+
+    #[Test]
+    public function httpAcceptsAConfiguredRendererAndRejectsRedirects(): void
+    {
+        $listener = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($listener);
+        $address = stream_socket_get_name($listener, false);
+        fclose($listener);
+        self::assertIsString($address);
+        $marker = tempnam(sys_get_temp_dir(), 'annabel-ssr-redirect-');
+        self::assertIsString($marker);
+        $output = tmpfile();
+        self::assertIsResource($output);
+        $process = proc_open(
+            [PHP_BINARY, '-S', $address, __DIR__ . '/fixtures/http-renderer.php'],
+            [1 => $output, 2 => $output],
+            $pipes,
+            env_vars: ['SSR_TEST_REDIRECT_MARKER' => $marker],
+        );
+
+        try {
+            self::assertIsResource($process);
+            $started = false;
+            $deadline = hrtime(true) + 3_000_000_000;
+            do {
+                $connection = @stream_socket_client('tcp://' . $address, timeout: 0.1);
+                if ($connection !== false) {
+                    fclose($connection);
+                    $started = true;
+                    break;
+                }
+                usleep(10_000);
+            } while (hrtime(true) < $deadline);
+            self::assertTrue($started, 'The isolated HTTP renderer did not start.');
+
+            $baseUrl = 'http://' . $address;
+            $bridge = new SsrBridge(['transport' => 'http', 'url' => $baseUrl]);
+            self::assertSame('<p>Home: Ada</p>', $bridge->render('Home', ['name' => 'Ada']));
+
+            foreach (['/redirect', '/status', '/missing'] as $path) {
+                try {
+                    (new SsrBridge(['transport' => 'http', 'url' => $baseUrl . $path]))->render('Home');
+                } catch (RuntimeException $error) {
+                    self::assertSame('Remote SSR request failed.', $error->getMessage());
+
+                    continue;
+                }
+
+                self::fail('A non-success renderer response was accepted.');
+            }
+            self::assertSame('', file_get_contents($marker));
+        } finally {
+            if (is_resource($process)) {
+                proc_terminate($process);
+                proc_close($process);
+            }
+            fclose($output);
+            unlink($marker);
+        }
+    }
 }

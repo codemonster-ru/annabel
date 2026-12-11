@@ -126,7 +126,7 @@ until exercised. Existing Annabel product acceptance is reported separately.
 [security]: ../SECURITY.md
 [architecture]: ARCHITECTURE.md
 [release]: RELEASE.md
-[split]: ../.github/workflows/split.yml
+[split]: https://github.com/codemonster-ru/annabel/blob/cfbda4d9e4245aca9f50d30d3ffa7046e0d371cb/.github/workflows/split.yml
 [tests-workflow]: ../.github/workflows/tests.yml
 [subjects]: ../.github/workflows/commit-subjects.yml
 [mirrors]: ../.github/scripts/package-mirrors.tsv

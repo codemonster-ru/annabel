@@ -6,8 +6,7 @@ from __future__ import annotations
 
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
-import json
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
@@ -47,6 +46,7 @@ class Target:
     url: str
     ref: str
     candidate: str
+    tree: str = ""
 
     def message(self, expected, actual, reason):
         return (
@@ -69,8 +69,19 @@ def git(*args, env=None):
         encoding="utf-8",
         errors="replace",
         capture_output=True,
-        env=env,
+        env=git_environment() if env is None else env,
     )
+
+
+def git_environment():
+    env = os.environ.copy()
+    for key in list(env):
+        if key.startswith("GIT_TRACE") or key in {
+            "ANNABEL_PUBLISH_TOKEN", "MONOREPO_SPLIT_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GIT_CURL_VERBOSE"
+        }:
+            env.pop(key)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
 
 
 def remote_sha(target):
@@ -123,8 +134,7 @@ def prepare(targets):
 
 
 def push_environment(token):
-    env = os.environ.copy()
-    env["GIT_TERMINAL_PROMPT"] = "0"
+    env = git_environment()
     if token:
         index = int(env.get("GIT_CONFIG_COUNT", "0"))
         authorization = b64encode(f"x-access-token:{token}".encode()).decode()
@@ -172,6 +182,35 @@ def publish_ref(update, hooks, token):
     print(target.message(expected, actual, "published"))
 
 
+def mirror_url(repository):
+    return f"https://github.com/{repository}.git"
+
+
+def load_mirrors():
+    mirrors = []
+    package_names = set()
+    repositories = set()
+    for line in MIRRORS.read_text().splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3:
+            raise SplitFailure("invalid row in the package mirror inventory")
+        package, path, repository = parts
+        if (
+            not re.fullmatch(r"[a-z0-9][a-z0-9-]*", package)
+            or not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]*/)+[a-z0-9][a-z0-9-]*", path)
+            or not re.fullmatch(r"codemonster-ru/[a-z0-9][a-z0-9-]*", repository)
+            or package in package_names
+            or repository in repositories
+        ):
+            raise SplitFailure("invalid or duplicate package mirror inventory entry")
+        mirrors.append((package, path, repository))
+        package_names.add(package)
+        repositories.add(repository)
+    if not mirrors:
+        raise SplitFailure("package mirror inventory is empty")
+    return mirrors
+
+
 def split_target(mirror, revision, ref):
     package, path, repository = mirror
     completed = git("subtree", "split", "--quiet", f"--prefix={path}", revision)
@@ -182,54 +221,42 @@ def split_target(mirror, revision, ref):
             f"actual=unavailable candidate=unavailable reason=subtree split failed: "
             f"{completed.stderr.strip()} next={NEXT_ACTION}"
         )
-    return Target(package, repository, f"https://github.com/{repository}.git", ref, candidate)
-
-
-def plan_from_workflow(output):
-    mirrors = [line.split("\t") for line in MIRRORS.read_text().splitlines()]
-    revision = os.environ["GITHUB_SHA"]
-    ref = "refs/heads/main"
-    release = {}
-    if os.environ["GITHUB_REF_TYPE"] == "tag":
-        package, sep, version = os.environ["GITHUB_REF_NAME"].partition("/")
-        mirrors = [mirror for mirror in mirrors if mirror[0] == package]
-        if not sep or len(mirrors) != 1 or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", version):
-            raise SplitFailure("package release tag does not match the mirror inventory or release version format")
-        _, path, repository = mirrors[0]
-        ref = f"refs/tags/{version}"
-        release = {"version_tag": version, "package_path": path, "repository": repository}
-
-    with ThreadPoolExecutor(max_workers=6) as worker:
-        targets = list(worker.map(lambda mirror: split_target(mirror, revision, ref), mirrors))
-    planned = prepare(targets)
-    output.write_text(json.dumps([asdict(update) for update in planned], indent=2) + "\n")
-    for update in planned:
-        candidate = update.target.candidate
-        reason = "create" if update.expected is None else "unchanged" if update.expected == candidate else "fast-forward"
-        print(update.target.message(update.expected, update.expected, reason))
-    if release:
-        with open(os.environ["GITHUB_OUTPUT"], "a") as exported:
-            for field, value in release.items():
-                exported.write(f"{field}={value}\n")
-
-
-def publish_from_workflow(path):
-    entries = json.loads(path.read_text())
-    planned = [PlannedUpdate(Target(**entry["target"]), entry["expected"]) for entry in entries]
-    token = os.environ.get("MONOREPO_SPLIT_TOKEN")
-    if not token and any(
-        update.expected != update.target.candidate or update.target.ref.startswith("refs/tags/")
-        for update in planned
+    source = git("rev-parse", "--verify", f"{revision}:{path}")
+    tree = git("rev-parse", "--verify", f"{candidate}^{{tree}}")
+    if (
+        source.returncode
+        or tree.returncode
+        or not SHA.fullmatch(tree.stdout.strip())
+        or source.stdout != tree.stdout
     ):
-        raise SplitFailure("MONOREPO_SPLIT_TOKEN is required for mirror updates or package releases")
-    publish(planned, token)
+        raise SplitFailure(f"package={package} split tree differs from the canonical package tree")
+    return Target(package, repository, mirror_url(repository), ref, candidate, tree.stdout.strip())
+
+
+def split_targets(mirrors, revision, ref):
+    with ThreadPoolExecutor(max_workers=6) as worker:
+        return list(worker.map(lambda mirror: split_target(mirror, revision, ref), mirrors))
+
+
+def qualify(revision):
+    head = git("rev-parse", "--verify", "HEAD")
+    if not SHA.fullmatch(revision) or head.returncode or head.stdout.strip() != revision:
+        raise SplitFailure("qualification requires the exact GitHub checkout SHA")
+    planned = prepare(split_targets(load_mirrors(), revision, "refs/heads/main"))
+    for update in planned:
+        if update.expected is None:
+            reason = "mirror not yet initialized"
+        elif update.expected == update.target.candidate:
+            reason = "mirror at qualified split"
+        else:
+            reason = "mirror is a verified ancestor of qualified split"
+        print(update.target.message(update.expected, update.expected, reason))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in {"plan", "publish"}:
-        sys.exit("usage: split_packages.py {plan|publish} plan.json")
+    if sys.argv[1:] != ["qualify"]:
+        sys.exit("usage: split_packages.py qualify")
     try:
-        operation = plan_from_workflow if sys.argv[1] == "plan" else publish_from_workflow
-        operation(Path(sys.argv[2]))
+        qualify(os.environ.get("GITHUB_SHA", ""))
     except (SplitFailure, OSError) as failure:
         sys.exit(str(failure))

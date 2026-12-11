@@ -1,0 +1,45 @@
+name: Split Packages
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+        paths:
+            - '.github/workflows/split-ci.yml'
+            - '.github/workflows/split.yml' # Detect reintroduction of the retired workflow.
+            - '.github/workflows/publisher.yml'
+            - '.github/scripts/*split_packages.py'
+            - '.github/scripts/*package_publisher.py'
+            - '.github/scripts/package-mirrors.tsv'
+            - 'tools/release-packaging-check.php'
+
+permissions:
+    contents: read
+
+env:
+    GIT_TERMINAL_PROMPT: '0'
+
+jobs:
+    qualify:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+              with:
+                  persist-credentials: false
+            - name: Test split and publication
+              run: |
+                  python3 .github/scripts/test_split_packages.py
+                  python3 .github/scripts/test_package_publisher.py
+            - name: Check release packaging
+              run: php tools/release-packaging-check.php
+
+    split:
+        needs: qualify
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - name: Qualify mirror subtrees
+              run: python3 .github/scripts/split_packages.py qualify

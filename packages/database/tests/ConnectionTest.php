@@ -6,7 +6,9 @@ namespace Codemonster\Database\Tests;
 
 use Codemonster\Database\Connection;
 use Codemonster\Database\Exceptions\QueryException;
+use Codemonster\Database\Schema\Blueprint;
 use Codemonster\Database\Schema\Grammars\SQLiteGrammar;
+use PDO;
 
 class ConnectionTest extends TestCase
 {
@@ -192,6 +194,62 @@ class ConnectionTest extends TestCase
         $prop = $ref->getProperty('grammar');
 
         $this->assertInstanceOf(SQLiteGrammar::class, $prop->getValue($schema));
+    }
+
+    public function test_sqlite_connection_enforces_foreign_keys_and_cascades(): void
+    {
+        $connection = new Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+        self::assertSame(['foreign_keys' => 1], $connection->selectOne('PRAGMA foreign_keys'));
+
+        $schema = $connection->schema();
+        $schema->create('parents', static function (Blueprint $table): void {
+            $table->id();
+        });
+        $schema->create('children', static function (Blueprint $table): void {
+            $table->id();
+            $table->integer('parent_id');
+            $table->foreign('parent_id')->references('id')->on('parents')->cascadeOnDelete()->cascadeOnUpdate();
+        });
+
+        $connection->statement('INSERT INTO parents DEFAULT VALUES');
+        $connection->statement('INSERT INTO children (parent_id) VALUES (1)');
+        try {
+            $connection->statement('INSERT INTO children (parent_id) VALUES (99)');
+            self::fail('SQLite unexpectedly accepted an orphan row.');
+        } catch (QueryException $exception) {
+            self::assertStringContainsString('FOREIGN KEY constraint failed', $exception->getMessage());
+        }
+
+        $connection->update('UPDATE parents SET id = 2 WHERE id = 1');
+        self::assertSame([['parent_id' => 2]], $connection->select('SELECT parent_id FROM children'));
+        $connection->delete('DELETE FROM parents WHERE id = 2');
+        self::assertSame([], $connection->select('SELECT parent_id FROM children'));
+    }
+
+    public function test_reopening_legacy_sqlite_file_enforces_new_writes_and_preserves_orphans(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'annabel-sqlite-');
+        self::assertIsString($path);
+
+        try {
+            $legacy = new PDO('sqlite:' . $path);
+            $legacy->exec('PRAGMA foreign_keys = OFF');
+            $legacy->exec('CREATE TABLE parents (id INTEGER PRIMARY KEY)');
+            $legacy->exec('CREATE TABLE children (parent_id INTEGER REFERENCES parents (id))');
+            $legacy->exec('INSERT INTO children VALUES (99)');
+            unset($legacy);
+
+            $connection = new Connection(['driver' => 'sqlite', 'database' => $path]);
+            self::assertSame(['foreign_keys' => 1], $connection->selectOne('PRAGMA foreign_keys'));
+            self::assertSame([['parent_id' => 99]], $connection->select('SELECT parent_id FROM children'));
+            self::assertCount(1, $connection->select('PRAGMA foreign_key_check'));
+
+            $this->expectException(QueryException::class);
+            $this->expectExceptionMessage('FOREIGN KEY constraint failed');
+            $connection->statement('INSERT INTO children VALUES (100)');
+        } finally {
+            unlink($path);
+        }
     }
 
     private function makeConnectionWithPdo(object $pdo): Connection

@@ -40,6 +40,10 @@ Configure queues in `config/queue.php`:
 
 Database and Redis connections support `retry_after` and `max_attempts`.
 
+SQL workers that use reservation tokens require the additive migration on each
+live jobs table. Follow the [SQL queue upgrade procedure](../../queue/getting-started.md#upgrade-sql-queues)
+before switching workers.
+
 ## Worker
 
 Start a worker to consume jobs from the configured queue connection.

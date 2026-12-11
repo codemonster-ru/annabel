@@ -20,6 +20,7 @@ class QueueServiceProvider extends ServiceProvider
         $this->publishes([
             __DIR__ . '/../../database/migrations/2026_06_09_000001_create_jobs_table.php' => $this->app()->getBasePath() . '/database/migrations/2026_06_09_000001_create_jobs_table.php',
             __DIR__ . '/../../database/migrations/2026_06_09_000002_create_failed_jobs_table.php' => $this->app()->getBasePath() . '/database/migrations/2026_06_09_000002_create_failed_jobs_table.php',
+            __DIR__ . '/../../database/migrations/2026_12_11_000001_add_reservation_token_to_jobs_table.php' => $this->app()->getBasePath() . '/database/migrations/2026_12_11_000001_add_reservation_token_to_jobs_table.php',
         ], ['migrations', 'queue-migrations']);
 
         $this->app()->singleton(QueueManager::class, fn (Container $app): QueueManager => new QueueManager(

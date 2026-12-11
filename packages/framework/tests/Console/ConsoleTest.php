@@ -436,7 +436,7 @@ class ConsoleTest extends TestCase
             'driver' => 'sqlite',
             'database' => ':memory:',
         ]);
-        $connection->statement('CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, queue TEXT NOT NULL, payload TEXT NOT NULL, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, reserved_at INTEGER NULL, available_at INTEGER NOT NULL, created_at INTEGER NOT NULL)');
+        $connection->statement('CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, queue TEXT NOT NULL, payload TEXT NOT NULL, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, reserved_at INTEGER NULL, reservation_token VARCHAR(32) NULL, available_at INTEGER NOT NULL, created_at INTEGER NOT NULL)');
         $connection->statement('CREATE TABLE failed_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, connection TEXT NOT NULL, queue TEXT NOT NULL, payload TEXT NOT NULL, exception TEXT NULL, failed_at INTEGER NOT NULL)');
         $payload = (new JobSerializer())->serialize(new TestFailedCliJob());
         $now = new \DateTimeImmutable('2026-07-31 12:30:00 UTC');

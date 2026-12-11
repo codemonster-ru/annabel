@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.0.0] - 2026-12-12
 
 - Breaking for 2.0: FileLogger renders context objects by class without invoking
   object conversion callbacks, and interpolates scalar and null context only.

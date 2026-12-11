@@ -96,6 +96,38 @@ class SecurityServiceProviderTest extends TestCase
         $this->assertSame(200, $kernel->handle($request)->getStatusCode());
     }
 
+    public function test_csrf_configuration_reads_boolean_values_from_the_environment(): void
+    {
+        Application::resetInstance();
+        Config::reset();
+
+        $app = new Application(__DIR__ . '/../../');
+        $kernel = $app->getKernel();
+        $kernel->getRouter()->post('/submit', fn () => 'ok');
+        $request = new Request('POST', '/submit', headers: ['Accept' => 'application/json']);
+
+        $key = 'SECURITY_CSRF_VERIFY_JSON';
+        $environment = $_ENV;
+        $server = $_SERVER;
+        $original = getenv($key);
+        unset($_ENV[$key], $_SERVER[$key]);
+
+        try {
+            foreach (['false' => 200, 'true' => 419, 'invalid' => 419] as $setting => $status) {
+                putenv($key . '=' . $setting);
+                $config = require __DIR__ . '/../../config/security.php';
+                $this->assertIsArray($config);
+                config(['security.csrf' => $config['csrf']]);
+
+                $this->assertSame($status, $kernel->handle($request)->getStatusCode(), $setting);
+            }
+        } finally {
+            putenv($original === false ? $key : $key . '=' . $original);
+            $_ENV = $environment;
+            $_SERVER = $server;
+        }
+    }
+
     public function test_security_config_is_publishable(): void
     {
         Application::resetInstance();

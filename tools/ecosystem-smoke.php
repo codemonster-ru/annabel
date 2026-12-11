@@ -226,6 +226,12 @@ try {
     $missing = $app->handle(new Request('GET', '/missing'));
     assertSameValue($missing->getStatusCode(), 404, 'The framework did not produce a 404 response.');
 
+    putenv('SECURITY_CSRF_VERIFY_JSON=false');
+    $securityConfig = require $skeleton . '/config/security.php';
+    config(['security.csrf.verify_json' => $securityConfig['csrf']['verify_json']]);
+    $overridden = $app->handle(new Request('POST', '/acceptance/csrf', headers: $jsonHeaders));
+    assertSameValue($overridden->getStatusCode(), 200, 'The explicit JSON CSRF override was not preserved.');
+
     fwrite(STDOUT, "Annabel ecosystem acceptance suite passed.\n");
 } catch (Throwable $exception) {
     fwrite(STDERR, sprintf(

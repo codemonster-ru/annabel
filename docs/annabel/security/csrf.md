@@ -41,3 +41,7 @@ for URI patterns that should bypass CSRF verification.
 State-changing requests that expect JSON still need a token on protected routes.
 Send it in `X-CSRF-TOKEN` for clients without a form field. Keep explicit path
 exceptions limited to routes that do not authenticate with session cookies.
+
+An existing `SECURITY_CSRF_VERIFY_JSON=false` setting keeps its previous
+behavior. Set it to `true` for applications that accept session cookies on
+protected routes.

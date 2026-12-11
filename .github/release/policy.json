@@ -17,7 +17,26 @@
                 "id": 29285093,
                 "updated_at": "2026-12-11T13:58:56.897Z"
             },
-            "major_releases": {}
+            "major_releases": {},
+            "historical_transitions": {
+                "1.0.1": {
+                    "previous": "1.0.0",
+                    "source": "562577bd708e7f3cee5196fb5372e28c612b90fe",
+                    "split": "bb4be10d3884cf5d410d02ce66a614608329e4b0",
+                    "mirror": {
+                        "ref": "refs/tags/v1.0.0",
+                        "object": "70ad9cbda199fb33d5ffd636cd199f077256b0ac",
+                        "commit": "70ad9cbda199fb33d5ffd636cd199f077256b0ac",
+                        "tree": "14d3ab06521ac7c263f22704edd3d86614c26e09"
+                    },
+                    "canonical": {
+                        "ref": "refs/tags/api-resource/v1.0.0",
+                        "object": "893d7d41a68cdf9759602a86b2d34ac00aceac5b",
+                        "commit": "893d7d41a68cdf9759602a86b2d34ac00aceac5b",
+                        "equivalent": "be428b883baf3443a89d9043826c199ada0d231c"
+                    }
+                }
+            }
         },
         "database": {
             "repository": "codemonster-ru/database",

@@ -173,11 +173,28 @@ def package_fingerprint(package_policy, target, request, package_path):
     return {"manifest": sha256(manifest.stdout).hexdigest(), "archive": archive_hash(target.candidate)}
 
 
+def require_release_commit(url, revision):
+    require(text_matches(split.SHA, revision), "historical release revision must be an exact SHA")
+    if split.git("cat-file", "-e", f"{revision}^{{commit}}").returncode:
+        fetched = split.git("fetch", "--no-tags", "--no-write-fetch-head", url, revision)
+        require(not fetched.returncode and not split.git("cat-file", "-e", f"{revision}^{{commit}}").returncode,
+                "could not fetch the prior stable release revision")
+
+
+def release_tree(revision, package_path=None):
+    spec = f"{revision}:{package_path}" if package_path else f"{revision}^{{tree}}"
+    resolved = split.git("rev-parse", "--verify", spec)
+    tree = resolved.stdout.strip()
+    require(not resolved.returncode and text_matches(split.SHA, tree), "could not read historical release tree")
+    if package_path:
+        kind = split.git("cat-file", "-t", tree)
+        require(not kind.returncode and kind.stdout.strip() == "tree", "historical package path is not a tree")
+    return tree
+
+
 def require_revision_advance(url, previous, candidate, *, approved_legacy_split=False):
     require(previous != candidate, "stable publication must advance the previous package revision")
-    if split.git("cat-file", "-e", f"{previous}^{{commit}}").returncode:
-        fetched = split.git("fetch", "--no-tags", "--no-write-fetch-head", url, previous)
-        require(not fetched.returncode, "could not fetch the prior stable release revision")
+    require_release_commit(url, previous)
     ancestry = split.git("merge-base", "--is-ancestor", previous, candidate).returncode
     if ancestry == 0:
         return
@@ -188,7 +205,65 @@ def require_revision_advance(url, previous, candidate, *, approved_legacy_split=
     raise FAIL("stable publication source or split does not descend from the prior release")
 
 
-def verify_prior_release(request, publication, target, token):
+def historical_transition(publication, version, previous, request, target, mirror_refs):
+    transitions = publication.get("historical_transitions", {})
+    require(isinstance(transitions, dict), "invalid historical transition policy")
+    if version not in transitions:
+        return None
+
+    transition = transitions[version]
+    require(isinstance(transition, dict)
+            and {"previous", "source", "split", "mirror", "canonical"} <= transition.keys()
+            and transition.keys() <= {"previous", "source", "split", "mirror", "canonical", "registry", "import_root"}
+            and (transition["previous"], transition["source"], transition["split"])
+            == (previous, request.source, target.candidate),
+            "historical transition does not match the exact release revisions")
+    require_release_commit(target.url, mirror_refs[1])
+    require(transition["mirror"] == {"ref": f"refs/tags/v{previous}", "object": mirror_refs[0],
+                                     "commit": mirror_refs[1], "tree": release_tree(mirror_refs[1])},
+            "historical mirror tag or tree changed")
+    return transition
+
+
+def verify_historical_registry(name, document, target, registry, mirror_tree):
+    require(isinstance(registry, dict) and registry.keys() == {"source", "dist", "dist_url"}
+            and text_matches(split.SHA, registry["source"]) and text_matches(split.SHA, registry["dist"])
+            and registry["dist_url"] == f"https://api.github.com/repos/{target.repository}/zipball/{registry['dist']}",
+            "invalid historical Packagist pin")
+    source, dist = document.get("source", {}), document.get("dist", {})
+    require(source.get("url") == split.mirror_url(target.repository) and source.get("reference") == registry["source"]
+            and dist.get("reference") == registry["dist"] and dist.get("url") == registry["dist_url"],
+            f"historical Packagist source or dist changed for {name}")
+    for revision in dict.fromkeys((registry["source"], registry["dist"])):
+        require_release_commit(target.url, revision)
+        require(release_tree(revision) == mirror_tree, f"historical Packagist and mirror trees differ for {name}")
+
+
+def verify_historical_canonical(transition, canonical, request, target, package_path, approved_legacy_split):
+    pin = transition["canonical"]
+    if pin is None:
+        require(canonical is None and approved_legacy_split and "registry" in transition,
+                "first canonical release requires the exact historical major split transition")
+        require_revision_advance(target.url, transition.get("import_root"), target.candidate)
+        return None
+
+    require(canonical is not None and "import_root" not in transition
+            and isinstance(pin, dict) and pin.keys() == {"ref", "object", "commit", "equivalent"},
+            "invalid historical canonical pin")
+    tag = f"{target.package}/v{canonical}"
+    raw, previous = publisher.read_canonical_tag(tag)
+    require((pin["ref"], pin["object"], pin["commit"]) == (f"refs/tags/{tag}", raw, previous),
+            "historical canonical tag changed")
+    equivalent = pin["equivalent"]
+    require_release_commit(publisher.CANONICAL_URL, previous)
+    require_revision_advance(publisher.CANONICAL_URL, equivalent, request.source)
+    require(release_tree(previous) == release_tree(equivalent)
+            and release_tree(previous, package_path) == transition["mirror"]["tree"],
+            "historical canonical and published package trees differ")
+    return previous
+
+
+def verify_prior_release(request, publication, target, token, package_path):
     version = request.tag.split("/v", 1)[1]
     previous = latest_stable_tag(target.url, "")
     canonical = latest_stable_tag(publisher.CANONICAL_URL, f"{target.package}/")
@@ -199,20 +274,36 @@ def verify_prior_release(request, publication, target, token):
     if new[0] != old[0]:
         require(publication.get("major_releases", {}).get(version) == request.source,
                 "release requires an explicitly authorized major version and source")
-    _, prior_split = publisher.read_tag(target.url, f"v{previous}")
+    mirror_refs = publisher.read_tag(target.url, f"v{previous}")
+    prior_split = mirror_refs[1]
+    historical = historical_transition(publication, version, previous, request, target, mirror_refs)
     if publication.get("channel") == "packagist":
         name = publication["name"]
         versions = registry_versions(name)
         require(max(versions, key=version_number, default=None) == previous,
                 "Packagist latest stable version differs from the mirror")
-        verify_registry_ref(name, versions[previous], target.repository, prior_split)
+        if historical is not None and "registry" in historical:
+            verify_historical_registry(name, versions[previous], target, historical["registry"],
+                                       historical["mirror"]["tree"])
+        else:
+            verify_registry_ref(name, versions[previous], target.repository, prior_split)
     else:
         require(publication.get("channel") == "github", "unsupported package publication channel")
+        require(historical is None or "registry" not in historical, "GitHub release cannot use a Packagist pin")
         previous_release = read_repository(token, target.repository, release_path(f"v{previous}"))
         publisher.verify_release_document(previous_release, target.repository, f"v{previous}")
     legacy_transition = {"version": version, "source": request.source, "previous_split": prior_split,
                          "split": target.candidate}
     approved_legacy_split = new[0] != old[0] and publication.get("legacy_split_transition") == legacy_transition
+    if historical is not None:
+        prior_source = verify_historical_canonical(historical, canonical, request, target, package_path,
+                                                  approved_legacy_split)
+        require_revision_advance(target.url, prior_split, target.candidate,
+                                 approved_legacy_split=historical["canonical"] is None and approved_legacy_split)
+        # Each pin has been compared with the current release evidence. Include
+        # that record in the plan digest so Apply must verify the same transition.
+        return {"version": previous, "canonical": prior_source, "split": prior_split, "historical": historical}
+
     require(canonical is not None or approved_legacy_split, "previous canonical stable tag is missing")
     require_revision_advance(target.url, prior_split, target.candidate, approved_legacy_split=approved_legacy_split)
     prior_source = None
@@ -259,7 +350,7 @@ def build_plan(request, token, policy):
     protections = (policy, canonical, target, publication)
     verify_tag_protection(token, protections)
     require_fresh(token, canonical, target)
-    previous = verify_prior_release(request, publication, target, token)
+    previous = verify_prior_release(request, publication, target, token, path)
     fingerprints = package_fingerprint(publication, target, request, path)
     updates = [split.PlannedUpdate(canonical, None), split.PlannedUpdate(target, None)]
     plan = publisher.Plan(request, checks, updates, release)

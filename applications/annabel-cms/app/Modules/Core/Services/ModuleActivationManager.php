@@ -2,11 +2,11 @@
 
 namespace Codemonster\Cms\Modules\Core\Services;
 
-use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
-use Codemonster\Cms\Support\Lifecycle\TransitionAttempt;
-
 use Codemonster\Cms\Modules\Core\ModuleManager;
 use Codemonster\Cms\Support\Components\ComponentOwnerGuard;
+
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
+use Codemonster\Cms\Support\Lifecycle\TransitionAttempt;
 
 class ModuleActivationManager
 {

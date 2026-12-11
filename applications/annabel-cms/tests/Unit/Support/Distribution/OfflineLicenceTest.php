@@ -81,8 +81,13 @@ final class OfflineLicenceTest extends ProtocolTestCase
         $signed->clientKey = Wire::encode64($this->publicKey('license/issuer'));
         $reused = $this->envelope((array) $signed, ['license/issuer']);
         $approval = new HolderApproval(
-            'synthetic-holder', $this->scope->issuerId, $this->binding, 'activate',
-            hash('sha256', $reused), self::START, $this->time(300),
+            'synthetic-holder',
+            $this->scope->issuerId,
+            $this->binding,
+            'activate',
+            hash('sha256', $reused),
+            self::START,
+            $this->time(300),
         );
         $this->refused('request_key_role_conflict', fn () => $foundation->verifyApprovedRequest($reused, $approval, 'synthetic-holder', true));
     }
@@ -148,8 +153,7 @@ final class OfflineLicenceTest extends ProtocolTestCase
         ?int $issuesOffset = null,
         int $serial = 1,
         int $sequence = 1,
-    ): array
-    {
+    ): array {
         $payload = $this->codec->decode($request, DocumentType::Request)->signed;
         $issued = $issuesOffset === null ? $payload->issuedAt : $this->time($issuesOffset);
         $grant = $this->grant($generation, $payload->installationId, serial: $serial);

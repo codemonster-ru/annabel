@@ -52,8 +52,13 @@ final readonly class LicenseCommands
             $protocol = new ProtocolFoundation($this->profile->licensingScope(), new DecisionClock($this->clock), $trust);
             $distribution = CliProfile::reference($this->profile->body->bootstrap->distribution);
             $licensing = CliProfile::reference($this->profile->body->bootstrap->licensing);
-            $protocol->provision(Bundle::wire($arguments[0], DocumentType::DistributionRoot->bytes()), $distribution,
-                Bundle::wire($arguments[1], DocumentType::LicensingRoot->bytes()), $licensing, true);
+            $protocol->provision(
+                Bundle::wire($arguments[0], DocumentType::DistributionRoot->bytes()),
+                $distribution,
+                Bundle::wire($arguments[1], DocumentType::LicensingRoot->bytes()),
+                $licensing,
+                true,
+            );
             $protocol->rotate(DocumentType::DistributionRoot, [], $distribution, true);
 
             return $session->rotate([], $licensing);
@@ -119,7 +124,12 @@ final readonly class LicenseCommands
      * @return array{FixedPeerTransport,stdClass,string,array<string,mixed>}
      */
     private static function prepareStatus(
-        string $root, string $profilePath, array $arguments, ClockInterface $clock, Closure $bootstrap, ?string $environment,
+        string $root,
+        string $profilePath,
+        array $arguments,
+        ClockInterface $clock,
+        Closure $bootstrap,
+        ?string $environment,
     ): array {
         $lock = new ModuleOperationLock($root, exclusive: true);
         $commands = self::statusContext($root, $profilePath, $clock, $environment);
@@ -194,9 +204,16 @@ final readonly class LicenseCommands
 
     private function session(ModuleOperationLock $lock, ProtectedTrustStore $trust): LicenseSession
     {
-        return new LicenseSession($this->profile->licensingScope(), new DecisionClock($this->clock), $trust,
-            new MetadataFiles($this->settings->trust->metadata), new AuthorityFiles($this->settings->pending, $this->profile->operator),
-            $this->context->licensing(), $this->context->site, $lock);
+        return new LicenseSession(
+            $this->profile->licensingScope(),
+            new DecisionClock($this->clock),
+            $trust,
+            new MetadataFiles($this->settings->trust->metadata),
+            new AuthorityFiles($this->settings->pending, $this->profile->operator),
+            $this->context->licensing(),
+            $this->context->site,
+            $lock,
+        );
     }
 
     /** @return array{archiveSha256:string,targetRef:string,archiveBytes:int,reused:bool} */
@@ -253,6 +270,7 @@ final readonly class LicenseCommands
         try {
             if ($command === 'license-online') {
                 $request = $session->pending($arguments[0]);
+
                 return $session->accept($request->sha256, $transport->licensePost($request->signed->action, $request->bytes, $credential));
             }
             $body = $this->operation($arguments[0], $arguments[1], $arguments[2], self::generation($arguments[3]), [

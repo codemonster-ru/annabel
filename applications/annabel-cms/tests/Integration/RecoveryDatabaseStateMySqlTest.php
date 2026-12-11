@@ -114,8 +114,12 @@ final class RecoveryDatabaseStateMySqlTest extends TestCase
                 'peak' => memory_get_peak_usage(true),
             ], JSON_THROW_ON_ERROR);
             PHP;
-        $child = proc_open([PHP_BINARY, '-d', 'memory_limit=16M', '-r', $script, $dsn, $excluded, $mode],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__, 2));
+        $child = proc_open(
+            [PHP_BINARY, '-d', 'memory_limit=16M', '-r', $script, $dsn, $excluded, $mode],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            dirname(__DIR__, 2),
+        );
         self::assertIsResource($child);
         $output = stream_get_contents($pipes[1]);
         $errors = stream_get_contents($pipes[2]);

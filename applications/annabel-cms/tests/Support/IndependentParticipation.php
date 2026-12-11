@@ -52,8 +52,14 @@ final class IndependentParticipation
             $operation = bin2hex(random_bytes(16));
             $lock->closeWriters($operation);
             $context = ParticipationContext::read($release);
-            $policy = PolicySnapshot::issue((string) $context->site['id'], $context->profile, 1,
-                $context->scope('codemonster', 'fixture'), [], null);
+            $policy = PolicySnapshot::issue(
+                (string) $context->site['id'],
+                $context->profile,
+                1,
+                $context->scope('codemonster', 'fixture'),
+                [],
+                null,
+            );
             $context->authority->provisionInitial($policy, $lock, new ProtectedTrustStore($sandbox . '/trust-state', $sandbox . '/trust-anchor'));
 
             return $ready($lock, $operation);

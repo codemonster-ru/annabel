@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Assets;
 
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
-use Codemonster\Cms\Support\Themes\ThemeMetadata;
 
-use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
+use Codemonster\Cms\Support\Themes\ThemeMetadata;
 use Codemonster\Cms\Support\Themes\ThemeRegistry;
 use FilesystemIterator;
 use RecursiveDirectoryIterator;

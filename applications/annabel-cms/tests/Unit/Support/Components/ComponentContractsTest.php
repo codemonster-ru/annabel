@@ -122,8 +122,12 @@ final class ComponentContractsTest extends TestCase
             'generation' => 1,
             'phase' => 'installed',
         ]);
-        return IndependentParticipation::provision($this->temporary, IndependentParticipation::prepare($this->sandbox),
-            fn (ModuleOperationLock $lock): string => ComponentRegistry::prepare($this->temporary, $catalogue, '1.1.0', [$ownerDigest => $owner], $lock));
+
+        return IndependentParticipation::provision(
+            $this->temporary,
+            IndependentParticipation::prepare($this->sandbox),
+            fn (ModuleOperationLock $lock): string => ComponentRegistry::prepare($this->temporary, $catalogue, '1.1.0', [$ownerDigest => $owner], $lock),
+        );
     }
 
     public function testRegistryIncludesMediaFeedAndExactOptionalComponent(): void

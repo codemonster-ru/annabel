@@ -130,8 +130,15 @@ final readonly class PublishedPublications
 
     private function columns(QueryBuilder $query): QueryBuilder
     {
-        return $query->select('pages.id', 'pages.title', 'pages.slug', 'page_publications.kind', 'page_publications.author',
-            'page_publications.excerpt', 'page_publications.cover_media_id')
+        return $query->select(
+            'pages.id',
+            'pages.title',
+            'pages.slug',
+            'page_publications.kind',
+            'page_publications.author',
+            'page_publications.excerpt',
+            'page_publications.cover_media_id',
+        )
             ->selectRaw(self::EFFECTIVE_DATE . ' AS publication_date');
     }
 

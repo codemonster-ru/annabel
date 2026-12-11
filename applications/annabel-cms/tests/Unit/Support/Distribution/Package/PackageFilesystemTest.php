@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Tests\Unit\Support\Distribution\Package;
 
-use Codemonster\Cms\Support\Distribution\Package\PackageExtractor;
 use Codemonster\Cms\Support\Distribution\Package\PackageBuilder;
+use Codemonster\Cms\Support\Distribution\Package\PackageExtractor;
 use Codemonster\Cms\Support\Distribution\Package\PackageKind;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -110,7 +110,9 @@ final class PackageFilesystemTest extends PackageTestCase
         symlink($outside, $path);
 
         $this->rejects('package_directory_untrusted', fn () => (new PackageExtractor())->extract(
-            $built['path'], $this->target($this->projection($built)), $path,
+            $built['path'],
+            $this->target($this->projection($built)),
+            $path,
         ));
         self::assertSame(['.', '..', 'keep'], scandir($outside));
         self::assertSame('untouched', file_get_contents($outside . '/keep'));
@@ -123,7 +125,10 @@ final class PackageFilesystemTest extends PackageTestCase
         $path = $source . '/views/pages/article.razor.php';
         file_put_contents($path, str_pad(file_get_contents($path), 262145));
         $this->rejects('package_manifest_invalid', fn () => (new PackageBuilder())->build(
-            $source, $this->output, PackageKind::Theme, 'codemonster/fieldnotes',
+            $source,
+            $this->output,
+            PackageKind::Theme,
+            'codemonster/fieldnotes',
         ));
         self::assertSame([], glob($this->output . '/*.tar'));
     }
@@ -141,7 +146,11 @@ final class PackageFilesystemTest extends PackageTestCase
         $component->assets->required = ['module/example/content-reference:missing'];
         file_put_contents($descriptor, json_encode($component, JSON_THROW_ON_ERROR));
         $this->rejects('package_asset_dependency', fn () => (new PackageBuilder())->build(
-            $source, $this->output, PackageKind::Component, 'codemonster/faq', 'components/faq',
+            $source,
+            $this->output,
+            PackageKind::Component,
+            'codemonster/faq',
+            'components/faq',
         ));
     }
 }

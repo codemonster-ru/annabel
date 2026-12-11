@@ -7,8 +7,8 @@ namespace Codemonster\Cms\Support\Distribution\Discovery;
 use Codemonster\Cms\Support\Distribution\Package\PackageFiles;
 use Codemonster\Cms\Support\Distribution\Participation\AuthorityFiles;
 use Codemonster\Cms\Support\Distribution\Protocol\BoundedJson;
-use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\ProtectedTrustStore;
+use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\Scope;
 use Codemonster\Cms\Support\Distribution\Protocol\Wire;
 use Codemonster\Cms\Support\Distribution\Transport\FixedPeerTransport;
@@ -118,10 +118,13 @@ final readonly class CliProfile
         new AuthorityFiles(dirname($ca), $this->operator);
 
         return new FixedPeerTransport(
-            Wire::pattern($peer->hostname, '[a-z0-9.-]+', 253), Wire::integer($peer->port, 1, 65_535),
+            Wire::pattern($peer->hostname, '[a-z0-9.-]+', 253),
+            Wire::integer($peer->port, 1, 65_535),
             Wire::pattern($peer->address, '[0-9a-fA-F.:]+', 45),
             array_map(static fn (mixed $address): string => Wire::pattern($address, '[0-9a-fA-F.:]+', 45), $addresses),
-            $ca, $peer->referenceFixture, $licensing,
+            $ca,
+            $peer->referenceFixture,
+            $licensing,
         );
     }
 

@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Components;
 
-use Codemonster\Cms\Modules\Core\ModuleOperationLock;
-use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
-
 use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
+
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\ModuleOperationLock;
 use Codemonster\Cms\Support\Assets\AssetCatalogue;
 use Codemonster\Cms\Support\Assets\AssetCollector;
 use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
 use Codemonster\Cms\Support\StrictJson;
 use Codemonster\Cms\Support\Themes\ThemeArtifact;
 use Codemonster\Cms\Support\Themes\ThemeMetadata;

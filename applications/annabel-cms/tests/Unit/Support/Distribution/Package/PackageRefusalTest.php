@@ -10,7 +10,6 @@ use Codemonster\Cms\Support\Distribution\Package\PackageKind;
 use Codemonster\Cms\Support\Distribution\Package\PackageTarget;
 use Codemonster\Cms\Support\Distribution\Package\UstarHeader;
 use PHPUnit\Framework\Attributes\DataProvider;
-use stdClass;
 
 final class PackageRefusalTest extends PackageTestCase
 {

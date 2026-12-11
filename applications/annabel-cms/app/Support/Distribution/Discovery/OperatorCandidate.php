@@ -24,8 +24,12 @@ final class OperatorCandidate
         $tuple = json_decode($target->canonical, false, 33, JSON_THROW_ON_ERROR);
         $authorize = static function () use ($tuple, $target, $policy, $clock): void {
             $receipt = $policy->requireTarget(
-                $tuple->extension->kind, $tuple->extension->id, $tuple->extension->version, $tuple->package->treeSha256,
-                $clock->now()->getTimestamp(), $tuple->owner->subtreeSha256 ?? null,
+                $tuple->extension->kind,
+                $tuple->extension->id,
+                $tuple->extension->version,
+                $tuple->package->treeSha256,
+                $clock->now()->getTimestamp(),
+                $tuple->owner->subtreeSha256 ?? null,
             );
             if ($receipt['targetRef'] !== $target->targetRef) {
                 throw new ModuleBootFailure('participation_target_unknown');

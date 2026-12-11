@@ -83,8 +83,12 @@ final readonly class FixedPeerTransport
         }
         $hash = hash_init('sha256');
         $this->request(
-            '/v1/artifacts/sha256/' . $target->archiveSha256, PackageKind::MEDIA_TYPE,
-            $target->archiveBytes, $target->archiveBytes, $deadline, idleSeconds: 30,
+            '/v1/artifacts/sha256/' . $target->archiveSha256,
+            PackageKind::MEDIA_TYPE,
+            $target->archiveBytes,
+            $target->archiveBytes,
+            $deadline,
+            idleSeconds: 30,
             consume: static function (string $chunk) use ($output, $hash): void {
                 PackageFiles::write($output, $chunk);
                 hash_update($hash, $chunk);
@@ -108,11 +112,18 @@ final readonly class FixedPeerTransport
             throw new TransportFailure('distribution_authority_mismatch');
         }
         $body = '';
-        $this->request('/v1/licensing/' . $route, 'application/json',
+        $this->request(
+            '/v1/licensing/' . $route,
+            'application/json',
             in_array($action, ['activate', 'renew', 'transfer'], true) ? ReferenceProfile::RESPONSE_FRAME_BYTES : 16_384,
-            null, hrtime(true) + 15_000_000_000, 5,
-            static function (string $chunk) use (&$body): void { $body .= $chunk; },
-            bearer: $bearer, payload: $payload,
+            null,
+            hrtime(true) + 15_000_000_000,
+            5,
+            static function (string $chunk) use (&$body): void {
+                $body .= $chunk;
+            },
+            bearer: $bearer,
+            payload: $payload,
         );
 
         return $body;
@@ -125,8 +136,12 @@ final readonly class FixedPeerTransport
         }
         $body = '';
         $status = $this->request(
-            $route, 'application/json', $type->bytes(), $bytes,
-            min($deadline, hrtime(true) + 15_000_000_000), idleSeconds: 5,
+            $route,
+            'application/json',
+            $type->bytes(),
+            $bytes,
+            min($deadline, hrtime(true) + 15_000_000_000),
+            idleSeconds: 5,
             consume: static function (string $chunk) use (&$body): void {
                 $body .= $chunk;
             },

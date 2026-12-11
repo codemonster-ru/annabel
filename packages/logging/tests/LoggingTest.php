@@ -85,15 +85,13 @@ class LoggingTest extends TestCase
         self::assertIsString($path);
         $clock = new FrozenClock(new \DateTimeImmutable('2026-07-31 12:30:00 UTC'));
         $logger = new FileLogger($path, $clock);
-        $stringable = new class implements Stringable
-        {
+        $stringable = new class () implements Stringable {
             public function __toString(): string
             {
                 throw new RuntimeException('Unexpected interpolation details');
             }
         };
-        $serializable = new class implements JsonSerializable
-        {
+        $serializable = new class () implements JsonSerializable {
             public function jsonSerialize(): mixed
             {
                 throw new RuntimeException('Unexpected serialization details');
@@ -150,16 +148,14 @@ class LoggingTest extends TestCase
 
     public function test_protected_context_formatter_preserves_lists_and_numeric_object_keys(): void
     {
-        $logger = new class ('unused.log') extends FileLogger
-        {
+        $logger = new class ('unused.log') extends FileLogger {
             /** @param array<array-key, mixed> $context */
             public function formattedContext(array $context): string
             {
                 return $this->formatContext($context);
             }
         };
-        $broken = new class implements JsonSerializable
-        {
+        $broken = new class () implements JsonSerializable {
             public function jsonSerialize(): mixed
             {
                 throw new RuntimeException('Unexpected serialization details');

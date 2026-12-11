@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise GitHub App publication controls against synthetic local mirrors."""
 
+from dataclasses import replace
 import os
 from pathlib import Path
 import subprocess
@@ -30,7 +31,7 @@ class AutonomousPublisherTest(unittest.TestCase):
         (directory / "composer.json").write_bytes(self.manifest)
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "Add synthetic package")
-        prior_source = self.git("rev-parse", "HEAD")
+        self.prior_source = self.git("rev-parse", "HEAD")
         (directory / "CHANGELOG.md").write_text("## [2.0.0]\n\nFixture major\n\n## [1.0.1]\n\nFixture release notes\n")
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "Prepare synthetic package release")
@@ -81,9 +82,9 @@ class AutonomousPublisherTest(unittest.TestCase):
                   f"https://github.com/{repository}.git")
         self.mock(autonomous, "registry_versions", self.registry)
         self.target = split.split_target(self.inventory, self.source, "refs/tags/v1.0.1")
-        self.prior_split = split.split_target(self.inventory, prior_source, "refs/tags/v1.0.0").candidate
+        self.prior_split = split.split_target(self.inventory, self.prior_source, "refs/tags/v1.0.0").candidate
         self.git("push", "--quiet", self.mirror, f"{self.prior_split}:refs/tags/v1.0.0")
-        self.git("push", "--quiet", self.canonical, f"{prior_source}:refs/tags/fixture/v1.0.0")
+        self.git("push", "--quiet", self.canonical, f"{self.prior_source}:refs/tags/fixture/v1.0.0")
         self.token_inventory = {"total_count": 1, "repositories": [{"full_name": self.repository}]}
 
     def mock(self, module, name, value):
@@ -273,6 +274,155 @@ class AutonomousPublisherTest(unittest.TestCase):
         with self.assertRaisesRegex(split.SplitFailure, "does not descend"):
             self.plan()
         self.assert_no_stable_writes()
+
+    def historical_transition(self, version="1.0.1", *, first_canonical=False):
+        publication = self.policy["packages"]["fixture"]
+        self.env["PUBLISH_TAG"] = f"fixture/v{version}"
+        if version == "2.0.0":
+            publication["major_releases"][version] = self.source
+
+        mirror_tree = self.git("rev-parse", f"{self.prior_split}^{{tree}}")
+        if first_canonical:
+            prior = self.git("commit-tree", mirror_tree, "-m", "Standalone historical mirror release")
+            self.prepare_legacy_transition(prior)
+            self.git("tag", "-a", "v1.0.0", prior, "-m", "Historical mirror release")
+            self.git("push", "--quiet", "--force", self.mirror, "refs/tags/v1.0.0")
+            self.git("push", "--quiet", self.canonical, ":refs/tags/fixture/v1.0.0")
+        else:
+            canonical_tree = self.git("rev-parse", f"{self.prior_source}^{{tree}}")
+            archived = self.git("commit-tree", canonical_tree, "-m", "Archived historical canonical release")
+            self.git("push", "--quiet", "--force", self.canonical, f"{archived}:refs/tags/fixture/v1.0.0")
+        raw, commit = publisher.read_tag(self.mirror, "v1.0.0")
+        historical = {
+            "previous": "1.0.0", "source": self.source, "split": self.target.candidate,
+            "mirror": {"ref": "refs/tags/v1.0.0", "object": raw, "commit": commit, "tree": mirror_tree},
+            "canonical": None if first_canonical else {
+                "ref": "refs/tags/fixture/v1.0.0", "object": archived, "commit": archived,
+                "equivalent": self.prior_source,
+            },
+        }
+        publication["historical_transitions"] = {version: historical}
+        if first_canonical:
+            historical["import_root"] = self.git("rev-list", "--max-parents=0", self.target.candidate)
+        return historical
+
+    def historical_registry(self, historical, revision=None):
+        tree = historical["mirror"]["tree"]
+        registry_commit = revision or self.git("commit-tree", tree, "-m", "Archived Packagist release")
+        self.git("push", "--quiet", self.mirror, f"{registry_commit}:refs/heads/archive-{registry_commit}")
+        url = f"https://api.github.com/repos/{self.repository}/zipball/{registry_commit}"
+        historical["registry"] = {"source": registry_commit, "dist": registry_commit, "dist_url": url}
+        entry = {"source": {"url": self.mirror, "reference": registry_commit},
+                 "dist": {"url": url, "reference": registry_commit}}
+        self.mock(autonomous, "registry_versions", lambda name: {"1.0.0": entry})
+        return entry
+
+    def historical_predecessor(self, publication=None):
+        request = autonomous.verified_request(self.env)
+        if publication is None:
+            publication = self.policy["packages"]["fixture"]
+        return autonomous.verify_prior_release(request, publication, self.target, self.env["GH_TOKEN"],
+                                             self.inventory[1])
+
+    def test_patch_uses_pinned_canonical_ancestor_and_records_evidence(self):
+        historical = self.historical_transition()
+        with self.assertRaisesRegex(split.SplitFailure, "does not descend"):
+            self.historical_predecessor({"name": self.repository, "channel": "packagist"})
+        result = self.historical_predecessor()
+        self.assertEqual(historical, result["historical"])
+        self.assertEqual(historical["canonical"]["commit"], result["canonical"])
+        self.assertEqual("v1.0.1", self.plan()[0].release.mirror_tag)
+
+    def test_major_uses_pinned_canonical_ancestor_and_retains_major_authorization(self):
+        historical = self.historical_transition("2.0.0")
+        self.assertEqual(historical, self.historical_predecessor()["historical"])
+        self.policy["packages"]["fixture"]["major_releases"].clear()
+        with self.assertRaisesRegex(split.SplitFailure, "explicitly authorized major"):
+            self.historical_predecessor()
+
+    def test_historical_github_only_package_still_requires_a_stable_release(self):
+        self.historical_transition("2.0.0")
+        self.policy["packages"]["fixture"]["channel"] = "github"
+        previous = {"tag_name": "v1.0.0", "draft": False, "prerelease": False}
+        with patch.object(autonomous, "read_repository", return_value=previous) as read:
+            self.historical_predecessor()
+            read.assert_called_once_with(self.env["GH_TOKEN"], self.repository, "releases/tags/v1.0.0")
+            previous["draft"] = True
+            with self.assertRaisesRegex(split.SplitFailure, "Release is incompatible"):
+                self.historical_predecessor()
+
+    def test_historical_packagist_refs_require_the_exact_mirror_url_and_tree(self):
+        historical = self.historical_transition("2.0.0")
+        entry = self.historical_registry(historical)
+        self.assertEqual(historical, self.historical_predecessor()["historical"])
+        for document, field, invalid in ((entry["source"], "url", "https://example.test/other.git"),
+                                         (entry["source"], "reference", self.prior_split),
+                                         (entry["dist"], "reference", self.prior_split),
+                                         (entry["dist"], "url", "https://example.test/package.zip")):
+            with self.subTest(field=field, invalid=invalid), patch.dict(document, {field: invalid}):
+                with self.assertRaisesRegex(split.SplitFailure, "Packagist source or dist changed"):
+                    self.historical_predecessor()
+        self.historical_registry(historical, self.target.candidate)
+        with self.assertRaisesRegex(split.SplitFailure, "Packagist and mirror trees differ"):
+            self.historical_predecessor()
+
+    def test_first_canonical_release_requires_exact_import_and_annotated_mirror_refs(self):
+        historical = self.historical_transition("2.0.0", first_canonical=True)
+        self.historical_registry(historical)
+        self.assertNotEqual(historical["mirror"]["object"], historical["mirror"]["commit"])
+        self.assertEqual("v2.0.0", self.plan()[0].release.mirror_tag)
+        with patch.dict(historical["mirror"], {"object": historical["mirror"]["commit"]}):
+            with self.assertRaisesRegex(split.SplitFailure, "mirror tag or tree changed"):
+                self.historical_predecessor()
+        for revision, failure in ((self.target.candidate, "must advance"),
+                                  (self.prior_split, "does not descend"),
+                                  ("a" * 40, "could not fetch"),
+                                  ("HEAD", "must be an exact SHA")):
+            with self.subTest(revision=revision), patch.dict(historical, {"import_root": revision}):
+                with self.assertRaisesRegex(split.SplitFailure, failure):
+                    self.historical_predecessor()
+        publication = self.policy["packages"]["fixture"]
+        with patch.dict(publication, {"legacy_split_transition": {}}):
+            with self.assertRaisesRegex(split.SplitFailure, "exact historical major split transition"):
+                self.historical_predecessor()
+        self.git("push", "--quiet", self.canonical, f"{self.prior_source}:refs/tags/fixture/v1.0.0")
+        with self.assertRaisesRegex(split.SplitFailure, "exact historical major split transition"):
+            self.historical_predecessor()
+        self.assert_no_stable_writes()
+
+    def test_selected_historical_transition_does_not_fall_back_on_pin_drift(self):
+        historical = self.historical_transition()
+        for key, invalid in (("previous", "1.0.1"), ("source", "a" * 40), ("split", "b" * 40)):
+            with self.subTest(key=key), patch.dict(historical, {key: invalid}):
+                with self.assertRaisesRegex(split.SplitFailure, "exact release revisions"):
+                    self.historical_predecessor()
+        with patch.dict(historical["canonical"], {"object": self.prior_source}):
+            with self.assertRaisesRegex(split.SplitFailure, "canonical tag changed"):
+                self.historical_predecessor()
+        with patch.dict(historical["canonical"], {"equivalent": self.source}):
+            with self.assertRaisesRegex(split.SplitFailure, "must advance"):
+                self.historical_predecessor()
+        with patch.dict(historical["mirror"], {"tree": "a" * 40}):
+            with self.assertRaisesRegex(split.SplitFailure, "mirror tag or tree changed"):
+                self.historical_predecessor()
+
+    def test_historical_policy_is_inactive_on_a_subsequent_release(self):
+        self.historical_transition()
+        self.git("push", "--quiet", self.canonical, f"{self.source}:refs/tags/fixture/v1.0.1")
+        self.git("push", "--quiet", self.mirror, f"{self.target.candidate}:refs/tags/v1.0.1")
+        qualified = autonomous.verified_request(self.env)
+        (Path(self.inventory[1]) / "CHANGELOG.md").write_text("## [1.0.2]\n")
+        self.git("commit", "--quiet", "-am", "Prepare a subsequent synthetic release")
+        later_source = self.git("rev-parse", "HEAD")
+        later_target = split.split_target(self.inventory, later_source, "refs/tags/v1.0.2")
+        request = replace(qualified, source=later_source, tag="fixture/v1.0.2")
+        self.mock(autonomous, "registry_versions", lambda name: {
+            "1.0.1": {"source": {"url": self.mirror, "reference": self.target.candidate},
+                      "dist": {"reference": self.target.candidate}},
+        })
+        result = autonomous.verify_prior_release(request, self.policy["packages"]["fixture"], later_target,
+                                                self.env["GH_TOKEN"], self.inventory[1])
+        self.assertEqual({"version": "1.0.1", "canonical": self.source, "split": self.target.candidate}, result)
 
     def test_request_is_bound_to_exact_protected_controller_and_stable_target(self):
         self.assertEqual(self.source, autonomous.verified_request(self.env).source)

@@ -28,6 +28,10 @@ database, check `PRAGMA foreign_key_check` on a copy before upgrading. An
 error such as `foreign key mismatch` can indicate a missing parent key. Resolve
 reported schema or data problems as part of the upgrade plan.
 
+For the stock Framework and Skeleton profile, follow the
+[SQLite upgrade procedure](SQLITE-UPGRADE.md) before starting migrations or
+writers on an existing file.
+
 ## Guarding individual migrations and seeders
 
 Pass an optional callable as the last constructor argument to

@@ -62,7 +62,10 @@ function annabelApiContracts(): array
         'codemonster-ru/auth' => annabelApiAll(),
         'codemonster-ru/cache' => annabelApiAll(),
         'codemonster-ru/config' => annabelApiAll(),
-        'codemonster-ru/database' => annabelApiAll(),
+        'codemonster-ru/database' => [
+            'api' => ['#^src/(?!SQLiteUpgrade/).+\.php$#'],
+            'internal' => ['#^src/SQLiteUpgrade/.+\.php$#'],
+        ],
         'codemonster-ru/datetime' => annabelApiAll(),
         'codemonster-ru/dumper' => annabelApiAll(),
         'codemonster-ru/env' => annabelApiAll(),

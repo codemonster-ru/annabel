@@ -133,6 +133,12 @@ class AdminHttpTest extends TestCase
         foreach ([
             '/fixture/module-failure' => static fn () => throw new \RuntimeException('Fixture unavailable.'),
             '/fixture/module-invalid-response' => static fn (): Response => Response::json(['unexpected' => true]),
+            '/fixture/module-failed-content' => static fn (): Response => new class ('', 200, ['Content-Type' => 'application/json']) extends Response {
+                public function getContent(): string
+                {
+                    throw new \RuntimeException('Private module response fixture diagnostic');
+                }
+            },
             '/fixture/module-http-error' => static fn () => throw new HttpException(503, 'Module diagnostic.', ['Retry-After' => '60']),
         ] as $path => $next) {
             $app->get($path, static fn (Request $request): Response => $scope->handle(
@@ -149,6 +155,7 @@ class AdminHttpTest extends TestCase
             foreach ([
                 '/fixture/module-failure' => ['code' => 'module_request_failed'],
                 '/fixture/module-invalid-response' => ['message' => 'The module request is unavailable.'],
+                '/fixture/module-failed-content' => ['message' => 'The module request is unavailable.'],
             ] as $path => $body) {
                 $response = $app->handle(new Request('GET', $path, headers: ['Accept' => 'application/json']));
                 $reference = $response->getHeaderLine('X-Annabel-Reference');
@@ -157,7 +164,9 @@ class AdminHttpTest extends TestCase
                 self::assertSame('private, no-store', $response->getHeaderLine('Cache-Control'));
                 self::assertMatchesRegularExpression('/^[a-f0-9]{16}$/D', $reference);
                 rewind($diagnostics);
-                self::assertStringContainsString($reference, (string) stream_get_contents($diagnostics));
+                $records = (string) stream_get_contents($diagnostics);
+                self::assertStringContainsString($reference, $records);
+                self::assertStringNotContainsString('Private module response fixture diagnostic', $records);
             }
         } finally {
             ini_set('error_log', $previousLog === false ? '' : $previousLog);

@@ -10,6 +10,7 @@ use Codemonster\Cms\Support\Assets\AssetFailure;
 use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\Assets\AssetScope;
 use Codemonster\Cms\Support\Components\ComponentOutput;
+use Codemonster\Cms\Support\FailureDiagnostics;
 use Codemonster\Cms\Support\RuntimeDirectory;
 use Codemonster\Http\Response;
 use Codemonster\Razor\Components\ComponentRegistry;
@@ -66,13 +67,16 @@ final readonly class ThemeRenderer
             while ($cause->getPrevious() !== null) {
                 $cause = $cause->getPrevious();
             }
-            $details = [
-                'ref' => $reference, 'theme' => $theme['id'], 'version' => $theme['version'], 'digest' => $theme['digest'],
-                'entry' => $entry, 'class' => $error::class, 'boundaries' => $locator->boundaries(),
-                'exceptionOrigin' => $cause->getFile(), 'exceptionLine' => $cause->getLine(), 'cause' => $cause::class,
-                'reason' => $error instanceof RazorException ? $error->getMessage() : 'theme_render_failed',
-            ];
-            error_log('Annabel theme render ' . json_encode($details, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR));
+            $boundaries = array_map(static fn (array $boundary): array => [
+                'name' => $boundary['file'] === null ? null : $boundary['name'],
+                'file' => $boundary['file'],
+            ], $locator->boundaries());
+            FailureDiagnostics::record('Annabel theme render', $reference, $status, $error, [
+                'theme' => $theme['id'], 'version' => $theme['version'], 'digest' => $theme['digest'],
+                'entry' => isset($theme['views'][$entry]) ? $entry : null, 'boundaries' => $boundaries,
+                'source' => FailureDiagnostics::templateLocation($error, $locator->sources()),
+                'exceptionLine' => $cause->getLine(), 'cause' => get_debug_type($cause),
+            ]);
             throw new ThemeResponseFailure($status, $reference, $error);
         }
     }
@@ -94,7 +98,7 @@ final readonly class ThemeRenderer
         $status = $error instanceof ThemeResponseFailure ? $error->status : ($error instanceof RazorException ? 500 : 503);
         $reference = $error instanceof ThemeResponseFailure ? $error->reference : bin2hex(random_bytes(8));
         if (!$error instanceof ThemeResponseFailure) {
-            error_log('Annabel theme unavailable ' . $reference . ' ' . $error::class);
+            FailureDiagnostics::record('Annabel theme unavailable', $reference, $status, $error);
         }
 
         return new Response($status === 500 ? 'The page could not be rendered.' : 'The public site is temporarily unavailable.', $status, [

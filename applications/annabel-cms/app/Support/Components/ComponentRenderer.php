@@ -5,13 +5,15 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Support\Components;
 
 use Codemonster\Cms\Support\Assets\AssetCollector;
+use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\FailureDiagnostics;
 use Codemonster\Cms\Support\Media\MediaLibrary;
 use Codemonster\Cms\Support\Publications\PublishedPublications;
 use Codemonster\Cms\Support\RuntimeDirectory;
+use Codemonster\Cms\Support\Themes\ThemeMetadata;
 use Codemonster\Http\Response;
 use Codemonster\Razor\Components\ComponentRegistry as UiRegistry;
 use Codemonster\Razor\Components\RenderedHtml;
-use Codemonster\Razor\Exceptions\RazorException;
 use Codemonster\Razor\RazorEngine;
 use Composer\InstalledVersions;
 use stdClass;
@@ -49,6 +51,7 @@ final readonly class ComponentRenderer
         $media = $mediaReferences === [] ? [] : app(MediaLibrary::class)->renderItems($mediaReferences);
         foreach ($document->blocks as $block) {
             $definition = $definitions[$block->type];
+            $begun = false;
             try {
                 $prepared[$block->type] ??= [
                     $registry->root($definition),
@@ -57,6 +60,7 @@ final readonly class ComponentRenderer
                 ];
                 [$root, $engine, $texts] = $prepared[$block->type];
                 $location->begin($root, $definition->templates);
+                $begun = true;
                 $remaining = $maxBytes - strlen($html);
                 $data = $this->data($block, $definition, $locale, $role, $texts, $remaining);
                 if ($block->type === MediaLibrary::COMPONENT) {
@@ -72,7 +76,7 @@ final readonly class ComponentRenderer
                 );
                 $html .= $fragment;
             } catch (Throwable $error) {
-                throw $this->diagnostic($error, $definition, $block, $location->boundary);
+                throw $this->diagnostic($error, $definition, $begun ? $location : null);
             }
         }
 
@@ -117,25 +121,18 @@ final readonly class ComponentRenderer
         return $value instanceof stdClass || is_array($value) ? array_map(self::values(...), (array) $value) : $value;
     }
 
-    private function diagnostic(Throwable $error, stdClass $definition, stdClass $block, ?string $boundary): ComponentFailure
+    private function diagnostic(Throwable $error, stdClass $definition, ?ComponentLocator $locator): ComponentFailure
     {
         $status = 500;
-        $source = null;
-        $cause = $error;
         for ($part = $error; $part !== null; $part = $part->getPrevious()) {
-            $cause = $part;
             if ($part instanceof ComponentFailure) {
                 $status = $part->status;
-            }
-            if ($source === null && $part instanceof RazorException
-                && preg_match('/Source (?:at |near )?\[([^\r\n\]]{1,512})\]\./', $part->getMessage(), $match)) {
-                $source = $match[1];
             }
         }
 
         return new ComponentFailure('component_render', status: $status, previous: $error, diagnostics: [
             'component' => $definition->id, 'version' => $definition->version, 'digest' => $definition->digest,
-            'owner' => $definition->owner, 'instance' => $block->id, 'source' => $source, 'boundary' => $boundary, 'cause' => $cause::class,
+            'source' => FailureDiagnostics::templateLocation($error, $locator?->sources() ?? []), 'boundary' => $locator?->boundary,
         ]);
     }
 
@@ -143,9 +140,23 @@ final readonly class ComponentRenderer
     public static function failure(ComponentFailure $error, array $headers, int|string|null $pageId = null): Response
     {
         $reference = bin2hex(random_bytes(8));
-        error_log('Annabel component ' . json_encode(['ref' => $reference, 'page' => $pageId, 'reason' => $error->getMessage()]
-            + $error->diagnostics, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR));
         $status = $error->status === 503 ? 503 : 500;
+        $cause = $error;
+        while ($cause->getPrevious() !== null) {
+            $cause = $cause->getPrevious();
+        }
+        $details = $error->diagnostics;
+        $source = $details['source'] ?? null;
+        $source = is_array($source) && ThemeMetadata::path($source['file'] ?? null) && is_int($source['line'] ?? null)
+            && in_array($source['precision'] ?? null, ['at', 'near'], true)
+            ? ['file' => $source['file'], 'line' => $source['line'], 'precision' => $source['precision']] : null;
+        FailureDiagnostics::record('Annabel component', $reference, $status, $error, [
+            'component' => ThemeMetadata::id($details['component'] ?? null) ? $details['component'] : null,
+            'version' => ThemeMetadata::version($details['version'] ?? null) ? $details['version'] : null,
+            'digest' => AssetRules::validDigest($details['digest'] ?? null) ? $details['digest'] : null,
+            'boundary' => ThemeMetadata::path($details['boundary'] ?? null) ? $details['boundary'] : null,
+            'source' => $source, 'cause' => get_debug_type($cause), 'exceptionLine' => $cause->getLine(),
+        ]);
 
         return new Response('Page content is unavailable.', $status, [
             'X-Annabel-Reference' => $reference, 'X-Annabel-Error-Code' => 'content_unavailable',

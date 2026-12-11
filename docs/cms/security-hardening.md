@@ -257,6 +257,12 @@ logs a fixed message with that reference through the configured PSR-3 logger,
 or through the PHP error log when the configured logger is absent or throws.
 The response preserves its reference when diagnostics are unavailable.
 
+Automatic diagnostics for correlated asset, theme, component, module and
+page-authoring failures use fixed event names and selected metadata. Theme
+and component records can include an admitted artifact-relative source
+position. Log consumers that relied on raw exception messages or host paths
+should look up the reference, artifact identity and source position instead.
+
 Qualify delivery from the deployed PHP-FPM and CLI profiles to the selected
 private sinks. Verify access, secret redaction, reference lookup, retention,
 and operator alerts for lost delivery. Library and CMS tests cover the fields

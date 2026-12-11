@@ -92,7 +92,7 @@ Emergency withdrawal is an explicit ANN-003 operator action and can
 invalidate already-issued URLs.
 
 Correlate a user's failure reference with the private log for theme
-identity, entry and observed resolution boundaries. Razor diagnostics
-may include compiled source locations. Use only verified source line
-information when reporting an author error, and document upstream
-mapping limitations separately.
+identity, entry and observed resolution boundaries. Source positions refer
+to admitted artifact-relative template paths. Use the reported precision
+to distinguish a mapped line from the nearest boundary. Keep absolute
+runtime paths and exception messages outside the automatic diagnostic record.

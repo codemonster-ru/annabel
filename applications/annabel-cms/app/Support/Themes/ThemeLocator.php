@@ -11,6 +11,9 @@ final class ThemeLocator implements LocatorInterface
     /** @var list<array{name:string,file:?string}> */
     private array $boundaries = [];
 
+    /** @var array<string,string> */
+    private array $sources = [];
+
     /** @param array<string,array{path:string,sha256:string}> $map */
     public function __construct(private readonly string $root, private readonly array $map)
     {
@@ -28,12 +31,21 @@ final class ThemeLocator implements LocatorInterface
             throw new ThemeFailure('theme_template_undeclared');
         }
 
-        return ThemeArtifact::verify($this->root, $template['path'], $template['sha256'], template: true);
+        $path = ThemeArtifact::verify($this->root, $template['path'], $template['sha256'], template: true);
+        $this->sources[$path] = $template['path'];
+
+        return $path;
     }
 
     /** @return list<array{name:string,file:?string}> */
     public function boundaries(): array
     {
         return $this->boundaries;
+    }
+
+    /** @return array<string,string> */
+    public function sources(): array
+    {
+        return $this->sources;
     }
 }

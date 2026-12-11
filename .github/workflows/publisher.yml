@@ -1,29 +1,24 @@
-name: Package Publisher
+name: Annabel one-time App scope probe
 
 on:
     workflow_dispatch:
         inputs:
             mode:
-                description: Publication mode
                 type: choice
                 options: [branch, stable, autonomous]
                 required: true
             source:
-                description: Qualified canonical main commit (full SHA)
                 type: string
                 required: true
             packages:
-                description: Comma-separated package IDs for branch publication
                 type: string
                 required: false
             tag:
-                description: Canonical package tag for stable publication
                 type: string
                 required: false
 
 permissions:
     contents: read
-    actions: read
 
 concurrency:
     group: annabel-package-publication
@@ -33,192 +28,84 @@ defaults:
     run:
         shell: bash
 
-env:
-    GIT_TERMINAL_PROMPT: '0'
-    PUBLISH_MODE: ${{ inputs.mode }}
-    PUBLISH_SOURCE: ${{ inputs.source }}
-    PUBLISH_PACKAGES: ${{ inputs.packages }}
-    PUBLISH_TAG: ${{ inputs.tag }}
-    ANNABEL_PUBLISH_ENABLED: ${{ vars.ANNABEL_PUBLISH_ENABLED }}
-
 jobs:
-    plan:
-        if: >-
-            ${{ github.repository == 'codemonster-ru/annabel'
-                && github.event_name == 'workflow_dispatch'
-                && github.ref == 'refs/heads/main'
-                && github.ref_protected
-                && github.actor_id == '33142935'
-                && inputs.mode != 'autonomous'
-                && github.run_attempt == '1'
-                && vars.ANNABEL_PUBLISH_ENABLED == 'true' }}
+    check:
         runs-on: ubuntu-latest
-        outputs:
-            plan: ${{ steps.plan.outputs.plan }}
-            sha256: ${{ steps.plan.outputs.sha256 }}
         steps:
-            - &publisher-checkout
-              uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-              with:
-                  ref: ${{ github.sha }}
-                  fetch-depth: 0
-                  persist-credentials: false
-            - name: Prepare read-only publication plan
-              id: plan
+            - &verify_context
+              name: Confirm the inactive protected controller and exact rule pins
               env:
                   GH_TOKEN: ${{ github.token }}
+                  REF_PROTECTED: ${{ github.ref_protected }}
+                  MODE: ${{ inputs.mode }}
+                  SOURCE: ${{ inputs.source }}
+                  PACKAGES: ${{ inputs.packages }}
+                  TAG: ${{ inputs.tag }}
+                  LEGACY_SWITCH: ${{ vars.ANNABEL_PUBLISH_ENABLED }}
+                  AUTONOMOUS_SWITCH: ${{ vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED }}
               run: |
-                  plan="$RUNNER_TEMP/package-publication.json"
-                  python3 .github/scripts/package_publisher.py plan "$plan"
-                  checksum="$(sha256sum "$plan")"
-                  sha256="${checksum%% *}"
-                  encoded="$(base64 --wrap=0 "$plan")"
-                  {
-                      printf 'plan=%s\n' "$encoded"
-                      printf 'sha256=%s\n' "$sha256"
-                  } >> "$GITHUB_OUTPUT"
-                  {
-                      printf '### Publication plan awaiting owner approval\n\n'
-                      printf 'Run `%s`, attempt `%s`, workflow SHA `%s`.\n\n' \
-                          "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_WORKFLOW_SHA"
-                      printf 'Plan SHA-256 `%s`.\n\n' "$sha256"
-                      printf '```json\n'
-                      cat "$plan"
-                      printf '\n```\n'
-                  } >> "$GITHUB_STEP_SUMMARY"
+                  test "$GITHUB_REPOSITORY" = 'codemonster-ru/annabel'
+                  test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
+                  test "$GITHUB_REF" = 'refs/heads/release-control'
+                  test "$REF_PROTECTED" = 'true'
+                  test "$GITHUB_WORKFLOW_REF" = 'codemonster-ru/annabel/.github/workflows/publisher.yml@refs/heads/release-control'
+                  test "$GITHUB_SHA" = "$GITHUB_WORKFLOW_SHA"
+                  test "$GITHUB_RUN_ATTEMPT" = '1'
+                  test "$MODE" = 'autonomous'
+                  test "$SOURCE" = 'qualify-app-scope-only'
+                  test -z "$PACKAGES"
+                  test -z "$TAG"
+                  test -z "$LEGACY_SWITCH"
+                  test -z "$AUTONOMOUS_SWITCH"
+                  test -n "$GH_TOKEN"
+                  python3 - <<'PY'
+                  from http.client import HTTPSConnection
+                  import json
+                  import os
 
-    branch:
-        name: Publish selected branches
-        if: ${{ inputs.mode == 'branch' && vars.ANNABEL_PUBLISH_ENABLED == 'true' }}
-        needs: plan
+                  def read(path, authenticated=True):
+                      headers = {'Accept': 'application/vnd.github+json', 'User-Agent': 'annabel-package-publisher'}
+                      if authenticated:
+                          headers['Authorization'] = f'Bearer {os.environ["GH_TOKEN"]}'
+                      connection = HTTPSConnection('api.github.com', timeout=30)
+                      try:
+                          connection.request('GET', path, headers=headers)
+                          response = connection.getresponse()
+                          if response.status != 200:
+                              raise SystemExit(f'GitHub read {path} returned {response.status}')
+                          return json.load(response)
+                      finally:
+                          connection.close()
+
+                  for name in ('main', 'release-control'):
+                      branch = read(f'/repos/codemonster-ru/annabel/branches/{name}')
+                      assert branch['protected'] is True, name
+                      if name == 'release-control':
+                          assert branch['commit']['sha'] == os.environ['GITHUB_WORKFLOW_SHA']
+                  pins = (
+                      ('codemonster-ru/annabel', 29285126, '2026-12-11T13:59:20.683Z', 'refs/heads/release-control', 'branch', True),
+                      ('codemonster-ru/annabel', 29285089, '2026-12-11T13:58:54.697Z', 'refs/tags/api-resource/v*', 'tag', True),
+                      ('codemonster-ru/api-resource', 29285093, '2026-12-11T13:58:56.897Z', 'refs/tags/v*', 'tag', False),
+                  )
+                  for repo, rule_id, revision, ref, target, auth in pins:
+                      rule = read(f'/repos/{repo}/rulesets/{rule_id}', auth)
+                      assert rule['id'] == rule_id and rule['updated_at'] == revision, (repo, rule_id, rule['updated_at'])
+                      assert rule['target'] == target and rule['source'] == repo and rule['source_type'] == 'Repository'
+                      assert rule['enforcement'] == 'active' and ref in rule['conditions']['ref_name']['include']
+                      assert rule['conditions']['ref_name']['exclude'] == []
+                      types = {entry['type'] for entry in rule['rules']}
+                      assert {'update', 'deletion'} <= types and ('creation' in types) == (target == 'branch')
+                      if target == 'tag' and 'bypass_actors' in rule:
+                          assert rule['bypass_actors'] == []
+                      print(f'Confirmed {repo} ruleset {rule_id}, revision {revision}')
+                  PY
+
+    scope:
+        needs: check
         runs-on: ubuntu-latest
         environment: annabel-publisher
-        permissions:
-            contents: read
-            actions: read
-        steps: &publisher-steps
-            - *publisher-checkout
-            - name: Restore approved plan
-              env:
-                  PLAN_BASE64: ${{ needs.plan.outputs.plan }}
-              run: printf '%s' "$PLAN_BASE64" | base64 --decode > "$RUNNER_TEMP/package-publication.json"
-            - name: Revalidate and publish approved plan
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  ANNABEL_PUBLISH_TOKEN: ${{ secrets.ANNABEL_PUBLISH_TOKEN }}
-                  PUBLISH_PLAN_SHA: ${{ needs.plan.outputs.sha256 }}
-              run: python3 .github/scripts/package_publisher.py publish "$RUNNER_TEMP/package-publication.json"
-
-    stable:
-        name: Publish stable release
-        if: ${{ inputs.mode == 'stable' && vars.ANNABEL_PUBLISH_ENABLED == 'true' }}
-        needs: plan
-        runs-on: ubuntu-latest
-        environment: annabel-publisher
-        permissions:
-            contents: write
-            actions: read
-        steps: *publisher-steps
-
-    autonomous-plan:
-        if: >-
-            ${{ github.repository == 'codemonster-ru/annabel'
-                && github.event_name == 'workflow_dispatch'
-                && github.ref == 'refs/heads/release-control'
-                && github.ref_protected
-                && github.run_attempt == '1'
-                && inputs.mode == 'autonomous'
-                && vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED == 'true' }}
-        runs-on: ubuntu-latest
-        outputs:
-            sha256: ${{ steps.plan.outputs.sha256 }}
-            mirror: ${{ steps.plan.outputs.mirror }}
-            source: ${{ steps.plan.outputs.source }}
-            package_path: ${{ steps.plan.outputs.package_path }}
-            version: ${{ steps.plan.outputs.version }}
-        env: &autonomous-switch
-            ANNABEL_AUTONOMOUS_PUBLISH_ENABLED: ${{ vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED }}
         steps:
-            - *publisher-checkout
-            - name: Prepare read-only stable publication plan
-              id: plan
-              env:
-                  GH_TOKEN: ${{ github.token }}
-              run: |
-                  plan="$(python3 .github/scripts/autonomous_package_publisher.py plan)"
-                  jq -er 'to_entries[] | "\(.key)=\(.value)"' <<< "$plan" >> "$GITHUB_OUTPUT"
-
-    autonomous-quality:
-        needs: autonomous-plan
-        runs-on: ubuntu-latest
-        timeout-minutes: 90
-        permissions:
-            contents: read
-        env:
-            COMPOSER_ROOT_VERSION: dev-main
-        steps:
-            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-              with:
-                  ref: ${{ needs.autonomous-plan.outputs.source }}
-                  persist-credentials: false
-            - name: Verify the exact release source
-              env:
-                  SOURCE: ${{ needs.autonomous-plan.outputs.source }}
-              run: |
-                  test "$(git rev-parse HEAD)" = "$SOURCE"
-                  git switch --force-create main HEAD
-            - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea # v2
-              with:
-                  php-version: '8.5'
-                  coverage: none
-                  extensions: intl, mbstring, pdo_sqlite, redis, sodium
-                  tools: composer:v2
-            - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-              with:
-                  node-version-file: applications/annabel-cms/.nvmrc
-                  package-manager-cache: false
-            - name: Resolve runtime dependencies from the published registry
-              env:
-                  PACKAGE_PATH: ${{ needs.autonomous-plan.outputs.package_path }}
-                  VERSION: ${{ needs.autonomous-plan.outputs.version }}
-              run: |
-                  scratch="$(mktemp -d "$RUNNER_TEMP/registry-deps.XXXXXX")"
-                  jq --arg version "$VERSION" '
-                    {name, version: $version, config: {platform: {php: "8.2.0"}}}
-                    + with_entries(select(.key | IN("require", "conflict", "replace", "provide")))
-                  ' "$PACKAGE_PATH/composer.json" > "$scratch/composer.json"
-                  env -u COMPOSER_ROOT_VERSION COMPOSER_HOME="$scratch/home" \
-                    composer update --working-dir="$scratch" --dry-run --no-dev \
-                    --no-install --no-plugins --no-scripts --no-interaction
-            - name: Prepare the release quality toolchain
-              run: |
-                  composer install --prefer-dist --no-progress --no-interaction
-                  for package in packages/*; do
-                    if [[ ! -f "$package/composer.json" ]]; then continue; fi
-                    composer install --working-dir="$package" --prefer-dist --no-progress --no-interaction
-                  done
-            - name: Run the release quality gate
-              env:
-                  TMPDIR: ${{ runner.temp }}
-              run: |
-                  test "$(npm --version)" = 11.17.0
-                  composer quality
-
-    autonomous-stable:
-        needs: [autonomous-plan, autonomous-quality]
-        if: >-
-            ${{ needs.autonomous-plan.outputs.sha256 != ''
-                && needs.autonomous-plan.outputs.mirror != ''
-                && needs.autonomous-quality.result == 'success'
-                && vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED == 'true' }}
-        runs-on: ubuntu-latest
-        environment: annabel-publisher
-        permissions:
-            contents: write
-            actions: read
-        env: *autonomous-switch
-        steps:
-            - *publisher-checkout
+            - *verify_context
             - name: Create a GitHub App token for one mirror
               id: mirror-token
               uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -226,12 +113,15 @@ jobs:
                   client-id: ${{ vars.ANNABEL_PUBLISH_APP_CLIENT_ID }}
                   private-key: ${{ secrets.ANNABEL_PUBLISH_APP_PRIVATE_KEY }}
                   owner: codemonster-ru
-                  repositories: ${{ needs.autonomous-plan.outputs.mirror }}
+                  repositories: api-resource
                   permission-contents: write
-            - name: Revalidate the plan and create the stable release
+            - name: Confirm the token's exact repository scope without a write
               env:
-                  GH_TOKEN: ${{ github.token }}
-                  ANNABEL_MIRROR_TOKEN: ${{ steps.mirror-token.outputs.token }}
-                  PUBLISH_MIRROR: ${{ needs.autonomous-plan.outputs.mirror }}
-                  PUBLISH_PLAN_SHA: ${{ needs.autonomous-plan.outputs.sha256 }}
-              run: python3 .github/scripts/autonomous_package_publisher.py publish
+                  GH_TOKEN: ${{ steps.mirror-token.outputs.token }}
+              run: |
+                  test -n "$GH_TOKEN"
+                  gh api --method GET 'installation/repositories?per_page=2' | jq -e '
+                    .total_count == 1 and (.repositories | length) == 1
+                    and .repositories[0].full_name == "codemonster-ru/api-resource"
+                    and .repositories[0].archived == false
+                  '

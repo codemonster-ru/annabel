@@ -92,7 +92,6 @@ class SelectTest extends TestCase
         );
     }
 
-
     public function test_pluck_with_alias(): void
     {
         $conn = $this->fakeConnection();

@@ -12,6 +12,9 @@ class SsrBridge
      *     mode: string,
      *     script: string,
      *     cwd: string|null,
+     *     local_timeout_ms: int,
+     *     local_max_input_bytes: int,
+     *     local_max_output_bytes: int,
      *     url: string,
      *     client_path: string,
      *     server_entry: string,
@@ -40,6 +43,9 @@ class SsrBridge
             'mode' => 'production', // SSR runtime mode: development | production
             'script' => 'node_modules/@codemonster-ru/ssr-service/dist/bin/cli.js',
             'cwd' => getcwd(),
+            'local_timeout_ms' => 10_000,
+            'local_max_input_bytes' => 4 * 1024 * 1024,
+            'local_max_output_bytes' => 8 * 1024 * 1024,
             'url' => '',
             'client_path' => '',
             'server_entry' => '',
@@ -63,6 +69,9 @@ class SsrBridge
             'mode' => self::stringConfig($config, 'mode'),
             'script' => self::stringConfig($config, 'script'),
             'cwd' => self::nullableStringConfig($config, 'cwd'),
+            'local_timeout_ms' => self::positiveLimit($config, 'local_timeout_ms'),
+            'local_max_input_bytes' => self::positiveLimit($config, 'local_max_input_bytes'),
+            'local_max_output_bytes' => self::positiveLimit($config, 'local_max_output_bytes'),
             'url' => self::stringConfig($config, 'url'),
             'client_path' => self::stringConfig($config, 'client_path'),
             'server_entry' => self::stringConfig($config, 'server_entry'),
@@ -195,13 +204,14 @@ class SsrBridge
             }
         }
 
-        $result = ProcessHelper::run('node', $args, $payload, $this->config['cwd']);
-
-        if ($result['exitCode'] !== 0) {
-            throw new RuntimeException('Local SSR failed: ' . $result['stderr']);
-        }
-
-        return $result['stdout'];
+        return ProcessHelper::render(
+            $args,
+            $payload,
+            $this->config['cwd'],
+            $this->config['local_timeout_ms'],
+            $this->config['local_max_input_bytes'],
+            $this->config['local_max_output_bytes'],
+        );
     }
 
     /** @param array<string, mixed> $config */
@@ -234,6 +244,17 @@ class SsrBridge
         }
 
         return $config[$key];
+    }
+
+    /** @param array<string, mixed> $config */
+    private static function positiveLimit(array $config, string $key): int
+    {
+        $limit = self::intConfig($config, $key);
+        if ($limit < 1 || $limit > 2_147_483_647) {
+            throw new RuntimeException("SSR config [{$key}] must be between 1 and 2147483647.");
+        }
+
+        return $limit;
     }
 
     /** @param array<string, mixed> $config */

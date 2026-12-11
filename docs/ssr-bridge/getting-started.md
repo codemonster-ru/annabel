@@ -35,3 +35,24 @@ For HTTP transport, set `url` to the HTTP or HTTPS base URL of a renderer
 you trust. The bridge sends the component and props to its `/render` endpoint.
 Only successful responses are returned as HTML. Redirect responses fail
 without sending a request to the redirect destination.
+
+## Local renderer limits
+
+Local rendering accepts three positive integer settings.
+
+| Setting | Default | Scope |
+| --- | ---: | --- |
+| `local_timeout_ms` | 10,000 | Runtime of the renderer in milliseconds, including transfer of its input and output |
+| `local_max_input_bytes` | 4,194,304 | Encoded JSON payload |
+| `local_max_output_bytes` | 8,388,608 | Combined renderer stdout and stderr |
+
+These settings accept values from 1 through 2,147,483,647. Limit failures
+throw a `RuntimeException` and return no partial HTML. The input limit applies
+after JSON encoding. The output limit applies to accepted renderer bytes.
+Runtime buffers and PHP memory use are separate from that limit.
+
+PHP needs access to a writable temporary directory. The caller allows an
+additional second for supervisor startup and cleanup. The supervisor stops
+the direct renderer process. Custom renderers must manage processes they start
+themselves. Ordinary renderer failures throw `Local SSR failed.` without
+the renderer's diagnostics, which may contain rendered data.

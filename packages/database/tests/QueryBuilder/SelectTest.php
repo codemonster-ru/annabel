@@ -2,6 +2,7 @@
 
 namespace Codemonster\Database\Tests\QueryBuilder;
 
+use Codemonster\Database\Connection;
 use Codemonster\Database\Query\QueryBuilder;
 use Codemonster\Database\Tests\TestCase;
 
@@ -45,6 +46,52 @@ class SelectTest extends TestCase
 
         $this->assertStringContainsString('HAVING COUNT(*) > 1', $sql);
     }
+
+    public function test_sqlite_having_compares_integer_thresholds_and_preserves_text_thresholds(): void
+    {
+        $connection = new Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+        $connection->statement('CREATE TABLE users (role TEXT NOT NULL, cohort)');
+        $connection->statement(
+            "INSERT INTO users VALUES ('admin', ?), ('editor', ?), ('editor', ?), ('editor', 'other')",
+            [2, 2, 2],
+        );
+
+        $groupedUsers = $connection->table('users')
+            ->select('role')
+            ->selectRaw('COUNT(*) AS total')
+            ->where('cohort', '=', 2)
+            ->groupBy('role');
+
+        self::assertSame(
+            [['role' => 'editor', 'total' => 2]],
+            (clone $groupedUsers)->having('total', '>', 1)->get(),
+        );
+        self::assertSame([], (clone $groupedUsers)->having('total', '>', '1')->get());
+        self::assertSame(
+            [['role' => 'editor', 'total' => 2]],
+            (clone $groupedUsers)->having('total', '=', PHP_INT_MAX)->orHaving('total', '=', 2)->get(),
+        );
+        self::assertSame(
+            ['unchanged' => '2', 'storage_type' => 'text'],
+            $connection->selectOne(
+                'SELECT :value AS unchanged, typeof(cohort) AS storage_type FROM users WHERE cohort = :value LIMIT 1',
+                ['value' => 2],
+            ),
+        );
+    }
+
+    public function test_sqlite_having_respects_text_affinity_of_the_left_operand(): void
+    {
+        $connection = new Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+        $connection->statement('CREATE TABLE users (role TEXT NOT NULL)');
+        $connection->statement("INSERT INTO users VALUES ('01'), ('1')");
+
+        self::assertSame(
+            [['role' => '1']],
+            $connection->table('users')->select('role')->groupBy('role')->having('role', '=', 1)->get(),
+        );
+    }
+
 
     public function test_pluck_with_alias(): void
     {

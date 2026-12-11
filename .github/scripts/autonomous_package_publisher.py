@@ -225,6 +225,21 @@ def verify_package_inputs(admission, package_policy, target, source, package_pat
             "package split or reconstructed archive does not match the admission")
 
 
+def require_revision_advance(url, previous, candidate, *, approved_legacy_split=False):
+    require(previous != candidate, "stable publication must advance the previous package revision")
+    if split.git("cat-file", "-e", f"{previous}^{{commit}}").returncode:
+        fetched = split.git("fetch", "--no-tags", "--no-write-fetch-head", url, previous)
+        require(not fetched.returncode, "could not fetch the prior stable release revision")
+    ancestry = split.git("merge-base", "--is-ancestor", previous, candidate).returncode
+    if ancestry == 0:
+        return
+    if ancestry == 1 and approved_legacy_split:
+        reverse = split.git("merge-base", "--is-ancestor", candidate, previous).returncode
+        if reverse == 1 and split.git("merge-base", previous, candidate).returncode == 1:
+            return
+    raise FAIL("stable publication source or split does not descend from the prior release")
+
+
 def verify_prior_release(admission, publication, target, token):
     version = admission["version"]
     prior = admission.get("previous")
@@ -252,6 +267,13 @@ def verify_prior_release(admission, publication, target, token):
             and latest_stable_tag(target.url, "") == previous
             and publisher.read_tag(target.url, f"v{previous}")[1] == prior["split"],
             "canonical or mirror prior stable tag does not match the admission")
+    legacy_transition = {"version": version, "source": source, "previous_split": prior["split"],
+                         "split": target.candidate}
+    approved_legacy_split = new[0] != old[0] and publication.get("legacy_split_transition") == legacy_transition
+    require_revision_advance(target.url, prior["split"], target.candidate, approved_legacy_split=approved_legacy_split)
+    if canonical is not None:
+        _, prior_source = publisher.read_canonical_tag(f"{target.package}/v{canonical}")
+        require_revision_advance(publisher.CANONICAL_URL, prior_source, source)
 
 
 def read_repository(token, repository, route, *, missing_ok=False):
@@ -314,6 +336,20 @@ def verify_tag_protection(token, protections):
     require_ruleset(token, mirror.repository, publication.get("rule"), mirror.ref, "refs/tags/v*")
 
 
+def require_release_absence(token, repository, tag):
+    # The public and get-by-tag endpoints cannot establish absence of a draft.
+    for page in range(1, 11):
+        entries, links = publisher.github_release_page(token, repository, page)
+        require(len(entries) <= 100 and all(isinstance(item, dict) and isinstance(item.get("tag_name"), str)
+                                            for item in entries),
+                f"incomplete authenticated GitHub Release evidence for {repository}")
+        require(all(item["tag_name"] != tag for item in entries),
+                f"stable target Release or draft already exists for {repository} {tag}")
+        if len(entries) < 100 and 'rel="next"' not in links:
+            return
+    raise FAIL(f"authenticated GitHub Release listing exceeded the verification limit for {repository}")
+
+
 def apply(plan, protections, env):
     canonical_token, mirror_token = env.get("GH_TOKEN"), env.get("ANNABEL_PUBLISH_TOKEN")
     require(canonical_token and mirror_token, "autonomous Publisher environment credentials are required")
@@ -321,6 +357,8 @@ def apply(plan, protections, env):
             "publication plan drifted after successful read-only admission")
     release = plan.release
     canonical, mirror = plan.updates
+    require_release_absence(canonical_token, publisher.REPOSITORY, release.canonical_tag)
+    require_release_absence(mirror_token, release.repository, release.mirror_tag)
     verify_tag_protection(canonical_token, protections)
     split.publish([canonical], canonical_token)
     verify_tag_protection(canonical_token, protections)

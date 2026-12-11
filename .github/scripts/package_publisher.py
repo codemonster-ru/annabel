@@ -106,7 +106,7 @@ def approved_request(env):
     return Request(run, "1", workflow, source, mode, packages, tag)
 
 
-def github_request(token, path, *, payload=None, missing_ok=False, public=False):
+def github_request(token, path, *, payload=None, missing_ok=False, public=False, paginated=False):
     if not token and (not public or payload is not None):
         raise split.SplitFailure("GitHub credentials are required for publication")
     connection = HTTPSConnection("api.github.com", timeout=30)
@@ -130,8 +130,11 @@ def github_request(token, path, *, payload=None, missing_ok=False, public=False)
             action = "confirm GitHub Release creation" if creating else "verify publication evidence"
             raise split.SplitFailure(f"GitHub could not {action}: HTTP {result.status}")
         document = json.load(result)
-        if not isinstance(document, dict):
+        expected_type = list if paginated else dict
+        if not isinstance(document, expected_type):
             raise split.SplitFailure("GitHub publication response has an unexpected format")
+        if paginated:
+            return document, result.getheader("Link", "")
         return document
     except (HTTPException, OSError, ValueError) as failure:
         action = "GitHub Release creation was not confirmed" if creating else "GitHub publication evidence is unavailable"
@@ -146,6 +149,10 @@ def github_read(token, path, *, missing_ok=False):
 
 def github_read_public(path, *, missing_ok=False):
     return github_request(None, path, missing_ok=missing_ok, public=True)
+
+
+def github_release_page(token, repository, page):
+    return github_request(token, f"/repos/{repository}/releases?per_page=100&page={page}", paginated=True)
 
 
 def qualify_source(request, token, *, separate_controller=False):

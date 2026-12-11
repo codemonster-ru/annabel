@@ -2,6 +2,12 @@
 
 All significant changes to this project will be documented in this file.
 
+## [2.4.0] - 2026-12-11
+
+- Correct SQLite key and foreign-key behavior and provide an explicit compatibility preflight for existing SQLite databases.
+- Correct grouped predicates, pagination offsets and numeric HAVING behavior in the query builder.
+- Back up and inspect existing SQLite databases. Resolve rejected legacy schemas through the documented SQLite upgrade procedure before continuing.
+
 ## [2.3.0] - 2026-12-02
 
 ### Added

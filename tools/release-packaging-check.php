@@ -24,7 +24,8 @@ foreach ($publicManifests as $composerFile) {
     inspectReleaseFiles($root, $composerFile, $violations);
 }
 
-inspectSplitWorkflow($root, $violations);
+inspectSplitWorkflows($root, $violations);
+inspectMirrorInventory($root, $publicManifests, $violations);
 inspectPackageTestMatrix($root, $packageManifests, $violations);
 inspectCmsAssets($root, $violations);
 
@@ -242,39 +243,82 @@ function inspectCmsAssetBundle(
 /**
  * @param list<string> $violations
  */
-function inspectSplitWorkflow(string $root, array &$violations): void
+function inspectSplitWorkflows(string $root, array &$violations): void
 {
-    $workflowFile = $root . '/.github/workflows/split.yml';
+    $splitFile = '.github/workflows/split-ci.yml';
+    $publisherFile = '.github/workflows/publisher.yml';
 
-    if (!is_file($workflowFile)) {
-        $violations[] = '.github/workflows/split.yml: split workflow is missing';
+    if (is_file($root . '/.github/workflows/split.yml')) {
+        $violations[] = '.github/workflows/split.yml: retired publication workflow must remain absent';
+    }
+
+    if (!is_file($root . '/' . $splitFile) || !is_file($root . '/' . $publisherFile)) {
+        $violations[] = 'Release packaging requires both the Split Packages and Publisher workflows';
 
         return;
     }
 
-    $contents = (string) file_get_contents($workflowFile);
-    $packageIds = splitPackageIds($contents);
+    $split = (string) file_get_contents($root . '/' . $splitFile);
+    $publisher = (string) file_get_contents($root . '/' . $publisherFile);
 
-    foreach ($packageIds as $packageId) {
-        $tagPattern = "- '{$packageId}/v*.*.*'";
+    if (!str_contains($split, 'run: python3 .github/scripts/split_packages.py qualify')
+        || preg_match('/^[ \t]*(?:tags|tags-ignore|workflow_dispatch|environment):|\bcontents:[ \t]*write\b|\bsecrets\.|\bgit[ \t]+push\b|(?:split_packages|package_publisher)\.py[ \t]+publish\b/m', $split)) {
+        $violations[] = "{$splitFile}: qualification must stay read-only and use the exact split check";
+    }
 
-        if (!str_contains($contents, $tagPattern)) {
-            $violations[] = ".github/workflows/split.yml: package {$packageId} is missing tag trigger {$tagPattern}";
-        }
+    if (!preg_match('/^on:\R[ \t]+workflow_dispatch:/m', $publisher)
+        || preg_match('/^[ \t]+(?:push|pull_request|pull_request_target|workflow_call|workflow_run|repository_dispatch|release|schedule|tags):/m', $publisher)
+        || !str_contains($publisher, 'run: python3 .github/scripts/package_publisher.py publish ')) {
+        $violations[] = "{$publisherFile}: package publication must use only manual Publisher dispatch";
     }
 }
 
 /**
- * @return list<string>
+ * @param list<string> $publicManifests
+ * @param list<string> $violations
  */
-function splitPackageIds(string $workflowContents): array
+function inspectMirrorInventory(string $root, array $publicManifests, array &$violations): void
 {
-    preg_match_all('/^\s+- id:\s*([a-z0-9-]+)\s*$/m', $workflowContents, $matches);
+    $inventoryFile = '.github/scripts/package-mirrors.tsv';
 
-    $packageIds = $matches[1];
-    sort($packageIds);
+    if (!is_file($root . '/' . $inventoryFile)) {
+        $violations[] = "{$inventoryFile}: package mirror inventory is missing";
 
-    return array_values(array_unique($packageIds));
+        return;
+    }
+
+    $expected = [];
+
+    foreach ($publicManifests as $composerFile) {
+        $directory = relativePath($root, dirname($composerFile));
+        $name = basename($directory);
+        $packageId = match ($directory) {
+            'skeleton/annabel-skeleton' => 'skeleton',
+            'applications/annabel-cms' => 'cms',
+            default => $name,
+        };
+        $mirror = $packageId === 'framework' ? 'annabel-framework' : $name;
+        $expected[$directory] = "{$packageId}\t{$directory}\tcodemonster-ru/{$mirror}";
+    }
+
+    $entries = file($root . '/' . $inventoryFile, FILE_IGNORE_NEW_LINES) ?: [];
+
+    foreach ($entries as $index => $entry) {
+        $columns = explode("\t", $entry);
+
+        if (count($columns) !== 3 || ($expected[$columns[1]] ?? null) !== $entry) {
+            $line = $index + 1;
+            $violations[] = "{$inventoryFile}: invalid or duplicate package mirror entry on line {$line}";
+
+            continue;
+        }
+
+        unset($expected[$columns[1]]);
+    }
+
+    foreach ($expected as $directory => $entry) {
+        $violations[] = "{$inventoryFile}: missing mirror entry for {$directory}";
+    }
 }
 
 function relativePath(string $root, string $path): string

@@ -106,6 +106,11 @@ class Connection implements ConnectionInterface
             $this->pdo = new PDO($dsn);
             $this->pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
             $this->pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+            $this->pdo->exec('PRAGMA foreign_keys = ON');
+            $foreignKeys = $this->pdo->query('PRAGMA foreign_keys');
+            if ($foreignKeys === false || (int) $foreignKeys->fetchColumn() !== 1) {
+                throw new QueryException('SQLite foreign key enforcement could not be enabled.', 'PRAGMA foreign_keys');
+            }
         } catch (PDOException $e) {
             throw new QueryException($e->getMessage(), $dsn, [], (int) $e->getCode(), $e);
         }

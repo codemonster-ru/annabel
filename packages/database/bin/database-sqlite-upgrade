@@ -1,0 +1,10 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Codemonster\Database\SQLiteUpgrade\Upgrade;
+
+require $_composer_autoload_path ?? dirname(__DIR__) . '/vendor/autoload.php';
+
+exit((new Upgrade())->handle(array_values(array_slice($argv, 1))));

@@ -23,7 +23,8 @@
         }
     ],
     "bin": [
-        "bin/database"
+        "bin/database",
+        "bin/database-sqlite-upgrade"
     ],
     "require": {
         "php": ">=8.2",

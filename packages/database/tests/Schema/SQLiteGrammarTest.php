@@ -33,7 +33,7 @@ class SQLiteGrammarTest extends TestCase
 
         $sql = $grammar->compileCreate($blueprint);
 
-        $this->assertStringContainsString('"id" INTEGER', $sql[0]);
+        $this->assertStringContainsString('"id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT', $sql[0]);
         $this->assertStringContainsString('"created_at" TEXT', $sql[0]);
         $this->assertStringContainsString('"updated_at" TEXT', $sql[0]);
     }
@@ -47,7 +47,7 @@ class SQLiteGrammarTest extends TestCase
 
         $sql = $grammar->compileCreate($blueprint);
 
-        $this->assertStringContainsString('"widget_id" INTEGER', $sql[0]);
+        $this->assertStringContainsString('"widget_id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT', $sql[0]);
         $this->assertStringNotContainsString('PRIMARY KEY ("widget_id")', $sql[0]);
     }
 

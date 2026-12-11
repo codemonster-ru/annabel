@@ -64,9 +64,11 @@ class PaginatedResourceCollection extends ResourceCollection
         $fragment = isset($target[1]) ? '#' . $target[1] : '';
         [$path, $pathQuery] = explode('?', $target[0], 2) + [1 => ''];
 
+        $isBracketedPage = static fn (string $name): bool =>
+            str_starts_with($name, 'page[') && str_contains($name, ']');
         $query = array_filter(
             $this->query,
-            static fn (string $name): bool => !str_starts_with($name, 'page['),
+            static fn (string $name): bool => !$isBracketedPage($name),
             ARRAY_FILTER_USE_KEY,
         );
         $query['page'] = $page;
@@ -74,7 +76,7 @@ class PaginatedResourceCollection extends ResourceCollection
         $parameters = [];
         foreach (explode('&', $pathQuery) as $parameter) {
             $name = urldecode(explode('=', $parameter, 2)[0]);
-            if ($parameter !== '' && !isset($query[$name]) && !str_starts_with($name, 'page[')) {
+            if ($parameter !== '' && !isset($query[$name]) && !$isBracketedPage($name)) {
                 $parameters[] = $parameter;
             }
         }

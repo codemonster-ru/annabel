@@ -82,17 +82,18 @@ class ApiResourceTest extends TestCase
             'next_page' => 3,
             'prev_page' => 1,
         ], '/users?%73tatus=stale&tag=one&tag=%2ftwo&filter.color=blue&flag&mode=compact'
-            . '&p%61ge=8&page=7&page%5B%5D=6#results?view=grid', [
+            . '&page%5Bmode=raw&p%61ge=8&page=7&page%5Bmode%5D=6#results?view=grid', [
             'status' => 'active',
             'mode' => null,
             'page' => 99,
             'page[]' => 5,
+            'page[format' => 'explicit',
         ])->resolve();
 
-        $target = '/users?tag=one&tag=%2ftwo&filter.color=blue&flag&mode=compact&status=active';
+        $target = '/users?tag=one&tag=%2ftwo&filter.color=blue&flag&mode=compact&page%5Bmode=raw&status=active';
         self::assertSame([
-            'prev' => $target . '&page=1#results?view=grid',
-            'next' => $target . '&page=3#results?view=grid',
+            'prev' => $target . '&page=1&page%5Bformat=explicit#results?view=grid',
+            'next' => $target . '&page=3&page%5Bformat=explicit#results?view=grid',
         ], $resolved['links']);
     }
 

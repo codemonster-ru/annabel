@@ -59,7 +59,8 @@
     "2026_12_07_000007_create_page_drafts_table": "7e148f9ab886a4121a5a3b9517b1096b148c839fb4fa7c2fcef05dc9b480c073",
     "2026_12_07_000008_create_page_draft_media_table": "2eb3985b0a1a4aa985e2760316c3a18619bbfdcca19ba63ff2e4ba79bdc42346",
     "2026_12_07_000009_create_page_draft_categories_table": "0d732423949e3a56269c5feae3225788825bf5f51cfc5cd7fdfcaeff4a92c6f0",
-    "2026_12_07_000010_create_page_content_revisions_table": "e2bf8a05a6506df0e9f28daeccd39568965a92c6c1682a67d9bd3e4140a8f820"
+    "2026_12_07_000010_create_page_content_revisions_table": "e2bf8a05a6506df0e9f28daeccd39568965a92c6c1682a67d9bd3e4140a8f820",
+    "2026_12_11_000002_add_reservation_token_to_password_reset_jobs": "cb679d3a86144ccb7317a31680c8a16e112a9dce22bc745dce3e2dc9eecbada8"
   },
   "seeds": {
     "2025_12_19_000010_groups_seeder": "ebfe0240cab238e97610e1f4e8bb856b2f56d2cc8996a04b201682494061bc03",

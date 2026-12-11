@@ -94,37 +94,20 @@ composer quality
 
 ## Package Splits
 
-Package repositories are updated from this monorepo by the `Split Packages`
-workflow. The workflow requires a `MONOREPO_SPLIT_TOKEN` secret with write
-access to the target repositories.
+`Split Packages` validates the package subtrees and mirror refs without writing
+to package repositories. Merging to Annabel's `main` runs this validation.
+Package mirrors are publishing targets. Make code changes in this monorepo.
 
-All package releases use package-scoped tags in the monorepo:
+The manual `Package Publisher` workflow has separate branch and stable operations.
+Packagist `dev-main` follows the last explicitly published mirror branch.
+A stable release uses a package-scoped monorepo tag such as `framework/v1.15.0`
+and a matching mirror tag such as `v1.15.0`. The branch stays at its last
+approved revision unless a separate branch publication advances it.
 
-```bash
-git tag framework/v1.15.0
-git push origin framework/v1.15.0
-```
-
-```bash
-git tag support/v1.5.0
-git push origin support/v1.5.0
-```
-
-The split workflow pushes the package contents and a normal Composer tag, such
-as `v1.5.0`, to the target package repository. The framework package target is
-`codemonster-ru/annabel-framework`; the public `codemonster-ru/annabel`
-repository remains the monorepo. The skeleton target is
-`codemonster-ru/annabel-skeleton`, and the CMS target is
-`codemonster-ru/annabel-cms`.
-
-Split repositories are publishing mirrors and should be treated as read-only.
-Make code changes in this monorepo only. Public Packagist packages should point
-to the split repositories, including `codemonster-ru/annabel`, which should use
-the `codemonster-ru/annabel-framework` split repository as its source.
-
-Every push to monorepo `main` updates the `main` branch of each split
-repository. Package-scoped tags publish version tags and GitHub releases only
-for the selected package.
+Composer sources stay on their existing mirrors. For example,
+`codemonster-ru/annabel` uses `codemonster-ru/annabel-framework`. See the
+[release policy](maintenance/RELEASE.md) for owner approval, publishing,
+and the migration from the old Split workflow.
 
 ## Annabel CMS
 

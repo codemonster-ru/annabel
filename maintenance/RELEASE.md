@@ -46,38 +46,134 @@ alternative. Such releases must call out the break explicitly.
 
 ## Release Checklist
 
-Before tagging a release:
+Before authorizing a publication:
 
 1. Run `composer quality`.
 2. Review API snapshot changes. If intentional, run
    `composer api:snapshot:update` and document the change.
 3. Update affected package changelogs.
 4. Verify the skeleton remains clean with `composer project:hygiene`.
-5. Verify the target split repository exists and is connected to Packagist.
-6. Merge the release preparation through a verified pull request into protected
-   `main`. Wait for Tests and Split Packages to pass on the exact merged commit.
-7. Tag the monorepo with `PACKAGE_ID/vMAJOR.MINOR.PATCH`, for example
-   `datetime/v1.0.0`.
-8. Verify the package repository received the matching `vMAJOR.MINOR.PATCH`
-   tag and that Packagist indexed the release.
+5. Check the target mirror and its distribution channel. For Packagist
+   packages, verify the registry source and target package version.
+6. Merge the preparation through a verified pull request into protected
+   `main`. Wait for Tests, Commit subjects and Split Packages to succeed on
+   the exact source commit.
 
-## Package mirror synchronization
+## Publisher operations
 
-Split Packages computes the subtree commits and checks every selected mirror
-ref before it publishes any of them. Branch runs select all package mirrors.
-A package tag selects its matching mirror. An existing ref at the planned
-commit is a no-op. A missing ref can be created. A branch update requires
-fast-forward ancestry, and an existing tag at a different SHA stops the run.
+`Split Packages` validates all configured package subtrees against the mirror
+inventory and checks remote refs. A mirror branch may lag the monorepo.
+Divergence or an unexpected package tree fails qualification.
 
-Publication rechecks the remote ref and verifies the ref advertised to the
-normal Git push. A concurrent change or a remote rejection stops publication.
-The log identifies the package, repository, ref, expected and observed SHAs,
-candidate SHA, and reason for failure.
+Start **Actions → Package Publisher** manually from protected `main` with the full qualified
+source SHA. Choose the appropriate operation.
 
-Each mirror is updated independently. If an update fails after other mirrors
-have succeeded, earlier updates stay in place and later mirrors are left
-untouched. After resolving the reported problem, rerun the workflow for the
-same source revision. Refs already at the candidate SHA are skipped. If a
-mirror has diverged or a tag conflicts, investigate the two histories and
-resolve the release or ownership issue through the repository's normal
-workflow.
+- **Branch publication.** List the selected package IDs. The operation
+  fast-forwards their mirror branches, which may update `dev-main` in
+  Packagist. Stable tags and Releases stay at their existing refs.
+- **Stable release.** After qualifying the source, create an authorized
+  package-scoped monorepo tag `PACKAGE_ID/vMAJOR.MINOR.PATCH`, for example
+  `datetime/v1.0.0`. Provide this tag to Publisher. The operation verifies
+  that it resolves to the qualified source, creates the matching
+  `vMAJOR.MINOR.PATCH` tag at the package split, and creates the GitHub
+  Releases. The monorepo Release is excluded from Latest and the mirror
+  Release uses GitHub's legacy Latest selection. Mirror branches stay at
+  their previously authorized revisions. Verify the matching mirror tag,
+  Release and registry version afterward.
+
+GitHub Release creation cannot be conditional on a specific existing tag
+object. Stable publication remains blocked until protection of the exact
+canonical and mirror tag refs is verified before and during Release creation.
+Once created, the tags must be protected against replacement or deletion.
+The Publisher's post-check detects a mismatch after creation. If any check
+fails, stop and inspect the actual tags, Releases and registry. A retry
+requires verified tag protection.
+
+The Publisher first prepares a plan without write credentials. The owner
+checks the run and its first attempt, workflow revision, source, tag where
+applicable, operation, plan digest, targets and expected refs. Approval in the
+protected environment authorizes that execution. The Publisher verifies the
+plan and current refs before writing.
+
+The owner may start and approve a run using the same account. Independent
+engineering reviews remain mandatory. The owner has accepted that a mistaken
+approval, approval of a different workflow on an allowed branch, or account
+compromise can affect both initiation and approval. The environment awaits
+approval and limits the branch. Selecting the correct workflow and exact plan
+is the owner's responsibility.
+
+## Read-only Split cutover
+
+Keep `ANNABEL_PUBLISH_ENABLED` unset at repository level and in all
+organization variable scopes that apply to Annabel. Leave the Publisher
+environment and secret unprovisioned during the read-only cutover.
+
+1. Before the separately authorized merge, record mirror branch heads, all
+   canonical and mirror tags, and registry versions. Identify the old mirror
+   credential and its dependencies with the issuer. Agree on the consequences
+   of revocation and the recovery plan with the owner.
+2. With the owner's separate authorization, disable the legacy Split Packages
+   workflow, ID `288653054` at `.github/workflows/split.yml`, from its **Actions**
+   page. Confirm that specific workflow is disabled. A new workflow file
+   does not retire the old identity or its reruns. The legacy tag path can
+   also write a monorepo Release with `GITHUB_TOKEN`.
+3. Review runs and attempts of that legacy workflow across all refs, including
+   branch, tag and manual runs. Disabling a workflow prevents new runs and
+   reruns but does not cancel queued or active work. Confirm every outstanding
+   run is terminal, cancelling nonterminal legacy runs during the authorized
+   transition. Recheck the disabled state and the run queue before merging.
+4. Revoke the old mirror credential at its issuer after confirming the
+   consequences. Remove the repository-level `MONOREPO_SPLIT_TOKEN` and
+   remove this repository's access to any inherited secret that could supply
+   the same credential. Confirm the old source of write authority is gone.
+   Removing a stored secret alone cannot invalidate a credential already
+   available to a queued or running job. After retiring the credential and
+   immediately before merging, verify again that the legacy workflow is
+   disabled and all its runs across all refs are terminal.
+5. After the separately authorized merge, verify that the active read-only
+   workflow at `.github/workflows/split-ci.yml` has an ID distinct from
+   `288653054` and that the legacy identity remains disabled. Confirm Tests,
+   Commit subjects and Split Packages on the exact merged SHA. Compare mirror
+   branch heads, canonical and mirror tags, and registry refs with the
+   baseline. Keep Publisher unprovisioned and disabled.
+
+## Publisher setup and activation
+
+Complete the read-only cutover and independent qualification on isolated
+targets before authorizing Publisher activation.
+
+1. In **Settings → Environments**, configure `annabel-publisher` with required
+   reviewer `KolesnikovKirill`. Select **Branch** `main` in **Deployment
+   branches and tags**. Disable administrator bypass and allow the approved
+   same-account confirmation. Verify these settings before storing a secret.
+2. Put the new scoped mirror credential in `ANNABEL_PUBLISH_TOKEN` **only** in
+   `annabel-publisher`. The credential must have write access to the authorized
+   mirrors. Keep it out of repository and organization secret scopes used by
+   this repository. Leave the old credential revoked.
+3. After separate owner authorization for activation, set
+   `ANNABEL_PUBLISH_ENABLED` to `true` in **Settings → Secrets and variables →
+   Actions → Variables**.
+
+If recovery is needed, unset the activation variable and stop outstanding
+publishing runs. Keep read-only Split validation active, with the old workflow
+disabled and its credential revoked. Resume distribution through an approved
+Publisher run after checking the cause and current refs.
+
+## Mirror updates and retries
+
+Publisher uses the same split algorithm as Split Packages. It checks all
+selected mirror refs before writing. An existing ref at the requested commit
+is a no-op. A branch update requires fast-forward ancestry. An existing tag
+at a different SHA stops the operation.
+
+Publication checks the remote ref and the ref advertised to a normal Git
+push. A concurrent change or a remote rejection stops publication. The
+result records the package, repository, ref, expected and observed SHAs,
+candidate SHA and reason for failure.
+
+Mirrors are updated independently. After a partial publication, retain the
+successful updates and inspect the remainder. For a retry, dispatch a new
+run with the same qualified source, operation, target set and tag. Review and
+approve the new plan. Refs already at the candidate SHA are skipped. A
+diverged mirror or conflicting tag requires reconciliation through the
+repository's normal workflow.

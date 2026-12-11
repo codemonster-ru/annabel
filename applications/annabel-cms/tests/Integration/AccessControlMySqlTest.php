@@ -309,6 +309,10 @@ final class AccessControlMySqlTest extends TestCase
         self::assertSame(202, $this->call('POST', $invite, $body)->getStatusCode());
         $queue = db()->table('cms_password_reset_jobs')->first();
         self::assertNotNull($queue);
+        self::assertArrayHasKey('reservation_token', $queue);
+        self::assertNull($queue['reservation_token']);
+        self::assertTrue(db()->table('migrations')
+            ->where('migration', '2026_12_11_000002_add_reservation_token_to_password_reset_jobs')->exists());
         $job = json_decode($queue['payload'], true, flags: JSON_THROW_ON_ERROR);
         self::assertSame(['user_id', 'purpose', 'request_id', 'requested_at'], array_keys($job));
         $first = $email->issue($target, AccountEmailPurpose::Invitation, $job['request_id']);

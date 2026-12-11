@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -159,12 +160,8 @@ class PackagePublisherTest(unittest.TestCase):
         with patch.object(publisher, "ensure_release") as create_release:
             publisher.apply_plan(request, self.plan_file, env)
         self.assertEqual(create_release.call_args_list, [
-            call(
-                publisher.REPOSITORY, canonical_tag, self.source, "Fixture release notes",
-                env["GH_TOKEN"], canonical=True,
-            ),
-            call(release.repository, "v1.2.3", release.mirror_commit, "Fixture release notes",
-                 env["ANNABEL_PUBLISH_TOKEN"]),
+            call(release, "Fixture release notes", env["GH_TOKEN"], canonical=True),
+            call(release, "Fixture release notes", env["ANNABEL_PUBLISH_TOKEN"]),
         ])
         self.assertEqual(self.mirror_ref("beta", "refs/tags/v1.2.3"), release.mirror_commit)
         self.assertIsNone(self.mirror_ref("beta", publisher.MAIN))
@@ -268,29 +265,85 @@ class PackagePublisherTest(unittest.TestCase):
         self.assertIsNone(self.mirror_ref("alpha", publisher.MAIN))
 
 
-class ReleaseCommandTest(unittest.TestCase):
-    @patch.object(publisher, "github_read", return_value=None)
-    @patch.object(publisher.subprocess, "run")
-    def test_release_checks_existing_tag_and_exact_target(self, command, read):
-        command.return_value = Mock(returncode=0)
-        commit = "a" * 40
-        publisher.ensure_release(
-            publisher.REPOSITORY, "alpha/v1.2.3", commit, "Fixture notes", "fixture-token", canonical=True,
+class ReleaseRequestTest(unittest.TestCase):
+    def setUp(self):
+        self.release = publisher.Release(
+            "alpha/v1.2.3", "a" * 40, "b" * 40, "v1.2.3",
+            "codemonster-ru/fixture", "packages/fixture", "c" * 40,
         )
-        read.assert_called_once_with(
-            "fixture-token", f"/repos/{publisher.REPOSITORY}/releases/tags/alpha%2Fv1.2.3", missing_ok=True,
-        )
-        argv = command.call_args.args[0]
-        self.assertIn("--verify-tag", argv)
-        self.assertEqual(argv[argv.index("--target") + 1], commit)
-        self.assertIn("--latest=false", argv)
-        self.assertNotIn("fixture-token", argv)
 
-    @patch.object(publisher, "github_read", return_value={"tag_name": "v1.2.3", "draft": False, "prerelease": False})
-    @patch.object(publisher.subprocess, "run")
-    def test_confirmed_release_retry_does_not_create_again(self, command, read):
-        publisher.ensure_release("codemonster-ru/fixture", "v1.2.3", "a" * 40, "", "fixture-token")
-        command.assert_not_called()
+    def test_release_preserves_latest_policy_and_checks_tag_immediately_before_create(self):
+        for canonical, repository, tag, commit, latest in (
+            (True, publisher.REPOSITORY, "alpha/v1.2.3", "b" * 40, "false"),
+            (False, self.release.repository, "v1.2.3", "c" * 40, "legacy"),
+        ):
+            with self.subTest(canonical=canonical):
+                calls = Mock()
+                calls.lookup.return_value = None
+                calls.create.return_value = {"tag_name": tag, "draft": False, "prerelease": False}
+                with (
+                    patch.object(publisher, "github_read", calls.lookup),
+                    patch.object(publisher, "verify_canonical_tag", calls.canonical),
+                    patch.object(publisher, "verify_mirror_tag", calls.mirror),
+                    patch.object(publisher, "github_request", calls.create),
+                ):
+                    publisher.ensure_release(self.release, "Fixture notes", "fixture-token", canonical=canonical)
+                encoded_tag = tag.replace("/", "%2F")
+                self.assertEqual(calls.mock_calls, [
+                    call.lookup("fixture-token", f"/repos/{repository}/releases/tags/{encoded_tag}", missing_ok=True),
+                    call.canonical(self.release) if canonical else call.mirror(self.release),
+                    call.create("fixture-token", f"/repos/{repository}/releases", payload={
+                        "tag_name": tag, "target_commitish": commit, "name": tag, "body": "Fixture notes\n",
+                        "draft": False, "prerelease": False, "make_latest": latest,
+                    }),
+                ])
+
+    def test_changed_approved_tag_prevents_create(self):
+        with (
+            patch.object(publisher, "github_read", return_value=None),
+            patch.object(publisher, "verify_mirror_tag", side_effect=split.SplitFailure("unconfirmed mirror tag")),
+            patch.object(publisher, "github_request") as create,
+        ):
+            with self.assertRaisesRegex(split.SplitFailure, "unconfirmed mirror tag"):
+                publisher.ensure_release(self.release, "", "fixture-token")
+        create.assert_not_called()
+
+    def test_existing_confirmed_release_is_a_no_op(self):
+        response = {"tag_name": "v1.2.3", "draft": False, "prerelease": False}
+        with (
+            patch.object(publisher, "github_read", return_value=response),
+            patch.object(publisher, "github_request") as create,
+        ):
+            publisher.ensure_release(self.release, "", "fixture-token")
+        create.assert_not_called()
+
+    def test_existing_draft_or_prerelease_blocks_without_implicit_update(self):
+        for flag in ("draft", "prerelease"):
+            response = {"tag_name": "v1.2.3", flag: True}
+            with (
+                self.subTest(flag=flag),
+                patch.object(publisher, "github_read", return_value=response),
+                patch.object(publisher, "github_request") as create,
+            ):
+                with self.assertRaisesRegex(split.SplitFailure, "GitHub Release is incompatible"):
+                    publisher.ensure_release(self.release, "", "fixture-token")
+                create.assert_not_called()
+
+    @patch.object(publisher, "HTTPSConnection")
+    def test_create_uses_json_rest_request_on_pinned_github_host(self, https):
+        connection = https.return_value
+        response = connection.getresponse.return_value
+        response.status = 201
+        response.read.return_value = b'{"tag_name":"v1.2.3"}'
+        path = "/repos/codemonster-ru/fixture/releases"
+        payload = {"tag_name": "v1.2.3", "make_latest": "legacy"}
+        self.assertEqual(publisher.github_request("fixture-token", path, payload=payload), {"tag_name": "v1.2.3"})
+        https.assert_called_once_with("api.github.com", timeout=30)
+        args, kwargs = connection.request.call_args
+        self.assertEqual(args, ("POST", path))
+        self.assertEqual(json.loads(kwargs["body"]), payload)
+        self.assertEqual(kwargs["headers"]["Content-Type"], "application/json")
+        connection.close.assert_called_once()
 
 
 if __name__ == "__main__":

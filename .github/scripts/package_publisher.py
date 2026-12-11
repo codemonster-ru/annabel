@@ -10,9 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from urllib.parse import quote, urlencode
 
 import split_packages as split
@@ -107,29 +105,41 @@ def approved_request(env):
     return Request(run, "1", workflow, source, mode, packages, tag)
 
 
-def github_read(token, path, *, missing_ok=False):
+def github_request(token, path, *, payload=None, missing_ok=False):
     if not token:
-        raise split.SplitFailure("GitHub read credentials are required for qualification")
+        raise split.SplitFailure("GitHub credentials are required for publication")
     connection = HTTPSConnection("api.github.com", timeout=30)
+    creating = payload is not None
     try:
-        connection.request("GET", path, headers={
+        headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
             "User-Agent": "annabel-package-publisher",
-        })
+        }
+        body = None
+        if creating:
+            body = json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        connection.request("POST" if creating else "GET", path, body=body, headers=headers)
         result = connection.getresponse()
-        if result.status == 404 and missing_ok:
+        if result.status == 404 and missing_ok and not creating:
             return None
-        if result.status != 200:
-            raise split.SplitFailure(f"GitHub could not verify publication evidence: HTTP {result.status}")
+        if result.status != (201 if creating else 200):
+            action = "confirm GitHub Release creation" if creating else "verify publication evidence"
+            raise split.SplitFailure(f"GitHub could not {action}: HTTP {result.status}")
         document = json.load(result)
         if not isinstance(document, dict):
-            raise split.SplitFailure("GitHub publication evidence has an unexpected format")
+            raise split.SplitFailure("GitHub publication response has an unexpected format")
         return document
     except (HTTPException, OSError, ValueError) as failure:
-        raise split.SplitFailure("GitHub publication evidence is unavailable") from failure
+        action = "GitHub Release creation was not confirmed" if creating else "GitHub publication evidence is unavailable"
+        raise split.SplitFailure(action) from failure
     finally:
         connection.close()
+
+
+def github_read(token, path, *, missing_ok=False):
+    return github_request(token, path, missing_ok=missing_ok)
 
 
 def qualify_source(request, token):
@@ -262,28 +272,38 @@ def release_notes(plan):
     return "\n".join(notes).strip() or f"Release {release.canonical_tag}"
 
 
-def ensure_release(repository, tag, commit, notes, token, *, canonical=False):
-    path = f"/repos/{repository}/releases/tags/{quote(tag, safe='')}"
-    existing = github_read(token, path, missing_ok=True)
+def verify_release_document(document, repository, tag):
+    if document.get("tag_name") != tag or document.get("draft") or document.get("prerelease"):
+        raise split.SplitFailure(f"GitHub Release is incompatible for {repository} {tag}")
+
+
+def ensure_release(release, notes, token, *, canonical=False):
+    if canonical:
+        repository, tag, commit = REPOSITORY, release.canonical_tag, release.tag_commit
+    else:
+        repository, tag, commit = release.repository, release.mirror_tag, release.mirror_commit
+    path = f"/repos/{repository}/releases"
+    existing = github_read(token, f"{path}/tags/{quote(tag, safe='')}", missing_ok=True)
     if existing is not None:
-        if existing.get("tag_name") != tag or existing.get("draft") or existing.get("prerelease"):
-            raise split.SplitFailure(f"existing GitHub Release is incompatible for {repository} {tag}")
+        verify_release_document(existing, repository, tag)
         print(f"GitHub Release already exists for {repository} {tag}")
         return
-    with TemporaryDirectory(prefix="package-release-notes-") as directory:
-        notes_file = Path(directory) / "notes.md"
-        notes_file.write_text(notes + "\n")
-        args = [
-            "gh", "release", "create", tag, "--repo", repository, "--verify-tag",
-            "--target", commit, "--title", tag, "--notes-file", str(notes_file),
-        ]
-        if canonical:
-            args.append("--latest=false")
-        env = split.git_environment()
-        env["GH_TOKEN"] = token
-        created = subprocess.run(args, env=env, capture_output=True, text=True)
-        if created.returncode:
-            raise split.SplitFailure(f"GitHub Release was not confirmed for {repository} {tag}")
+    payload = {
+        "tag_name": tag,
+        "target_commitish": commit,
+        "name": tag,
+        "body": notes + "\n",
+        "draft": False,
+        "prerelease": False,
+        "make_latest": "false" if canonical else "legacy",
+    }
+    # The release API cannot condition creation on a particular pre-existing tag object.
+    if canonical:
+        verify_canonical_tag(release)
+    else:
+        verify_mirror_tag(release)
+    created = github_request(token, path, payload=payload)
+    verify_release_document(created, repository, tag)
     print(f"GitHub Release created for {repository} {tag}")
 
 
@@ -310,12 +330,10 @@ def apply_plan(request, path, env):
         verify_canonical_tag(release)
         verify_mirror_tag(release)
         notes = release_notes(plan)
-        ensure_release(
-            REPOSITORY, release.canonical_tag, release.tag_commit, notes, gh_token, canonical=True,
-        )
+        ensure_release(release, notes, gh_token, canonical=True)
         verify_canonical_tag(release)
         verify_mirror_tag(release)
-        ensure_release(release.repository, release.mirror_tag, release.mirror_commit, notes, token)
+        ensure_release(release, notes, token)
         verify_canonical_tag(release)
         verify_mirror_tag(release)
 

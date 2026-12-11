@@ -231,13 +231,17 @@ async function confirmAction() {
   const confirmation = lifecyclePlan.value?.confirmation;
   if (!selected || !confirmation || changingModule.value) return;
   changingModule.value = selected.module.name;
-  const body = new FormData();
-  body.set('_token', csrfToken.value);
-  body.set('confirmation', confirmation.token);
-  if (exactDigest.value) body.set('artifact_digest', exactDigest.value);
-  if (selected.action === 'enable') body.set('restore_permissions', '1');
-  const response = await lifecycleStatus.submit(moduleEndpoint(selected.module.name) + '/' + selected.action, body, confirmation.operationId);
-  changingModule.value = '';
+  let response;
+  try {
+    const body = new FormData();
+    body.set('_token', csrfToken.value);
+    body.set('confirmation', confirmation.token);
+    if (exactDigest.value) body.set('artifact_digest', exactDigest.value);
+    if (selected.action === 'enable') body.set('restore_permissions', '1');
+    response = await lifecycleStatus.submit(moduleEndpoint(selected.module.name) + '/' + selected.action, body, confirmation.operationId);
+  } finally {
+    changingModule.value = '';
+  }
   if (response.ok || unknown.value) {
     lifecycleDialog.value = null;
     await loadModules();
@@ -256,8 +260,12 @@ async function activateTarget() {
   body.set('revision', String(value.revision));
   body.set('restore_permissions', '1');
   changingModule.value = value.extension;
-  const result = await lifecycleStatus.submit(moduleEndpoint(value.extension) + '/transition-enable', body, value.id);
-  changingModule.value = '';
+  let result;
+  try {
+    result = await lifecycleStatus.submit(moduleEndpoint(value.extension) + '/transition-enable', body, value.id);
+  } finally {
+    changingModule.value = '';
+  }
   activationDialog.value = false;
   if (!result.ok && !unknown.value) error.value = result.message;
   lifecycleStatus.refresh(value.id);

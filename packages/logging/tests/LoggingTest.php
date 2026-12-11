@@ -112,10 +112,105 @@ class LoggingTest extends TestCase
 
             self::assertStringContainsString('INFO: First {bad} 42', $contents);
             self::assertStringContainsString('"healthy":42', $contents);
-            self::assertStringContainsString('INFO: Second {healthy} {"healthy":{"nested":"ok"}}', $contents);
+            self::assertStringContainsString('INFO: Second {healthy} {"healthy":{"nested":"ok"}', $contents);
+            self::assertStringContainsString('"bad":{"class":', $contents);
+            self::assertStringContainsString('[context limit]', $contents);
             self::assertStringNotContainsString('Unexpected interpolation details', $contents);
             self::assertStringNotContainsString('Unexpected serialization details', $contents);
         } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_context_objects_never_run_conversion_callbacks(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'annabel-logging-context-');
+        self::assertIsString($path);
+        $clock = new FrozenClock(new \DateTimeImmutable('2026-07-31 12:30:00 UTC'));
+        $logger = new FileLogger($path, $clock);
+        $contextValue = new class () implements Stringable, JsonSerializable {
+            public string $detail = 'Only accessible to the application';
+
+            public function __toString(): string
+            {
+                trigger_error('Unexpected interpolation warning', E_USER_WARNING);
+
+                return 'Context interpolation';
+            }
+
+            public function jsonSerialize(): mixed
+            {
+                trigger_error('Unexpected serialization notice', E_USER_NOTICE);
+
+                return ['detail' => 'Context serialization'];
+            }
+        };
+        $message = new class () implements Stringable {
+            public function __toString(): string
+            {
+                return 'Value {object} {scalar}';
+            }
+        };
+        $diagnostics = [];
+
+        try {
+            set_error_handler(static function (int $level, string $message) use (&$diagnostics): bool {
+                $diagnostics[] = [$level, $message];
+
+                return true;
+            });
+
+            try {
+                $logger->info($message, [
+                    'object' => $contextValue,
+                    'nested' => [$contextValue],
+                    'scalar' => 42,
+                ]);
+                trigger_error('Application diagnostic', E_USER_WARNING);
+            } finally {
+                restore_error_handler();
+            }
+
+            self::assertSame([[E_USER_WARNING, 'Application diagnostic']], $diagnostics);
+            self::assertStringContainsString('@anonymous', get_debug_type($contextValue));
+            $json = json_encode([
+                'object' => ['class' => get_debug_type($contextValue)],
+                'nested' => [['class' => get_debug_type($contextValue)]],
+                'scalar' => 42,
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            self::assertSame("[2026-07-31 12:30:00] INFO: Value {object} 42 {$json}\n", file_get_contents($path));
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_context_values_are_bounded_and_invalid_scalars_preserve_siblings(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'annabel-logging-context-');
+        self::assertIsString($path);
+        $clock = new FrozenClock(new \DateTimeImmutable('2026-07-31 12:30:00 UTC'));
+        $logger = new FileLogger($path, $clock);
+        $recursive = [];
+        $recursive['left'] = &$recursive;
+        $recursive['right'] = &$recursive;
+        $handle = fopen('php://temp', 'w+');
+        self::assertIsResource($handle);
+
+        try {
+            $logger->info('Structured context', [
+                'recursive' => $recursive,
+                'wide' => array_fill(0, 4096, 1),
+                'nested' => [INF, NAN, "\xFF", $handle, 'healthy'],
+            ]);
+
+            $json = json_encode([
+                'recursive' => '[context limit]',
+                'wide' => '[context limit]',
+                'nested' => [null, null, "\u{FFFD}", ['type' => 'resource (stream)'], 'healthy'],
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            self::assertSame("[2026-07-31 12:30:00] INFO: Structured context {$json}\n", file_get_contents($path));
+        } finally {
+            fclose($handle);
             unlink($path);
         }
     }
@@ -164,7 +259,8 @@ class LoggingTest extends TestCase
 
         self::assertSame('[1,2]', $logger->formattedContext([1, 2]));
         self::assertSame('{"2":3,"healthy":42}', $logger->formattedContext([2 => 3, 'healthy' => 42]));
-        self::assertSame('[1,null,2]', $logger->formattedContext([1, $broken, 2]));
+        $class = json_encode(get_debug_type($broken), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        self::assertSame('[1,{"class":' . $class . '},2]', $logger->formattedContext([1, $broken, 2]));
         self::assertSame('', $logger->formattedContext([]));
     }
 }

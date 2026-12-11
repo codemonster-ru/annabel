@@ -4,6 +4,7 @@ namespace Codemonster\Logging;
 
 use Codemonster\DateTime\DateTime;
 use Codemonster\DateTime\SystemClock;
+use JsonException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\AbstractLogger;
 use Stringable;
@@ -11,6 +12,9 @@ use Throwable;
 
 class FileLogger extends AbstractLogger
 {
+    private const MAX_CONTEXT_DEPTH = 32;
+    private const MAX_CONTEXT_VALUES = 4096;
+
     protected ClockInterface $clock;
 
     public function __construct(protected string $path, ?ClockInterface $clock = null)
@@ -62,12 +66,8 @@ class FileLogger extends AbstractLogger
         $replace = [];
 
         foreach ($context as $key => $value) {
-            if ($value === null || is_scalar($value) || $value instanceof Stringable) {
-                try {
-                    $replace['{' . $key . '}'] = (string) $value;
-                } catch (Throwable) {
-                    // Leave the placeholder unchanged when a context value cannot be rendered.
-                }
+            if ($value === null || is_scalar($value)) {
+                $replace['{' . $key . '}'] = (string) $value;
             }
         }
 
@@ -89,12 +89,13 @@ class FileLogger extends AbstractLogger
 
         $isList = array_is_list($context);
         $fields = [];
-        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR;
+        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR;
         foreach ($context as $key => $value) {
             try {
-                $encoded = json_encode($value, $flags);
+                $remaining = self::MAX_CONTEXT_VALUES;
+                $encoded = json_encode($this->safeContextValue($value, 0, $remaining), $flags);
                 $fields[] = $isList ? $encoded : json_encode((string) $key, $flags) . ':' . $encoded;
-            } catch (Throwable) {
+            } catch (JsonException) {
                 if ($isList) {
                     $fields[] = 'null';
                 }
@@ -108,5 +109,36 @@ class FileLogger extends AbstractLogger
         $json = implode(',', $fields);
 
         return $isList ? '[' . $json . ']' : '{' . $json . '}';
+    }
+
+    private function safeContextValue(mixed $value, int $depth, int &$remaining): mixed
+    {
+        --$remaining;
+        if ($value === null || is_scalar($value)) {
+            return is_float($value) && !is_finite($value) ? null : $value;
+        }
+
+        if (is_object($value)) {
+            return ['class' => get_debug_type($value)];
+        }
+
+        if (!is_array($value)) {
+            return ['type' => get_debug_type($value)];
+        }
+
+        if ($depth >= self::MAX_CONTEXT_DEPTH || count($value) > $remaining) {
+            return '[context limit]';
+        }
+
+        $normalized = [];
+        foreach ($value as $key => $entry) {
+            if ($remaining === 0) {
+                return '[context limit]';
+            }
+
+            $normalized[$key] = $this->safeContextValue($entry, $depth + 1, $remaining);
+        }
+
+        return $normalized;
     }
 }

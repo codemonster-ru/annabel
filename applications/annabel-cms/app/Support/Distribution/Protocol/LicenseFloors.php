@@ -95,7 +95,8 @@ final class LicenseFloors
      */
     private static function forward(array $next, ?array $old, string $counter): void
     {
-        if ($old !== null && ($next[$counter] < $old[$counter]
+        if ($old !== null && (
+            $next[$counter] < $old[$counter]
             || ($next[$counter] === $old[$counter] && $next['sha256'] !== $old['sha256'])
         )) {
             throw new ProtocolError('license_floor_conflict');

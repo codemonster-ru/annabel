@@ -73,6 +73,50 @@ class ApiResourceTest extends TestCase
         ], $resolved['meta']);
     }
 
+    public function test_pagination_merges_query_parameters_before_the_fragment(): void
+    {
+        $resolved = UserResource::paginated([
+            'data' => [],
+            'per_page' => 10,
+            'current_page' => 2,
+            'next_page' => 3,
+            'prev_page' => 1,
+        ], '/users?%73tatus=stale&tag=one&tag=%2ftwo&filter.color=blue&flag&mode=compact'
+            . '&p%61ge=8&page=7&page%5B%5D=6#results?view=grid', [
+            'status' => 'active',
+            'mode' => null,
+            'page' => 99,
+            'page[]' => 5,
+        ])->resolve();
+
+        $target = '/users?tag=one&tag=%2ftwo&filter.color=blue&flag&mode=compact&status=active';
+        self::assertSame([
+            'prev' => $target . '&page=1#results?view=grid',
+            'next' => $target . '&page=3#results?view=grid',
+        ], $resolved['links']);
+    }
+
+    public function test_boundary_pagination_supports_relative_paths_and_empty_queries(): void
+    {
+        $first = UserResource::paginated([
+            'data' => [],
+            'per_page' => 10,
+            'current_page' => 1,
+            'next_page' => 2,
+            'prev_page' => null,
+        ], 'users?#results')->resolve();
+        $last = UserResource::paginated([
+            'data' => [],
+            'per_page' => 10,
+            'current_page' => 2,
+            'next_page' => null,
+            'prev_page' => 1,
+        ])->resolve();
+
+        self::assertSame(['prev' => null, 'next' => 'users?page=2#results'], $first['links']);
+        self::assertSame(['prev' => '?page=1', 'next' => null], $last['links']);
+    }
+
     public function test_paginated_collection_rejects_invalid_page_values(): void
     {
         $this->expectException(\InvalidArgumentException::class);

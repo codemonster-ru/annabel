@@ -60,10 +60,26 @@ class PaginatedResourceCollection extends ResourceCollection
             return null;
         }
 
-        $query = $this->query;
-        $query['page'] = $page;
-        $separator = str_contains($this->path, '?') ? '&' : '?';
+        $target = explode('#', $this->path, 2);
+        $fragment = isset($target[1]) ? '#' . $target[1] : '';
+        [$path, $pathQuery] = explode('?', $target[0], 2) + [1 => ''];
 
-        return $this->path . $separator . http_build_query($query);
+        $query = array_filter(
+            $this->query,
+            static fn (string $name): bool => !str_starts_with($name, 'page['),
+            ARRAY_FILTER_USE_KEY,
+        );
+        $query['page'] = $page;
+
+        $parameters = [];
+        foreach (explode('&', $pathQuery) as $parameter) {
+            $name = urldecode(explode('=', $parameter, 2)[0]);
+            if ($parameter !== '' && !isset($query[$name]) && !str_starts_with($name, 'page[')) {
+                $parameters[] = $parameter;
+            }
+        }
+        $parameters[] = http_build_query($query, '', '&');
+
+        return $path . '?' . implode('&', $parameters) . $fragment;
     }
 }

@@ -7,20 +7,15 @@
         "php",
         "web",
         "nginx",
-        "db",
-        "phpmyadmin"
+        "db"
     ],
     "shutdownAction": "stopCompose",
     "forwardPorts": [
-        8002,
-        8080
+        8002
     ],
     "portsAttributes": {
         "8002": {
             "label": "Annabel nginx"
-        },
-        "8080": {
-            "label": "phpMyAdmin"
         }
     },
     "customizations": {

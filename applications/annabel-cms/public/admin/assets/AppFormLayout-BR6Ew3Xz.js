@@ -1,0 +1,1 @@
+import{G as e,Q as t,V as n,et as r,ft as i}from"./admin-DrR8jvme.js";var a={__name:`AppFormLayout`,props:{labelWidth:{type:String,default:`minmax(10rem, 25%)`}},setup(a){let o=a,s=n(()=>({"--app-form-layout-label-width":o.labelWidth}));return(n,a)=>(t(),e(`div`,{class:`app-form-layout`,style:i(s.value)},[r(n.$slots,`default`)],4))}};export{a as t};

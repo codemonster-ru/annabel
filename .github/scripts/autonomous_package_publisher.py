@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""Admit and publish one signed stable package release from the protected controller."""
+"""Publish one stable package from a qualified release controller."""
 
-from base64 import b64decode
-from binascii import Error as Base64Error
-from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
 import json
@@ -12,7 +9,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
 import package_publisher as publisher
@@ -22,11 +18,8 @@ import split_packages as split
 CONTROL = "refs/heads/release-control"
 CONFIG = Path(__file__).resolve().parents[1] / "release"
 SWITCH = "ANNABEL_AUTONOMOUS_PUBLISH_ENABLED"
-MAX_DOCUMENT = 24 * 1024
-MAX_SIGNATURE = 4 * 1024
-DIGEST = re.compile(r"[0-9a-f]{64}")
-PACKAGE = re.compile(r"[a-z0-9][a-z0-9-]*")
-RECEIPTS = {"code_review", "qa", "release_manager", "composer_quality", "dependency_resolution"}
+TAG = re.compile(r"[a-z0-9][a-z0-9-]*/" + publisher.STABLE.pattern)
+MIRROR = re.compile(r"codemonster-ru/[a-z0-9][a-z0-9-]*")
 FAIL = split.SplitFailure
 
 
@@ -53,26 +46,7 @@ def read_json(data):
     return obj
 
 
-def decode_input(value, maximum):
-    require(0 < len(value) <= (maximum + 2) // 3 * 4, "invalid signed request size")
-    try:
-        result = b64decode(value, validate=True)
-    except (Base64Error, ValueError) as failure:
-        raise FAIL("invalid signed request encoding") from failure
-    require(0 < len(result) <= maximum, "invalid signed request size")
-    return result
-
-
-def admission_time(value):
-    require(isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value),
-            "release admission timestamp must be UTC")
-    try:
-        return datetime.fromisoformat(value[:-1] + "+00:00")
-    except ValueError as failure:
-        raise FAIL("invalid release admission timestamp") from failure
-
-
-def verified_admission(env):
+def verified_request(env):
     expected = {
         "GITHUB_REPOSITORY": publisher.REPOSITORY,
         "GITHUB_EVENT_NAME": "workflow_dispatch",
@@ -86,28 +60,15 @@ def verified_admission(env):
     require(all(env.get(key) == value for key, value in expected.items()),
             "autonomous publication requires an enabled first dispatch on protected release-control")
     head = split.git("rev-parse", "--verify", "HEAD")
-    require(not head.returncode and text_matches(split.SHA, env.get("GITHUB_WORKFLOW_SHA"))
-            and head.stdout.strip() == env.get("GITHUB_WORKFLOW_SHA") == env.get("GITHUB_SHA"),
+    workflow, source = env.get("GITHUB_WORKFLOW_SHA"), env.get("PUBLISH_SOURCE")
+    require(not head.returncode and text_matches(split.SHA, workflow)
+            and head.stdout.strip() == workflow == env.get("GITHUB_SHA"),
             "autonomous publication requires the exact controller checkout")
-    document = decode_input(env.get("RELEASE_ADMISSION", ""), MAX_DOCUMENT)
-    signature = decode_input(env.get("RELEASE_SIGNATURE", ""), MAX_SIGNATURE)
-    with TemporaryDirectory(prefix="annabel-release-admission-") as temporary:
-        signature_path = Path(temporary, "request.sig")
-        signature_path.write_bytes(signature)
-        result = subprocess.run(
-            ["ssh-keygen", "-Y", "verify", "-f", str(CONFIG / "allowed_signers"),
-             "-I", "annabel-admission", "-n", "annabel-release", "-s", str(signature_path)],
-            input=document, capture_output=True, timeout=15, env=split.git_environment(),
-        )
-    require(result.returncode == 0, "release admission signature is untrusted")
-    admission = read_json(document)
-    require(admission.get("schema") == 1 and admission.get("repository") == publisher.REPOSITORY
-            and admission.get("controller") == env["GITHUB_WORKFLOW_SHA"],
-            "release admission policy, repository or controller does not match")
-    issued, expires = admission_time(admission.get("issued")), admission_time(admission.get("expires"))
-    require(issued <= datetime.now(timezone.utc) < expires <= issued + timedelta(hours=24),
-            "release admission is expired, not yet valid or exceeds 24 hours")
-    return admission
+    run, tag = env.get("GITHUB_RUN_ID", ""), env.get("PUBLISH_TAG", "")
+    require(re.fullmatch(r"[1-9][0-9]*", run) and text_matches(split.SHA, source)
+            and len(tag) <= 120 and text_matches(TAG, tag) and not env.get("PUBLISH_PACKAGES"),
+            "autonomous publication requires an exact source and one canonical stable tag")
+    return publisher.Request(run, "1", workflow, source, "stable", (), tag)
 
 
 def require_ruleset(token, repository, pin, ref, namespace=None):
@@ -126,7 +87,7 @@ def require_ruleset(token, repository, pin, ref, namespace=None):
             and required_scope in includes,
             f"protected ruleset scope or revision changed for {repository} {ref}")
     types = {entry.get("type") for entry in rule.get("rules", [])}
-    require({"update", "deletion"} <= types and (target == "branch" or "creation" not in types),
+    require({"update", "deletion"} <= types and ("creation" in types) == (target == "branch"),
             f"ruleset cannot protect initial stable publication for {repository} {ref}")
     # GitHub hides bypass_actors from read-only callers. The pinned revision comes
     # from the administrator's prior verification, including its bypass list.
@@ -198,31 +159,18 @@ def archive_hash(commit):
     return digest.hexdigest()
 
 
-def verify_package_inputs(admission, package_policy, target, source, package_path):
-    manifest = subprocess.run(["git", "show", f"{source}:{package_path}/composer.json"],
+def package_fingerprint(package_policy, target, request, package_path):
+    manifest = subprocess.run(["git", "show", f"{request.source}:{package_path}/composer.json"],
                               capture_output=True, timeout=15, env=split.git_environment())
-    require(not manifest.returncode and sha256(manifest.stdout).hexdigest() == admission.get("manifest_sha256"),
-            "Composer manifest does not match the admission")
-    contents = read_json(manifest.stdout)
-    name = contents.get("name")
-    require(name == package_policy.get("name"), "Composer package name is outside publication policy")
-    dependencies = admission.get("dependencies")
-    requirements = contents.get("require", {})
-    require(isinstance(requirements, dict), "Composer manifest requirements must be an object")
-    required = {key for key in requirements if key.startswith("codemonster-ru/")}
-    require(isinstance(dependencies, dict) and dependencies.keys() == required,
-            "signed Composer dependency references do not cover the manifest")
-    for dependency, evidence in dependencies.items():
-        require(text_matches(PACKAGE, dependency.removeprefix("codemonster-ru/")) and isinstance(evidence, dict)
-                and text_matches(split.SHA, evidence.get("split"))
-                and isinstance(evidence.get("repository"), str) and evidence["repository"].startswith("codemonster-ru/")
-                and text_matches(PACKAGE, evidence["repository"].removeprefix("codemonster-ru/")),
-                "invalid signed Composer dependency baseline")
-        version_number(evidence.get("version"))
-        verify_registry_ref(dependency, registry_versions(dependency).get(evidence["version"], {}),
-                            evidence["repository"], evidence["split"])
-    require(target.candidate == admission.get("split") and archive_hash(target.candidate) == admission.get("archive_sha256"),
-            "package split or reconstructed archive does not match the admission")
+    require(not manifest.returncode, "release Composer manifest is unavailable")
+    require(read_json(manifest.stdout).get("name") == package_policy.get("name"),
+            "Composer package name is outside publication policy")
+    changelog = split.git("show", f"{request.source}:{package_path}/CHANGELOG.md")
+    version = request.tag.split("/v", 1)[1]
+    require(not changelog.returncode and re.search(rf"^## \[{re.escape(version)}\](?:[ \t]|$)",
+                                                   changelog.stdout, re.MULTILINE),
+            "release version is missing from the package changelog")
+    return {"manifest": sha256(manifest.stdout).hexdigest(), "archive": archive_hash(target.candidate)}
 
 
 def require_revision_advance(url, previous, candidate, *, approved_legacy_split=False):
@@ -240,40 +188,38 @@ def require_revision_advance(url, previous, candidate, *, approved_legacy_split=
     raise FAIL("stable publication source or split does not descend from the prior release")
 
 
-def verify_prior_release(admission, publication, target, token):
-    version = admission["version"]
-    prior = admission.get("previous")
-    require(isinstance(prior, dict) and "canonical" in prior and text_matches(split.SHA, prior.get("split")),
-            "signed previous stable release is required")
-    previous, canonical = prior.get("version"), prior["canonical"]
+def verify_prior_release(request, publication, target, token):
+    version = request.tag.split("/v", 1)[1]
+    previous = latest_stable_tag(target.url, "")
+    canonical = latest_stable_tag(publisher.CANONICAL_URL, f"{target.package}/")
     old, new = version_number(previous), version_number(version)
-    require(canonical is None or version_number(canonical) <= old, "canonical baseline is ahead of the mirror")
-    source = admission["source"]
+    require(canonical is None or version_number(canonical) == old,
+            "canonical and mirror prior stable versions differ")
     require(new > old, "release version must advance the previous stable version")
     if new[0] != old[0]:
-        require(publication.get("major_releases", {}).get(version) == source,
+        require(publication.get("major_releases", {}).get(version) == request.source,
                 "release requires an explicitly authorized major version and source")
+    _, prior_split = publisher.read_tag(target.url, f"v{previous}")
     if publication.get("channel") == "packagist":
         name = publication["name"]
         versions = registry_versions(name)
         require(max(versions, key=version_number, default=None) == previous,
-                "Packagist latest stable version differs from the admission")
-        verify_registry_ref(name, versions[previous], target.repository, prior["split"])
+                "Packagist latest stable version differs from the mirror")
+        verify_registry_ref(name, versions[previous], target.repository, prior_split)
     else:
         require(publication.get("channel") == "github", "unsupported package publication channel")
         previous_release = read_repository(token, target.repository, release_path(f"v{previous}"))
         publisher.verify_release_document(previous_release, target.repository, f"v{previous}")
-    require(latest_stable_tag(publisher.CANONICAL_URL, f"{target.package}/") == canonical
-            and latest_stable_tag(target.url, "") == previous
-            and publisher.read_tag(target.url, f"v{previous}")[1] == prior["split"],
-            "canonical or mirror prior stable tag does not match the admission")
-    legacy_transition = {"version": version, "source": source, "previous_split": prior["split"],
+    legacy_transition = {"version": version, "source": request.source, "previous_split": prior_split,
                          "split": target.candidate}
     approved_legacy_split = new[0] != old[0] and publication.get("legacy_split_transition") == legacy_transition
-    require_revision_advance(target.url, prior["split"], target.candidate, approved_legacy_split=approved_legacy_split)
+    require(canonical is not None or approved_legacy_split, "previous canonical stable tag is missing")
+    require_revision_advance(target.url, prior_split, target.candidate, approved_legacy_split=approved_legacy_split)
+    prior_source = None
     if canonical is not None:
         _, prior_source = publisher.read_canonical_tag(f"{target.package}/v{canonical}")
-        require_revision_advance(publisher.CANONICAL_URL, prior_source, source)
+        require_revision_advance(publisher.CANONICAL_URL, prior_source, request.source)
+    return {"version": previous, "canonical": prior_source, "split": prior_split}
 
 
 def read_repository(token, repository, route, *, missing_ok=False):
@@ -295,38 +241,30 @@ def require_fresh(token, canonical, mirror):
                 "stable target Release already exists; inspect partial publication")
 
 
-def build_plan(admission, env, policy):
-    token = env.get("GH_TOKEN", "")
-    workflow, source = env["GITHUB_WORKFLOW_SHA"], admission.get("source")
-    require(policy.get("schema") == 1 and text_matches(split.SHA, source), "release policy or source is invalid")
-    verify_controller(token, policy, workflow)
-    package, version = admission.get("package"), admission.get("version")
-    require(text_matches(PACKAGE, package), "invalid admitted package ID")
-    version_number(version)
+def build_plan(request, token, policy):
+    require(policy.get("schema") == 1, "unsupported release policy")
+    verify_controller(token, policy, request.workflow)
+    package, mirror_tag = request.tag.split("/")
     publication = policy.get("packages", {}).get(package, {})
     inventory = {row[0]: row for row in split.load_mirrors()}
-    require(package in inventory and publication.get("repository") == inventory[package][2],
+    require(package in inventory and text_matches(MIRROR, publication.get("repository"))
+            and publication["repository"] == inventory[package][2],
             "package target is outside the protected publication allowlist")
-    tag = f"{package}/v{version}"
-    request = publisher.Request(env["GITHUB_RUN_ID"], "1", workflow, source, "stable", (), tag)
     checks = publisher.qualify_source(request, token, separate_controller=True)
-    require(checks == admission.get("checks"), "hosted checks differ from the signed exact-source admission")
-    receipts = admission.get("receipts")
-    require(isinstance(receipts, dict) and RECEIPTS <= receipts.keys()
-            and all(text_matches(DIGEST, value) for value in receipts.values())
-            and len(set(receipts.values())) == len(receipts),
-            "release admission lacks independent engineering or dependency evidence")
-    mirror_tag = f"v{version}"
+    source = request.source
     target = split.split_target(inventory[package], source, f"refs/tags/{mirror_tag}")
-    verify_package_inputs(admission, publication, target, source, inventory[package][1])
-    release = publisher.Release(tag, source, source, mirror_tag, target.repository, inventory[package][1], target.candidate)
-    canonical = split.Target(package, publisher.REPOSITORY, publisher.CANONICAL_URL, f"refs/tags/{tag}", source)
+    path = inventory[package][1]
+    release = publisher.Release(request.tag, source, source, mirror_tag, target.repository, path, target.candidate)
+    canonical = split.Target(package, publisher.REPOSITORY, publisher.CANONICAL_URL, f"refs/tags/{request.tag}", source)
     protections = (policy, canonical, target, publication)
     verify_tag_protection(token, protections)
     require_fresh(token, canonical, target)
-    verify_prior_release(admission, publication, target, token)
+    previous = verify_prior_release(request, publication, target, token)
+    fingerprints = package_fingerprint(publication, target, request, path)
     updates = [split.PlannedUpdate(canonical, None), split.PlannedUpdate(target, None)]
-    return publisher.Plan(request, checks, updates, release), protections
+    plan = publisher.Plan(request, checks, updates, release)
+    evidence = json.dumps({"previous": previous, "fingerprints": fingerprints}, sort_keys=True).encode()
+    return plan, protections, sha256(plan.document() + evidence).hexdigest()
 
 
 def verify_tag_protection(token, protections):
@@ -350,12 +288,18 @@ def require_release_absence(token, repository, tag):
     raise FAIL(f"authenticated GitHub Release listing exceeded the verification limit for {repository}")
 
 
-def apply(plan, protections, env):
-    canonical_token, mirror_token = env.get("GH_TOKEN"), env.get("ANNABEL_PUBLISH_TOKEN")
+def apply(plan, protections, digest, env):
+    canonical_token, mirror_token = env.get("GH_TOKEN"), env.get("ANNABEL_MIRROR_TOKEN")
     require(canonical_token and mirror_token, "autonomous Publisher environment credentials are required")
-    require(sha256(plan.document()).hexdigest() == env.get("PUBLISH_PLAN_SHA"),
-            "publication plan drifted after successful read-only admission")
+    require(digest == env.get("PUBLISH_PLAN_SHA"), "publication evidence changed after the read-only plan")
     release = plan.release
+    require(release.repository == f"codemonster-ru/{env.get('PUBLISH_MIRROR', '')}",
+            "App token target differs from the release plan")
+    scope = publisher.github_read(mirror_token, "/installation/repositories?per_page=2")
+    repositories = scope.get("repositories", [])
+    require(scope.get("total_count") == 1 and len(repositories) == 1
+            and repositories[0].get("full_name") == release.repository,
+            "App installation token must grant access to exactly the planned mirror")
     canonical, mirror = plan.updates
     require_release_absence(canonical_token, publisher.REPOSITORY, release.canonical_tag)
     require_release_absence(mirror_token, release.repository, release.mirror_tag)
@@ -377,13 +321,15 @@ def apply(plan, protections, env):
 
 def main(args, env):
     require(args in (["plan"], ["publish"]), "usage: autonomous_package_publisher.py {plan|publish}")
-    admission = verified_admission(env)
+    request = verified_request(env)
     policy = read_json((CONFIG / "policy.json").read_bytes())
-    plan, protections = build_plan(admission, env, policy)
+    plan, protections, digest = build_plan(request, env.get("GH_TOKEN", ""), policy)
     if args == ["plan"]:
-        print(sha256(plan.document()).hexdigest())
+        print(json.dumps({"sha256": digest, "mirror": plan.release.repository.split("/", 1)[1],
+                          "source": request.source, "package_path": plan.release.package_path,
+                          "version": plan.release.mirror_tag[1:]}))
     else:
-        apply(plan, protections, env)
+        apply(plan, protections, digest, env)
 
 
 if __name__ == "__main__":

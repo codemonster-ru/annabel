@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise the new admission and publication controls without hosted writes."""
+"""Exercise GitHub App publication controls against synthetic local mirrors."""
 
-from base64 import b64encode
-from datetime import datetime, timedelta, timezone
-from hashlib import sha256
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -35,7 +31,7 @@ class AutonomousPublisherTest(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "Add synthetic package")
         prior_source = self.git("rev-parse", "HEAD")
-        (directory / "CHANGELOG.md").write_text("## [1.0.1]\n\nFixture release notes\n")
+        (directory / "CHANGELOG.md").write_text("## [2.0.0]\n\nFixture major\n\n## [1.0.1]\n\nFixture release notes\n")
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", "Prepare synthetic package release")
         self.source = self.git("rev-parse", "HEAD")
@@ -57,9 +53,12 @@ class AutonomousPublisherTest(unittest.TestCase):
             "GITHUB_SHA": self.controller,
             "GITHUB_RUN_ID": "42",
             "PUBLISH_MODE": "autonomous",
+            "PUBLISH_SOURCE": self.source,
+            "PUBLISH_TAG": "fixture/v1.0.1",
+            "PUBLISH_MIRROR": "fixture",
             autonomous.SWITCH: "true",
             "GH_TOKEN": "synthetic-origin-token",
-            "ANNABEL_PUBLISH_TOKEN": "synthetic-mirror-token",
+            "ANNABEL_MIRROR_TOKEN": "synthetic-mirror-token",
         }
         self.repository = "codemonster-ru/fixture"
         self.inventory = ("fixture", str(directory), self.repository)
@@ -84,23 +83,8 @@ class AutonomousPublisherTest(unittest.TestCase):
         self.target = split.split_target(self.inventory, self.source, "refs/tags/v1.0.1")
         self.prior_split = split.split_target(self.inventory, prior_source, "refs/tags/v1.0.0").candidate
         self.git("push", "--quiet", self.mirror, f"{self.prior_split}:refs/tags/v1.0.0")
-        self.evidence = {
-            "schema": 1,
-            "repository": publisher.REPOSITORY,
-            "controller": self.controller,
-            "source": self.source,
-            "package": "fixture",
-            "version": "1.0.1",
-            "previous": {"version": "1.0.0", "canonical": None, "split": self.prior_split},
-            "split": self.target.candidate,
-            "archive_sha256": autonomous.archive_hash(self.target.candidate),
-            "manifest_sha256": sha256(self.manifest).hexdigest(),
-            "checks": [{"workflow": name, "run": index, "attempt": 1}
-                       for index, name in enumerate(publisher.CHECKS, start=1)],
-            "receipts": {kind: sha256(kind.encode()).hexdigest() for kind in autonomous.RECEIPTS},
-            "dependencies": {"codemonster-ru/annabel": {"repository": "codemonster-ru/annabel-framework",
-                                                       "version": "2.0.0", "split": "a" * 40}},
-        }
+        self.git("push", "--quiet", self.canonical, f"{prior_source}:refs/tags/fixture/v1.0.0")
+        self.token_inventory = {"total_count": 1, "repositories": [{"full_name": self.repository}]}
 
     def mock(self, module, name, value):
         patcher = patch.object(module, name, value)
@@ -111,6 +95,9 @@ class AutonomousPublisherTest(unittest.TestCase):
         return subprocess.check_output(["git", *args], text=True, stderr=subprocess.STDOUT).strip()
 
     def read_api(self, token, path, *, missing_ok=False):
+        if path == "/installation/repositories?per_page=2":
+            self.assertEqual(token, self.env["ANNABEL_MIRROR_TOKEN"])
+            return self.token_inventory
         self.assertEqual(token, self.env["GH_TOKEN"])
         if "/branches/" in path:
             revision = self.controller if path.endswith("release-control") else self.source
@@ -140,30 +127,33 @@ class AutonomousPublisherTest(unittest.TestCase):
         return {"id": int(identifier), "source": repository, "source_type": "Repository", "target": target,
                 "updated_at": self.rule_revision, "enforcement": "active",
                 "conditions": {"ref_name": {"include": [scope], "exclude": []}},
-                "rules": [{"type": "update"}, {"type": "deletion"}]}
+                "rules": [{"type": kind} for kind in ("update", "deletion", "creation")
+                          if kind != "creation" or target == "branch"]}
 
     def release_page(self, token, repository, page):
-        expected = "GH_TOKEN" if repository == publisher.REPOSITORY else "ANNABEL_PUBLISH_TOKEN"
+        expected = "GH_TOKEN" if repository == publisher.REPOSITORY else "ANNABEL_MIRROR_TOKEN"
         self.assertEqual(self.env[expected], token)
         self.assertEqual(1, page)
         return [], ""
 
     def registry(self, name):
-        if name == "codemonster-ru/annabel":
-            return {"2.0.0": {"source": {"url": "https://github.com/codemonster-ru/annabel-framework.git",
-                                         "reference": "a" * 40}, "dist": {"reference": "a" * 40}}}
         self.assertEqual(name, self.repository)
         return {"1.0.0": {"source": {"url": self.mirror, "reference": self.prior_split},
                           "dist": {"reference": self.prior_split}}}
 
     def plan(self):
-        return autonomous.build_plan(self.evidence, self.env, self.policy)
+        return autonomous.build_plan(autonomous.verified_request(self.env), self.env["GH_TOKEN"], self.policy)
 
-    def test_creates_only_two_tags_after_admitted_plan(self):
-        plan, controls = self.plan()
-        env = {**self.env, "PUBLISH_PLAN_SHA": sha256(plan.document()).hexdigest()}
+    def assert_no_stable_writes(self):
+        tag = self.env["PUBLISH_TAG"]
+        self.assertEqual(self.git("ls-remote", self.canonical, f"refs/tags/{tag}"), "")
+        self.assertEqual(self.git("ls-remote", self.mirror, f"refs/tags/{tag.split('/')[1]}"), "")
+
+    def test_creates_only_two_tags_after_verified_plan(self):
+        plan, controls, digest = self.plan()
+        env = {**self.env, "PUBLISH_PLAN_SHA": digest}
         with patch.object(publisher, "ensure_release") as release:
-            autonomous.apply(plan, controls, env)
+            autonomous.apply(plan, controls, digest, env)
         self.assertEqual(len(release.call_args_list), 2)
         self.assertTrue(all(not call.kwargs["allow_existing"] for call in release.call_args_list))
         self.assertIn(f"{self.source}\trefs/tags/fixture/v1.0.1", self.git("ls-remote", self.canonical))
@@ -173,7 +163,7 @@ class AutonomousPublisherTest(unittest.TestCase):
         with self.assertRaisesRegex(split.SplitFailure, "already exists"):
             self.plan()
 
-    def test_stops_before_writing_on_receipt_rule_and_plan_drift(self):
+    def test_stops_before_writing_on_rule_and_artifact_drift(self):
         self.rule_revision = "unverified revision"
         with self.assertRaisesRegex(split.SplitFailure, "scope or revision changed"):
             self.plan()
@@ -182,19 +172,35 @@ class AutonomousPublisherTest(unittest.TestCase):
         with self.assertRaisesRegex(split.SplitFailure, "scope or revision changed"):
             self.plan()
         self.canonical_rule_scope = "refs/tags/fixture/v*"
-        self.evidence["receipts"].pop("qa")
-        with self.assertRaisesRegex(split.SplitFailure, "lacks independent engineering"):
-            self.plan()
-        self.evidence["receipts"]["qa"] = "1" * 64
-        plan, controls = self.plan()
-        with self.assertRaisesRegex(split.SplitFailure, "plan drifted"):
-            autonomous.apply(plan, controls, {**self.env, "PUBLISH_PLAN_SHA": "a" * 64})
-        self.assertEqual(self.git("ls-remote", self.canonical, "refs/tags/*"), "")
-        self.assertEqual(self.git("ls-remote", self.mirror, "refs/tags/v1.0.1"), "")
+        _, _, digest = self.plan()
+        with patch.object(autonomous, "archive_hash", return_value="a" * 64):
+            plan, controls, rebuilt = self.plan()
+        self.assertNotEqual(digest, rebuilt)
+        with self.assertRaisesRegex(split.SplitFailure, "changed after the read-only plan"):
+            autonomous.apply(plan, controls, rebuilt, {**self.env, "PUBLISH_PLAN_SHA": digest})
+        self.assert_no_stable_writes()
+
+    def test_rejects_empty_wrong_and_broad_app_token_scope(self):
+        plan, controls, digest = self.plan()
+        env = {**self.env, "PUBLISH_PLAN_SHA": digest}
+        other = {"full_name": "codemonster-ru/unselected"}
+        expected = {"full_name": self.repository}
+        for repositories in ([], [other], [expected, other]):
+            self.token_inventory = {"total_count": len(repositories), "repositories": repositories}
+            with self.subTest(repositories=repositories):
+                with self.assertRaisesRegex(split.SplitFailure, "exactly the planned mirror"):
+                    autonomous.apply(plan, controls, digest, env)
+        with self.assertRaisesRegex(split.SplitFailure, "target differs"):
+            autonomous.apply(plan, controls, digest, {**env, "PUBLISH_MIRROR": "unselected"})
+        self.assert_no_stable_writes()
+
+    def test_app_token_does_not_inherit_into_read_only_git(self):
+        with patch.dict(os.environ, {"ANNABEL_MIRROR_TOKEN": "synthetic-secret"}):
+            self.assertNotIn("ANNABEL_MIRROR_TOKEN", split.git_environment())
 
     def test_authentication_sees_hidden_drafts_before_either_write(self):
-        plan, controls = self.plan()
-        env = {**self.env, "PUBLISH_PLAN_SHA": sha256(plan.document()).hexdigest()}
+        plan, controls, digest = self.plan()
+        env = {**self.env, "PUBLISH_PLAN_SHA": digest}
         hidden = {publisher.REPOSITORY: plan.release.canonical_tag, self.repository: plan.release.mirror_tag}
         for origin, tag in hidden.items():
             def page_with_draft(token, repository, page):
@@ -208,7 +214,7 @@ class AutonomousPublisherTest(unittest.TestCase):
             with self.subTest(repository=origin), patch.object(publisher, "github_release_page", page_with_draft):
                 with patch.object(split, "publish") as publish:
                     with self.assertRaisesRegex(split.SplitFailure, "Release or draft already exists"):
-                        autonomous.apply(plan, controls, env)
+                        autonomous.apply(plan, controls, digest, env)
                     publish.assert_not_called()
 
     def test_authenticated_listing_requires_complete_evidence(self):
@@ -218,14 +224,18 @@ class AutonomousPublisherTest(unittest.TestCase):
                 autonomous.require_release_absence("synthetic", self.repository, "v1.0.1")
             self.assertEqual(10, pages.call_count)
 
-    def test_major_or_unexpected_canonical_baseline_stops(self):
-        self.evidence["version"] = "2.0.0"
+    def test_major_missing_changelog_and_canonical_baseline_each_stop(self):
+        self.env["PUBLISH_TAG"] = "fixture/v2.0.0"
         with self.assertRaisesRegex(split.SplitFailure, "explicitly authorized major"):
             self.plan()
-        self.evidence["version"] = "1.0.1"
-        self.evidence["previous"]["canonical"] = "1.0.0"
-        with self.assertRaisesRegex(split.SplitFailure, "prior stable tag does not match"):
+        self.env["PUBLISH_TAG"] = "fixture/v1.0.2"
+        with self.assertRaisesRegex(split.SplitFailure, "missing from the package changelog"):
             self.plan()
+        self.env["PUBLISH_TAG"] = "fixture/v1.0.1"
+        self.git("push", "--quiet", self.canonical, ":refs/tags/fixture/v1.0.0")
+        with self.assertRaisesRegex(split.SplitFailure, "canonical stable tag is missing"):
+            self.plan()
+        self.assert_no_stable_writes()
 
     def test_rejects_republication_of_equal_or_older_package_revision(self):
         descendant = self.git("commit-tree", self.target.tree, "-p", self.target.candidate, "-m", "Newer synthetic split")
@@ -234,13 +244,12 @@ class AutonomousPublisherTest(unittest.TestCase):
                 self.prepare_legacy_transition(previous)
                 with self.assertRaisesRegex(split.SplitFailure, error):
                     self.plan()
-        self.assertEqual(self.git("ls-remote", self.canonical, "refs/tags/*"), "")
-        self.assertEqual(self.git("ls-remote", self.mirror, "refs/tags/v2.0.0"), "")
+        self.assert_no_stable_writes()
 
     def prepare_legacy_transition(self, previous):
         self.prior_split = previous
-        self.evidence["previous"]["split"] = previous
-        version = self.evidence["version"] = "2.0.0"
+        version = "2.0.0"
+        self.env["PUBLISH_TAG"] = f"fixture/v{version}"
         publication = self.policy["packages"]["fixture"]
         publication["major_releases"] = {version: self.source}
         publication["legacy_split_transition"] = {"version": version, "source": self.source, "previous_split": previous,
@@ -252,7 +261,10 @@ class AutonomousPublisherTest(unittest.TestCase):
         related = self.git("commit-tree", self.target.tree, "-p", self.prior_split, "-m", "Related divergent split")
         previous = self.git("commit-tree", self.target.tree, "-m", "Unrelated synthetic prior release")
         publication = self.prepare_legacy_transition(previous)
-        plan, _ = self.plan()
+        prior_canonical = publisher.read_canonical_tag("fixture/v1.0.0")[0]
+        self.git("push", "--quiet", self.canonical, ":refs/tags/fixture/v1.0.0")
+        plan, _, _ = self.plan()
+        self.git("push", "--quiet", self.canonical, f"{prior_canonical}:refs/tags/fixture/v1.0.0")
         self.assertEqual("v2.0.0", plan.release.mirror_tag)
         publication["legacy_split_transition"]["split"] = "a" * 40
         with self.assertRaisesRegex(split.SplitFailure, "does not descend"):
@@ -260,31 +272,19 @@ class AutonomousPublisherTest(unittest.TestCase):
         self.prepare_legacy_transition(related)
         with self.assertRaisesRegex(split.SplitFailure, "does not descend"):
             self.plan()
-        self.assertEqual(self.git("ls-remote", self.canonical, "refs/tags/*"), "")
-        self.assertEqual(self.git("ls-remote", self.mirror, "refs/tags/v2.0.0"), "")
+        self.assert_no_stable_writes()
 
-    def test_real_synthetic_signature_is_bound_to_ref_revision_and_validity(self):
-        self.mock(autonomous, "CONFIG", self.root)
-        key = self.root / "synthetic-key"
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
-        (self.root / "allowed_signers").write_text("annabel-admission " + key.with_suffix(".pub").read_text())
-        now = datetime.now(timezone.utc)
-        fmt = "%Y-%m-%dT%H:%M:%SZ"
-        self.evidence.update(issued=(now - timedelta(minutes=5)).strftime(fmt), expires=(now + timedelta(minutes=5)).strftime(fmt))
-        document = json.dumps(self.evidence).encode()
-        signature = subprocess.check_output(["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", "annabel-release"],
-                                            input=document, stderr=subprocess.PIPE)
-        env = {**self.env, "RELEASE_ADMISSION": b64encode(document).decode(),
-               "RELEASE_SIGNATURE": b64encode(signature).decode()}
-        self.assertEqual(autonomous.verified_admission(env), self.evidence)
-        with self.assertRaisesRegex(split.SplitFailure, "first dispatch on protected"):
-            autonomous.verified_admission({**env, "GITHUB_RUN_ATTEMPT": "2"})
-        with self.assertRaisesRegex(split.SplitFailure, "signature is untrusted"):
-            autonomous.verified_admission({**env, "RELEASE_ADMISSION": b64encode(document + b" ").decode()})
-        with patch.object(autonomous, "datetime", wraps=datetime) as clock:
-            clock.now.return_value = now + timedelta(hours=1)
-            with self.assertRaisesRegex(split.SplitFailure, "admission is expired"):
-                autonomous.verified_admission(env)
+    def test_request_is_bound_to_exact_protected_controller_and_stable_target(self):
+        self.assertEqual(self.source, autonomous.verified_request(self.env).source)
+        for key, value in (("GITHUB_RUN_ATTEMPT", "2"), ("GITHUB_REF_PROTECTED", "false"),
+                           ("GITHUB_REF", "refs/heads/main"), (autonomous.SWITCH, "false"),
+                           ("GITHUB_SHA", self.source), ("PUBLISH_SOURCE", "main"),
+                           ("PUBLISH_TAG", "fixture/v1.0.1-beta"), ("PUBLISH_PACKAGES", "fixture,sibling")):
+            with self.subTest(key=key, value=value), self.assertRaises(split.SplitFailure):
+                autonomous.verified_request({**self.env, key: value})
+        self.policy["packages"]["fixture"]["repository"] = "codemonster-ru/unselected"
+        with self.assertRaisesRegex(split.SplitFailure, "protected publication allowlist"):
+            self.plan()
 
 
 if __name__ == "__main__":

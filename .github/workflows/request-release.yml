@@ -5,7 +5,6 @@ on:
         branches: [main]
         paths:
             - '.github/release/request.json'
-            - '.github/release/request.sig'
 
 permissions:
     contents: read
@@ -26,28 +25,15 @@ jobs:
               with:
                   ref: ${{ github.sha }}
                   persist-credentials: false
-            - name: Send bounded signed request to the release controller
+            - name: Dispatch the explicit stable release request
               env:
                   GH_TOKEN: ${{ github.token }}
               shell: bash
               run: |
-                  python3 - <<'PY' | gh workflow run publisher.yml --repo codemonster-ru/annabel --ref release-control --json
-                  from base64 import b64encode
-                  import json
-                  import os
-                  import subprocess
-
-                  def blob(path, maximum):
-                      ref = f"{os.environ['GITHUB_SHA']}:{path}"
-                      size = int(subprocess.check_output(["git", "cat-file", "-s", ref]))
-                      if not 0 < size <= maximum or subprocess.check_output(["git", "cat-file", "-t", ref]) != b"blob\n":
-                          raise SystemExit("Release request size or type is invalid")
-                      data = subprocess.check_output(["git", "show", ref])
-                      return b64encode(data).decode("ascii")
-
-                  print(json.dumps({
-                      "mode": "autonomous",
-                      "admission": blob(".github/release/request.json", 24 * 1024),
-                      "signature": blob(".github/release/request.sig", 4 * 1024),
-                  }))
-                  PY
+                  object="$GITHUB_SHA:.github/release/request.json"
+                  test "$(git cat-file -s "$object")" -le 1024
+                  git show "$object" | jq -ce '
+                    select(type == "object" and keys == ["source", "tag"])
+                    | select((.source | type) == "string" and (.tag | type) == "string")
+                    | . + {mode: "autonomous"}
+                  ' | gh workflow run publisher.yml --repo codemonster-ru/annabel --ref release-control --json

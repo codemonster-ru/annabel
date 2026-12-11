@@ -77,7 +77,8 @@ def git_environment():
     env = os.environ.copy()
     for key in list(env):
         if key.startswith("GIT_TRACE") or key in {
-            "ANNABEL_PUBLISH_TOKEN", "MONOREPO_SPLIT_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GIT_CURL_VERBOSE"
+            "ANNABEL_MIRROR_TOKEN", "ANNABEL_PUBLISH_TOKEN", "MONOREPO_SPLIT_TOKEN",
+            "GH_TOKEN", "GITHUB_TOKEN", "GIT_CURL_VERBOSE"
         }:
             env.pop(key)
     env["GIT_TERMINAL_PROMPT"] = "0"

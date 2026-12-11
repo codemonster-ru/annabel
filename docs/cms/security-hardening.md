@@ -181,6 +181,12 @@ email or failed delivery cannot reactivate an earlier link. The reset
 response sets `no-store` and `no-referrer`. Keep reset URLs, passwords
 and message bodies out of logs and telemetry.
 
+The local CMS Compose proxy logs the request path, status and request ID.
+For account-link routes, upstream failure status remains in the access
+log. The development server also redacts account-link queries from its
+standard error output. Apply equivalent protections to deployment
+ingress and log collectors.
+
 ## Upgrade and qualification
 
 Account email uses `CMS_ACCOUNT_EMAIL_ENABLED=true`, the canonical

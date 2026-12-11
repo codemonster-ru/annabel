@@ -55,6 +55,79 @@ class SecurityServiceProviderTest extends TestCase
         $this->assertNotEmpty($property->getValue($app->getKernel()));
     }
 
+    public function test_csrf_requires_a_token_independently_of_json_headers_by_default(): void
+    {
+        Application::resetInstance();
+        Config::reset();
+
+        $app = new Application(__DIR__ . '/../../');
+        $kernel = $app->getKernel();
+        $kernel->getRouter()->post('/submit', fn () => 'ok');
+        $kernel->getRouter()->post('/api/submit', fn () => 'ok');
+
+        $token = $app->make(CsrfTokenManager::class)->token();
+
+        foreach ([[], ['Accept' => 'application/json'], ['Content-Type' => 'application/json']] as $headers) {
+            $rejected = $kernel->handle(new Request('POST', '/submit', headers: $headers));
+            $this->assertSame(419, $rejected->getStatusCode());
+
+            $accepted = $kernel->handle(new Request('POST', '/submit', headers: $headers + ['X-CSRF-TOKEN' => $token]));
+            $this->assertSame(200, $accepted->getStatusCode());
+        }
+
+        $stateless = $kernel->handle(new Request('POST', '/api/submit', headers: ['Accept' => 'application/json']));
+        $this->assertSame(200, $stateless->getStatusCode());
+    }
+
+    public function test_csrf_provider_defaults_to_verifying_json_and_honors_an_explicit_override(): void
+    {
+        Application::resetInstance();
+        Config::reset();
+
+        $app = new Application(__DIR__ . '/../../');
+        $kernel = $app->getKernel();
+        $kernel->getRouter()->post('/submit', fn () => 'ok');
+        $request = new Request('POST', '/submit', headers: ['Accept' => 'application/json']);
+
+        config(['security.csrf' => []]);
+        $this->assertSame(419, $kernel->handle($request)->getStatusCode());
+
+        config(['security.csrf.verify_json' => false]);
+        $this->assertSame(200, $kernel->handle($request)->getStatusCode());
+    }
+
+    public function test_csrf_configuration_reads_boolean_values_from_the_environment(): void
+    {
+        Application::resetInstance();
+        Config::reset();
+
+        $app = new Application(__DIR__ . '/../../');
+        $kernel = $app->getKernel();
+        $kernel->getRouter()->post('/submit', fn () => 'ok');
+        $request = new Request('POST', '/submit', headers: ['Accept' => 'application/json']);
+
+        $key = 'SECURITY_CSRF_VERIFY_JSON';
+        $environment = $_ENV;
+        $server = $_SERVER;
+        $original = getenv($key);
+        unset($_ENV[$key], $_SERVER[$key]);
+
+        try {
+            foreach (['false' => 200, 'true' => 419, 'invalid' => 419] as $setting => $status) {
+                putenv($key . '=' . $setting);
+                $config = require __DIR__ . '/../../config/security.php';
+                $this->assertIsArray($config);
+                config(['security.csrf' => $config['csrf']]);
+
+                $this->assertSame($status, $kernel->handle($request)->getStatusCode(), $setting);
+            }
+        } finally {
+            putenv($original === false ? $key : $key . '=' . $original);
+            $_ENV = $environment;
+            $_SERVER = $server;
+        }
+    }
+
     public function test_security_config_is_publishable(): void
     {
         Application::resetInstance();

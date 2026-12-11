@@ -1,5 +1,5 @@
 <?php
 
-function env(string $key, bool|float|int|string|null $default = null): bool|float|int|string|null
+function env(string $key, bool|float|int|string|null $default = null, bool $cast = false): bool|float|int|string|null
 {
 }

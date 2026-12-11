@@ -4,7 +4,7 @@ return [
     'csrf' => [
         'enabled' => env('SECURITY_CSRF_ENABLED', true),
         'add_to_kernel' => env('SECURITY_CSRF_ADD_TO_KERNEL', true),
-        'verify_json' => env('SECURITY_CSRF_VERIFY_JSON', false),
+        'verify_json' => env('SECURITY_CSRF_VERIFY_JSON', true, true),
         'input_key' => env('SECURITY_CSRF_INPUT_KEY', '_token'),
         'except_methods' => ['GET', 'HEAD', 'OPTIONS'],
         'except' => ['api/*'],

@@ -6,6 +6,22 @@ const storageKey = 'annabel.lifecycle.operation';
 const activePhases = ['prepared', 'applying', 'verified'];
 const validId = (id) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
 
+function storedOperationId() {
+  try {
+    return sessionStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
+}
+
+function rememberOperation(id) {
+  try {
+    sessionStorage.setItem(storageKey, id);
+  } catch {
+    // The operation ID is still available in memory for status recovery.
+  }
+}
+
 export function useExtensionOperation() {
   const operation = ref(null);
   const id = ref('');
@@ -24,11 +40,13 @@ export function useExtensionOperation() {
     id.value = result.id;
     operation.value = result;
     unknown.value = false;
-    sessionStorage.setItem(storageKey, result.id);
+    rememberOperation(result.id);
   }
 
-  async function refresh(next = id.value || sessionStorage.getItem(storageKey)) {
-    if (!validId(next) || disposed || (id.value && id.value !== next)) return;
+  async function refresh(next) {
+    if (disposed) return;
+    if (next === undefined) next = id.value || storedOperationId();
+    if (!validId(next) || (id.value && id.value !== next)) return;
     const generation = supersedeRead();
     if (!id.value) id.value = next;
     const current = () => !disposed && generation === readGeneration && id.value === next;
@@ -57,7 +75,7 @@ export function useExtensionOperation() {
     id.value = operationId;
     operation.value = null;
     unknown.value = false;
-    sessionStorage.setItem(storageKey, operationId);
+    rememberOperation(operationId);
     try {
       const result = await requestAdmin(url, { method: 'POST', body, signal: AbortSignal.timeout(10000) });
       if (!result.ok) {

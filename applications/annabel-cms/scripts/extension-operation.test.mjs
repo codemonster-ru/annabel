@@ -145,3 +145,81 @@ test('a failed submission cannot recover a different operation as its own outcom
   assert.equal(status.operation.value.id, otherId);
   assert.equal(requests.length, 1);
 });
+
+test('a submit still makes exactly one POST when storage refuses writes', async (t) => {
+  const { status, requests } = setup(t, {
+    getItem: () => null,
+    setItem() { throw new DOMException('Storage full', 'QuotaExceededError'); },
+  });
+  const pending = status.submit('/admin/operation/submit', new FormData(), operationId);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].options.method, 'POST');
+  requests[0].resolve(json({ id: operationId, phase: 'completed' }));
+
+  assert.equal((await pending).ok, true);
+  assert.equal(status.id.value, operationId);
+  assert.equal(status.operation.value.phase, 'completed');
+  assert.equal(status.unknown.value, false);
+  assert.equal(requests.length, 1);
+});
+
+test('blocked storage access does not prevent server-supplied status from resuming', async (t) => {
+  const { status, requests } = setup(t);
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    get() { throw new DOMException('Storage unavailable', 'SecurityError'); },
+  });
+
+  status.resume();
+  await status.refresh();
+  assert.equal(requests.length, 0);
+  status.resume({ id: operationId, phase: 'applying' });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, operationPath + operationId);
+  requests[0].resolve(json({ id: operationId, phase: 'completed' }));
+  await new Promise(setImmediate);
+
+  assert.equal(status.operation.value.phase, 'completed');
+  assert.equal(status.unknown.value, false);
+});
+
+test('an uncertain submission recovers by the original ID without storage or a repeat POST', async (t) => {
+  const { status, requests } = setup(t, {
+    getItem() { throw new DOMException('Storage unavailable', 'SecurityError'); },
+    setItem() { throw new DOMException('Storage unavailable', 'SecurityError'); },
+  });
+  const pending = status.submit('/admin/operation/submit', new FormData(), operationId);
+  requests[0].reject(new Error('POST response lost'));
+  await new Promise(setImmediate);
+  assert.equal(requests[1].path, operationPath + operationId);
+  assert.equal(requests[1].options.method, undefined);
+
+  requests[1].resolve(json({}, 503));
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(status.unknown.value, true);
+  assert.equal(status.id.value, operationId);
+
+  t.mock.timers.tick(2500);
+  assert.equal(requests[2].path, operationPath + operationId);
+  assert.equal(requests.filter(({ options }) => options.method === 'POST').length, 1);
+  requests[2].resolve(json({ id: operationId, phase: 'completed' }));
+  await new Promise(setImmediate);
+  assert.equal(status.operation.value.phase, 'completed');
+  assert.equal(status.unknown.value, false);
+});
+
+test('a persisted ID is restored when session storage is available', async (t) => {
+  const stored = new Map([['annabel.lifecycle.operation', operationId]]);
+  const { status, requests } = setup(t, {
+    getItem: (key) => stored.get(key),
+    setItem: (key, value) => stored.set(key, value),
+  });
+  const pending = status.refresh();
+  assert.equal(requests[0].path, operationPath + operationId);
+  requests[0].resolve(json({ id: operationId, phase: 'completed' }));
+  await pending;
+
+  assert.equal(status.operation.value.phase, 'completed');
+  assert.equal(stored.get('annabel.lifecycle.operation'), operationId);
+});

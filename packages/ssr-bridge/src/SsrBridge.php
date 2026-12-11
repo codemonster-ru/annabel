@@ -12,6 +12,9 @@ class SsrBridge
      *     mode: string,
      *     script: string,
      *     cwd: string|null,
+     *     local_timeout_ms: int,
+     *     local_max_input_bytes: int,
+     *     local_max_output_bytes: int,
      *     url: string,
      *     client_path: string,
      *     server_entry: string,
@@ -40,7 +43,10 @@ class SsrBridge
             'mode' => 'production', // SSR runtime mode: development | production
             'script' => 'node_modules/@codemonster-ru/ssr-service/dist/bin/cli.js',
             'cwd' => getcwd(),
-            'url' => 'http://localhost:3000',
+            'local_timeout_ms' => 10_000,
+            'local_max_input_bytes' => 4 * 1024 * 1024,
+            'local_max_output_bytes' => 8 * 1024 * 1024,
+            'url' => '',
             'client_path' => '',
             'server_entry' => '',
             'manifest_path' => '',
@@ -63,6 +69,9 @@ class SsrBridge
             'mode' => self::stringConfig($config, 'mode'),
             'script' => self::stringConfig($config, 'script'),
             'cwd' => self::nullableStringConfig($config, 'cwd'),
+            'local_timeout_ms' => self::positiveLimit($config, 'local_timeout_ms'),
+            'local_max_input_bytes' => self::positiveLimit($config, 'local_max_input_bytes'),
+            'local_max_output_bytes' => self::positiveLimit($config, 'local_max_output_bytes'),
             'url' => self::stringConfig($config, 'url'),
             'client_path' => self::stringConfig($config, 'client_path'),
             'server_entry' => self::stringConfig($config, 'server_entry'),
@@ -101,8 +110,15 @@ class SsrBridge
 
     protected function renderHttp(string $payload): string
     {
-        if (!$this->config['url']) {
+        $url = $this->config['url'];
+        if ($url === '') {
             throw new RuntimeException('SSR URL is not configured.');
+        }
+
+        $parts = parse_url($url);
+        $scheme = strtolower($parts['scheme'] ?? '');
+        if (!in_array($scheme, ['http', 'https'], true) || empty($parts['host'])) {
+            throw new RuntimeException('SSR URL must identify an HTTP or HTTPS renderer.');
         }
 
         $opts = [
@@ -111,17 +127,41 @@ class SsrBridge
                 'header' => "Content-Type: application/json\r\n",
                 'content' => $payload,
                 'timeout' => 10,
+                'follow_location' => 0,
             ],
         ];
 
         $context = stream_context_create($opts);
-        $result = file_get_contents($this->config['url'] . '/render', false, $context);
+        $stream = @fopen($url . '/render', 'r', false, $context);
 
-        if ($result === false) {
+        if ($stream === false) {
             throw new RuntimeException('Remote SSR request failed.');
         }
 
-        return $result;
+        try {
+            $headers = stream_get_meta_data($stream)['wrapper_data'] ?? [];
+            $status = null;
+            if (is_array($headers)) {
+                foreach ($headers as $line) {
+                    if (is_string($line) && preg_match('/^HTTP\/\S+ ([1-5]\d{2})(?:\s|$)/', $line, $matches)) {
+                        $status = (int) $matches[1];
+                    }
+                }
+            }
+
+            if ($status === null || $status < 200 || $status >= 300) {
+                throw new RuntimeException('Remote SSR request failed.');
+            }
+
+            $result = stream_get_contents($stream);
+            if ($result === false) {
+                throw new RuntimeException('Remote SSR request failed.');
+            }
+
+            return $result;
+        } finally {
+            fclose($stream);
+        }
     }
 
     protected function renderLocal(string $payload): string
@@ -164,13 +204,14 @@ class SsrBridge
             }
         }
 
-        $result = ProcessHelper::run('node', $args, $payload, $this->config['cwd']);
-
-        if ($result['exitCode'] !== 0) {
-            throw new RuntimeException('Local SSR failed: ' . $result['stderr']);
-        }
-
-        return $result['stdout'];
+        return ProcessHelper::render(
+            $args,
+            $payload,
+            $this->config['cwd'],
+            $this->config['local_timeout_ms'],
+            $this->config['local_max_input_bytes'],
+            $this->config['local_max_output_bytes'],
+        );
     }
 
     /** @param array<string, mixed> $config */
@@ -203,6 +244,17 @@ class SsrBridge
         }
 
         return $config[$key];
+    }
+
+    /** @param array<string, mixed> $config */
+    private static function positiveLimit(array $config, string $key): int
+    {
+        $limit = self::intConfig($config, $key);
+        if ($limit < 1 || $limit > 2_147_483_647) {
+            throw new RuntimeException("SSR config [{$key}] must be between 1 and 2147483647.");
+        }
+
+        return $limit;
     }
 
     /** @param array<string, mixed> $config */

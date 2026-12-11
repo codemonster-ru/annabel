@@ -118,6 +118,50 @@ jobs:
               working-directory: ${{ matrix.package }}
               run: composer audit --no-interaction
 
+    ssr-bridge-windows:
+        name: Windows SSR Bridge
+        runs-on: windows-latest
+        timeout-minutes: 10
+        permissions:
+            contents: read
+
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v5
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+
+            - name: Setup PHP
+              uses: shivammathur/setup-php@v2
+              with:
+                  php-version: '8.2'
+                  coverage: none
+                  tools: composer:v2
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v5
+              with:
+                  node-version: '22'
+                  package-manager-cache: false
+
+            - name: Verify checkout and report toolchain
+              run: |
+                  $commit = git rev-parse HEAD
+                  if ($commit -ne $env:GITHUB_SHA) { throw "Unexpected checkout $commit" }
+                  Write-Host "Checkout SHA $commit"
+                  php --version
+                  node --version
+                  composer --version
+
+            - name: Install SSR Bridge dependencies
+              working-directory: packages/ssr-bridge
+              run: composer update --prefer-dist --no-progress --no-interaction
+
+            - name: Run the full SSR Bridge test suite
+              working-directory: packages/ssr-bridge
+              run: php vendor/phpunit/phpunit/phpunit --testdox --fail-on-skipped --fail-on-incomplete --fail-on-empty-test-suite
+
     ecosystem:
         runs-on: ubuntu-latest
 

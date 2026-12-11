@@ -21,6 +21,25 @@ Use PHP 8.2 or later and Composer 2.
 composer require codemonster-ru/logging
 ```
 
+## Upgrade to 2.0
+
+FileLogger substitutes scalar and null context values into message placeholders.
+Object placeholders stay unchanged. JSON context describes objects by class and
+resources by type, including objects nested in arrays. FileLogger leaves object
+properties and conversion methods untouched. A throwable passed under the
+`exception` key retains its class, message, file and line fields. The message
+argument itself still accepts both strings and `Stringable` objects.
+
+Arrays retain their keys. Recursive or oversized structures reach the
+`[context limit]` marker within 32 nested array levels or 4096 values per
+top-level field. Non-finite numbers become JSON null and invalid UTF-8 bytes
+become replacement characters in the JSON suffix.
+
+Before changing the Composer constraint to `^2.0`, convert any object context
+that needs custom text or selected properties to a string, scalar or array
+at the call site. Update log consumers that rely on the previous JSON object
+or placeholder output. Existing log files require no conversion.
+
 ## Documentation
 
 Standalone package documentation:

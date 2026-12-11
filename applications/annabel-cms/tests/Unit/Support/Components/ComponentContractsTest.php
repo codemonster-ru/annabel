@@ -21,6 +21,7 @@ use Codemonster\Cms\Support\Components\ComponentLocator;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
 use Codemonster\Cms\Support\Components\ComponentRenderer;
 use Codemonster\Cms\Support\Components\ComponentSchema;
+use Codemonster\Cms\Support\Components\ComponentTexts;
 use Codemonster\Cms\Support\Components\ComponentTransport;
 use Codemonster\Cms\Support\Components\ContentPreview;
 use Codemonster\Cms\Support\Components\RichText;
@@ -186,7 +187,63 @@ final class ComponentContractsTest extends TestCase
         self::assertStringNotContainsString('<cm-card>', $html);
 
         $preview = $renderer->render($document, $this->registry, 'en', null, 'content-preview', publications: $listing)->value();
-        self::assertSame('<p>Published articles and news appear here.</p>', trim($preview));
+        self::assertSame('<p lang="en">Published articles and news appear here.</p>', trim($preview));
+
+        foreach (['ru', 'ru-RU'] as $locale) {
+            $russian = $renderer->render($document, $this->registry, $locale, null, publications: $listing)->value();
+            self::assertStringContainsString('<nav lang="ru" aria-label="Рубрики публикаций">', $russian);
+            self::assertStringContainsString('<span lang="ru">Новость</span>', $russian);
+            self::assertStringContainsString('lang="ru">Далее</a>', $russian);
+            self::assertStringContainsString('<li lang="ru">Страница 1</li>', $russian);
+        }
+
+        $listing['previous'] = '/pages/blog/rubrics/latest';
+        $listing['page'] = 2;
+        $listing['cards'][] = [
+            'kind' => 'article', 'title' => 'Second title', 'url' => '/pages/second', 'cover' => null,
+        ] + $listing['cards'][0];
+        $fallback = $renderer->render($document, $this->registry, 'ar', null, publications: $listing)->value();
+        self::assertStringContainsString('<nav lang="en" aria-label="Publication rubrics">', $fallback);
+        self::assertStringContainsString('<ul class="annabel-publications__links" lang="ar">', $fallback);
+        self::assertStringContainsString('lang="en">All publications</a>', $fallback);
+        self::assertStringContainsString('href="/pages/blog/rubrics/latest" aria-current="true">Latest &lt;news&gt;', $fallback);
+        self::assertStringContainsString('<h2><a href="/pages/news-test">News &lt;test&gt;</a></h2>', $fallback);
+        self::assertStringContainsString('<span>Author &amp; editor</span>', $fallback);
+        self::assertStringContainsString('<p class="annabel-content-text">&lt;Summary&gt;</p>', $fallback);
+        self::assertStringContainsString('<span lang="en">News</span>', $fallback);
+        self::assertStringContainsString('<span lang="en">Article</span>', $fallback);
+        self::assertStringContainsString('<nav lang="en" aria-label="Publication pages">', $fallback);
+        self::assertStringContainsString('lang="en">Previous</a>', $fallback);
+        self::assertStringContainsString('lang="en">Next</a>', $fallback);
+        self::assertStringContainsString('<li lang="en">Page 2</li>', $fallback);
+
+        $listing['cards'] = [];
+        $empty = $renderer->render($document, $this->registry, 'ar', null, publications: $listing)->value();
+        self::assertStringContainsString('<p lang="en">No publications yet.</p>', $empty);
+        $preview = $renderer->render($document, $this->registry, 'ar', null, 'content-preview', publications: $listing)->value();
+        self::assertSame('<p lang="en">Published articles and news appear here.</p>', trim($preview));
+    }
+
+    public function testComponentTextReportsTheLocaleThatSuppliesTheTranslation(): void
+    {
+        $definition = (object) ['texts' => (object) [
+            'default' => 'en',
+            'catalogues' => (object) [
+                'en' => (object) ['same' => 'Default', 'default-only' => 'Welcome, {name}.'],
+                'ru' => (object) ['same' => 'Основной', 'base-only' => 'Базовый'],
+                'ru-ru' => (object) ['same' => 'Точный'],
+            ],
+        ]];
+        $texts = ComponentTexts::for($definition, 'ru-RU');
+
+        self::assertSame('ru-ru', $texts->localeFor('same'));
+        self::assertSame('Точный', $texts->get('same'));
+        self::assertSame('ru', $texts->localeFor('base-only'));
+        self::assertSame('Базовый', $texts->get('base-only'));
+        self::assertSame('en', $texts->localeFor('default-only'));
+        self::assertSame('Welcome, Annabel.', $texts->get('default-only', ['name' => 'Annabel']));
+        self::assertNull($texts->localeFor('missing'));
+        self::assertSame('Literal fallback', $texts->get('missing', fallback: 'Literal fallback'));
     }
 
     #[RunInSeparateProcess]

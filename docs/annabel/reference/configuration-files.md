@@ -52,7 +52,7 @@ Controls CSRF and throttling.
 
 - `csrf.enabled`: enables CSRF verification.
 - `csrf.add_to_kernel`: adds CSRF middleware globally.
-- `csrf.verify_json`: verifies JSON requests.
+- `csrf.verify_json`: keeps token validation enabled when the client requests JSON. Defaults to `true`.
 - `csrf.except_methods`: safe methods skipped by CSRF.
 - `csrf.except`: URI patterns skipped by CSRF.
 - `throttle.enabled`: enables throttling.

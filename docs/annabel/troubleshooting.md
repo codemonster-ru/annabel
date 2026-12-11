@@ -83,8 +83,9 @@ For HTML forms, include the CSRF field:
 <?= csrf_field() ?>
 ```
 
-For JSON APIs, prefer routes under paths excluded from CSRF verification, such
-as `api/*`, or configure `security.csrf.verify_json` intentionally.
+For session-authenticated requests that expect JSON, send the token in the
+`X-CSRF-TOKEN` header. Keep CSRF exceptions, such as `api/*` in the default
+configuration, limited to endpoints that do not authenticate with session cookies.
 
 ## Rate limiting uses the wrong client IP
 

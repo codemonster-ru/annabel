@@ -124,7 +124,7 @@ Security variables provide application secrets and security-related defaults.
 | --- | --- | --- |
 | `SECURITY_CSRF_ENABLED` | `true` | Enables CSRF verification. |
 | `SECURITY_CSRF_ADD_TO_KERNEL` | `true` | Adds CSRF middleware globally. |
-| `SECURITY_CSRF_VERIFY_JSON` | `false` | Verifies JSON requests. |
+| `SECURITY_CSRF_VERIFY_JSON` | `true` | Requires a CSRF token on protected routes even when the client requests JSON. |
 | `SECURITY_CSRF_INPUT_KEY` | `_token` | CSRF form input key. |
 | `SECURITY_THROTTLE_ENABLED` | `true` | Enables throttling. |
 | `SECURITY_THROTTLE_ADD_TO_KERNEL` | `true` | Add global throttling. |

@@ -11,6 +11,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessAdministration;
 use Codemonster\Cms\Modules\Auth\Services\AccountEmail;
 use Codemonster\Cms\Modules\Auth\Services\AccountEmailPurpose;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 use Codemonster\Validation\Validator;
@@ -89,7 +90,7 @@ final class AdminAccountEmailController
     private function requireDelivery(): void
     {
         if (!$this->mailer->accountEmailAvailable()) {
-            throw new HttpException(503, 'Account email is unavailable. Contact your administrator.', [
+            throw new PublicHttpException(503, 'Account email is unavailable. Contact your administrator.', [
                 'X-Annabel-Error-Code' => 'account_email_unavailable',
             ]);
         }

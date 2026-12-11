@@ -9,6 +9,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
 use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Cms\Support\StrictJson;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
@@ -118,7 +119,7 @@ final readonly class ModuleApi
     private function response(mixed $response, ?ModuleSettingsSchema $schema, ?int $expected = null): Response
     {
         if (!$response instanceof Response || !str_starts_with(strtolower($response->getHeaderLine('Content-Type')), 'application/json')) {
-            throw new HttpException(500, 'The module returned an invalid response.');
+            throw new PublicHttpException(500, 'The module returned an invalid response.');
         }
         if ($schema !== null && $response->getStatusCode() < 400) {
             try {
@@ -135,7 +136,7 @@ final readonly class ModuleApi
             } catch (RuntimeException $error) {
                 $reference = bin2hex(random_bytes(8));
                 error_log('Annabel module settings response ' . $reference . ': ' . $error->getMessage());
-                throw new HttpException(500, 'The module returned an invalid response.', ['X-Annabel-Reference' => $reference]);
+                throw new PublicHttpException(500, 'The module returned an invalid response.', ['X-Annabel-Reference' => $reference]);
             }
         }
 

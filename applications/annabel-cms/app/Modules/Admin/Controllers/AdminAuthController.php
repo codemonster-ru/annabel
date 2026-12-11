@@ -10,6 +10,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessConfirmation;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Database\Exceptions\QueryException;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
@@ -60,10 +61,10 @@ class AdminAuthController
         try {
             $user = $this->auth->attempt($validated['login'], $validated['password']);
             if ($user !== null && $user->authVersion > 0 && !$this->transaction->hasPermanentAdministrator()) {
-                throw new HttpException(503, 'Administrator recovery is required.');
+                throw new PublicHttpException(503, 'Administrator recovery is required.');
             }
         } catch (QueryException) {
-            throw new HttpException(503, 'Authentication is unavailable.');
+            throw new PublicHttpException(503, 'Authentication is unavailable.');
         }
 
         if (!$user) {

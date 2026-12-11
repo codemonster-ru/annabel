@@ -3,6 +3,7 @@
 namespace Codemonster\Cms\Modules\Auth\Services;
 
 use Codemonster\Annabel\Http\Exceptions\HttpException;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Database\Contracts\ConnectionInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -29,10 +30,10 @@ final class AccessTransaction
             return $connection->transaction(function (ConnectionInterface $db) use ($operation, $requireExistingAdministrator): mixed {
                 $system = $db->selectOne('SELECT id, code, is_active, active_from, active_until FROM roles WHERE code = ? FOR UPDATE', [AccessState::SYSTEM_ROLE]);
                 if ($system === null || $system['code'] !== AccessState::SYSTEM_ROLE) {
-                    throw new HttpException(503, 'The system role is unavailable.');
+                    throw new PublicHttpException(503, 'The system role is unavailable.');
                 }
                 if ($requireExistingAdministrator && !$this->hasPermanentAdministrator()) {
-                    throw new HttpException(503, 'Administrator recovery is required.');
+                    throw new PublicHttpException(503, 'Administrator recovery is required.');
                 }
 
                 $this->permissions->refresh();

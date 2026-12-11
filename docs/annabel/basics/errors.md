@@ -53,3 +53,23 @@ When no template is available, Annabel falls back to a plain text response.
 
 For requests that expect JSON, HTTP exceptions are rendered as JSON error
 responses with the matching status code.
+
+Server errors (`500`–`599`) use the generic message `Internal Server Error`
+by default. The `message` and `status` fields and the exception headers are
+preserved. Existing 4xx responses continue to include the exception message.
+
+To keep a reviewed public server-error message, dedicate an `HttpException`
+subclass to it. In a trusted service provider, register the exact class on
+that application's container:
+
+```php
+$this->app()->getContainer()->instance('http.public_json_exception_types', [
+    PublicServiceUnavailable::class,
+]);
+```
+
+Only classes explicitly listed here can expose their message. The base
+`HttpException` class always uses the generic message for 5xx. Keep request
+data and caught exception details out of public messages. During an upgrade,
+review clients that rely on a custom 5xx message and opt in only the dedicated
+types whose messages form part of the public API.

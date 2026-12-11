@@ -3,10 +3,17 @@
 namespace Codemonster\Cms\Tests\Integration;
 
 use Codemonster\Annabel\Application;
+use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Middleware\AdminThrottle;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatorInterface;
+use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
+use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
+use Codemonster\Cms\Modules\Core\ModuleApi;
+use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Modules\Core\ModuleManifest;
+use Codemonster\Cms\Modules\Core\ModuleRequestScope;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstallationRegistry;
 use Codemonster\Cms\Modules\Core\Services\ModuleInstaller;
 use Codemonster\Cms\Modules\Core\Services\ModuleUpdater;
@@ -15,7 +22,9 @@ use Codemonster\Cms\Modules\Settings\Models\SiteSetting;
 use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Database\Connection;
+use Codemonster\Database\Exceptions\QueryException;
 use Codemonster\Http\Request;
+use Codemonster\Http\Response;
 use Codemonster\Security\Csrf\CsrfTokenManager;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -84,6 +93,81 @@ class AdminHttpTest extends TestCase
         self::assertTrue($payload['authenticated']);
         self::assertSame('admin@example.com', $payload['user']['email']);
         self::assertSame($identity, $session->current());
+    }
+
+    public function testAdminLoginPreservesThePublicUnavailableMessage(): void
+    {
+        $app = $this->app();
+        $authenticator = $this->createStub(AuthenticatorInterface::class);
+        $authenticator->method('attempt')->willThrowException(new QueryException('Fixture unavailable.'));
+        $app->getContainer()->instance(AuthenticatorInterface::class, $authenticator);
+
+        $response = $app->handle(new Request('POST', '/admin/login', body: [
+            '_token' => $app->make(CsrfTokenManager::class)->token(),
+            'login' => 'admin@example.test',
+            'password' => 'fixture-password',
+        ], headers: ['Accept' => 'application/json']));
+
+        self::assertSame(503, $response->getStatusCode());
+        self::assertSame([
+            'message' => 'Authentication is unavailable.',
+            'status' => 503,
+        ], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    public function testModuleApiPreservesItsOwnErrorEnvelopeAndReferences(): void
+    {
+        $app = $this->app();
+        $module = ModuleManifest::read(dirname(__DIR__) . '/fixtures/modules-v2/noticeboard');
+        $manager = $this->createStub(ModuleManager::class);
+        $manager->method('definitions')->willReturn([$module->name => $module]);
+        $scope = new ModuleRequestScope($manager);
+        $api = new ModuleApi(
+            $app->make(AccessTransaction::class),
+            $this->createStub(AuthorizationInterface::class),
+            $this->createStub(UserSessionInterface::class),
+            $app->make(CsrfTokenManager::class),
+            $scope,
+        );
+        $binding = $module->name . ':' . $module->metadata['settings']['read'];
+        foreach ([
+            '/fixture/module-failure' => static fn () => throw new \RuntimeException('Fixture unavailable.'),
+            '/fixture/module-invalid-response' => static fn (): Response => Response::json(['unexpected' => true]),
+            '/fixture/module-http-error' => static fn () => throw new HttpException(503, 'Module diagnostic.', ['Retry-After' => '60']),
+        ] as $path => $next) {
+            $app->get($path, static fn (Request $request): Response => $scope->handle(
+                $request,
+                static fn (Request $scoped): Response => $api->handle($scoped, $next),
+                $binding,
+            ));
+        }
+
+        $diagnostics = tmpfile();
+        self::assertIsResource($diagnostics);
+        $previousLog = ini_set('error_log', stream_get_meta_data($diagnostics)['uri']);
+        try {
+            foreach ([
+                '/fixture/module-failure' => ['code' => 'module_request_failed'],
+                '/fixture/module-invalid-response' => ['message' => 'The module request is unavailable.'],
+            ] as $path => $body) {
+                $response = $app->handle(new Request('GET', $path, headers: ['Accept' => 'application/json']));
+                $reference = $response->getHeaderLine('X-Annabel-Reference');
+                self::assertSame(500, $response->getStatusCode());
+                self::assertSame($body, json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+                self::assertSame('private, no-store', $response->getHeaderLine('Cache-Control'));
+                self::assertMatchesRegularExpression('/^[a-f0-9]{16}$/D', $reference);
+                rewind($diagnostics);
+                self::assertStringContainsString($reference, (string) stream_get_contents($diagnostics));
+            }
+        } finally {
+            ini_set('error_log', $previousLog === false ? '' : $previousLog);
+            fclose($diagnostics);
+        }
+
+        $moduleError = $app->handle(new Request('GET', '/fixture/module-http-error', headers: ['Accept' => 'application/json']));
+        self::assertSame(503, $moduleError->getStatusCode());
+        self::assertSame('60', $moduleError->getHeaderLine('Retry-After'));
+        self::assertSame(['message' => 'The module request is unavailable.'], json_decode($moduleError->getContent(), true, flags: JSON_THROW_ON_ERROR));
     }
 
     public function testNonAdminCannotLoginToAdmin(): void

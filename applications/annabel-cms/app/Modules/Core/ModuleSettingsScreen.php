@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Modules\Core;
 
-use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Admin\Services\AdminShellRenderer;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Support\Assets\AssetRenderer;
 use Codemonster\Cms\Support\InterfaceLocale;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Http\Response;
 
 /** @internal Projects the admitted screen into the release-owned Admin shell. */
@@ -39,7 +39,7 @@ final readonly class ModuleSettingsScreen
             $descriptor['write'] = router()->route($settings['write']);
         }
         if (strlen(AssetRenderer::bootJson($descriptor)) > ModuleIncomingRequest::MAX_BYTES) {
-            throw new HttpException(503, 'The module settings screen is unavailable.');
+            throw new PublicHttpException(503, 'The module settings screen is unavailable.');
         }
 
         return $this->shell->render(true, 'admin.module-settings', [

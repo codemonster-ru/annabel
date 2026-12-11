@@ -218,7 +218,8 @@ jobs:
                   node --test \
                       applications/annabel-cms/scripts/date-time.test.mjs \
                       applications/annabel-cms/scripts/extension-operation.test.mjs \
-                      applications/annabel-cms/scripts/interface-localization.test.mjs
+                      applications/annabel-cms/scripts/interface-localization.test.mjs \
+                      applications/annabel-cms/scripts/rich-text-editor.test.mjs
                   git diff --exit-code -- applications/annabel-cms/public/admin/assets applications/annabel-cms/public/setup/assets
                   test -z "$(git ls-files --others --exclude-standard -- applications/annabel-cms/public/admin/assets applications/annabel-cms/public/setup/assets)"
 

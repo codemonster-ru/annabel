@@ -19,8 +19,11 @@ use Codemonster\View\Engines\SsrEngine;
 
 $engine = new SsrEngine(new SsrBridge([
     'transport' => 'http',
-    'url' => 'http://127.0.0.1:13714/render',
+    'url' => 'http://127.0.0.1:13714',
 ]));
 
 echo $engine->render('Home', ['name' => 'Ada']);
 ```
+
+Set `url` to the base URL of a renderer you trust with the component payload.
+The bridge appends `/render` to this URL.

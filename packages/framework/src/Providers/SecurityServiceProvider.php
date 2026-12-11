@@ -34,7 +34,7 @@ class SecurityServiceProvider extends ServiceProvider
                 $this->app()->make(CsrfTokenManager::class),
                 self::stringList($cfg['except'] ?? null),
                 self::stringList($cfg['except_methods'] ?? null, ['GET', 'HEAD', 'OPTIONS']),
-                is_bool($cfg['verify_json'] ?? null) ? $cfg['verify_json'] : false,
+                self::boolValue($cfg['verify_json'] ?? null, true),
                 self::stringValue($cfg['input_key'] ?? null, '_token'),
             );
         });

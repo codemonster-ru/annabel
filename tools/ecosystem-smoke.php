@@ -122,12 +122,27 @@ try {
     $rejected = $app->handle(new Request('POST', '/acceptance/csrf'));
     assertSameValue($rejected->getStatusCode(), 419, 'CSRF middleware did not reject an invalid request.');
 
+    $jsonHeaders = ['Accept' => 'application/json'];
+    $rejectedJson = $app->handle(new Request('POST', '/acceptance/csrf', headers: $jsonHeaders));
+    assertSameValue($rejectedJson->getStatusCode(), 419, 'CSRF middleware must verify requests that expect JSON.');
+
+    $app->post('/api/acceptance/csrf', static fn (): array => ['accepted' => true]);
+    $stateless = $app->handle(new Request('POST', '/api/acceptance/csrf', headers: $jsonHeaders));
+    assertSameValue($stateless->getStatusCode(), 200, 'The configured stateless API exception must be preserved.');
+
     $token = $app->make(CsrfTokenManager::class)->token();
     $accepted = $app->handle(new Request(
         'POST',
         '/acceptance/csrf',
         body: ['_token' => $token],
     ));
+
+    $acceptedJson = $app->handle(new Request(
+        'POST',
+        '/acceptance/csrf',
+        headers: $jsonHeaders + ['X-CSRF-TOKEN' => $token],
+    ));
+    assertSameValue($acceptedJson->getStatusCode(), 200, 'CSRF middleware rejected a valid JSON client token.');
 
     assertSameValue($accepted->getStatusCode(), 200, 'CSRF middleware rejected a valid request.');
     assertSameValue(
@@ -210,6 +225,12 @@ try {
 
     $missing = $app->handle(new Request('GET', '/missing'));
     assertSameValue($missing->getStatusCode(), 404, 'The framework did not produce a 404 response.');
+
+    putenv('SECURITY_CSRF_VERIFY_JSON=false');
+    $securityConfig = require $skeleton . '/config/security.php';
+    config(['security.csrf.verify_json' => $securityConfig['csrf']['verify_json']]);
+    $overridden = $app->handle(new Request('POST', '/acceptance/csrf', headers: $jsonHeaders));
+    assertSameValue($overridden->getStatusCode(), 200, 'The explicit JSON CSRF override was not preserved.');
 
     fwrite(STDOUT, "Annabel ecosystem acceptance suite passed.\n");
 } catch (Throwable $exception) {

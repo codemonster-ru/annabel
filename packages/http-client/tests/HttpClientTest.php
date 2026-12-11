@@ -31,6 +31,17 @@ class HttpClientTest extends TestCase
         self::assertSame(['ok' => true], $response->json());
     }
 
+    public function test_custom_transport_retains_control_of_its_target(): void
+    {
+        $transport = new FakeTransport(new HttpResponse(200));
+        $target = 'fixture://example.test/illustration';
+
+        $response = (new HttpClient($transport))->get($target);
+
+        self::assertSame($target, $transport->lastRequest?->url());
+        self::assertSame(200, $response->status());
+    }
+
     public function test_post_encodes_json_body(): void
     {
         $transport = new FakeTransport(new HttpResponse(201));

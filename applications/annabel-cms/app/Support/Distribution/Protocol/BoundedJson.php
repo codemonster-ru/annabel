@@ -121,7 +121,7 @@ final class BoundedJson
         // A decoded byte can consume at most six bytes in a JSON string literal.
         $limit = min(strlen($this->bytes), $start + 2 + 6 * ReferenceProfile::STRING_BYTES);
         while ($this->offset < $limit) {
-            $this->offset += strcspn($this->bytes, "\"\\", $this->offset, $limit - $this->offset);
+            $this->offset += strcspn($this->bytes, '"\\', $this->offset, $limit - $this->offset);
             if ($this->offset === $limit) {
                 break;
             }

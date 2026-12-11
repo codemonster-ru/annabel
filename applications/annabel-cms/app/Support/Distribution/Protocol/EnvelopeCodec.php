@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Distribution\Protocol;
 
-use Accredify\JsonCanonicalize\JCS;
 use Accredify\JsonCanonicalize\Exceptions\CanonicalizationException;
+use Accredify\JsonCanonicalize\JCS;
 use JsonException;
 use stdClass;
 

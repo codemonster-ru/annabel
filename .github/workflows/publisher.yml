@@ -202,6 +202,8 @@ jobs:
                   TMPDIR: ${{ runner.temp }}
               run: |
                   test "$(npm --version)" = 11.17.0
+                  # Skeleton preparation uses /tmp while the smoke test uses TMPDIR.
+                  ln -sT -- /tmp/annabel-skeleton-acceptance "$TMPDIR/annabel-skeleton-acceptance"
                   composer quality
 
     autonomous-stable:

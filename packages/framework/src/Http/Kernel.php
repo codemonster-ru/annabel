@@ -136,8 +136,6 @@ class Kernel
             }
         }
 
-        $message = $e->getMessage() ?: 'Internal Server Error';
-
         try {
             $handler = $this->app->make(\Codemonster\Errors\Contracts\ExceptionHandlerInterface::class);
 
@@ -148,7 +146,12 @@ class Kernel
             }
 
             return $response;
-        } catch (Throwable $inner) {
+        } catch (Throwable) {
+            $message = 'Internal Server Error';
+            if ($e instanceof HttpException || $status < 500) {
+                $message = $e->getMessage() ?: $message;
+            }
+
             return $this->handleHttpError($status, $message);
         }
     }
@@ -337,9 +340,9 @@ class Kernel
             $response->setHeaders($e->getHeaders());
 
             return $response;
-        } catch (Throwable $inner) {
+        } catch (Throwable) {
             return new Response(
-                sprintf('HTTP %d: %s', $status, $inner->getMessage()),
+                'HTTP ' . $status,
                 $status,
                 ['Content-Type' => 'text/plain'],
             );

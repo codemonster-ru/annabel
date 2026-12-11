@@ -3,8 +3,10 @@
 namespace Codemonster\Annabel\Tests\Http;
 
 use Codemonster\Annabel\Application;
+use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Annabel\Http\Exceptions\MethodNotAllowedHttpException;
 use Codemonster\Annabel\Http\Kernel;
+use Codemonster\Errors\Contracts\ExceptionHandlerInterface;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 use Codemonster\Router\Router;
@@ -258,6 +260,70 @@ class KernelTest extends TestCase
         $this->assertSame('error', $logger->records[0]['level']);
         $this->assertSame('Boom', $logger->records[0]['message']);
         $this->assertInstanceOf(\RuntimeException::class, $logger->records[0]['context']['exception']);
+    }
+
+    public function test_kernel_uses_a_generic_plain_response_if_the_error_renderer_fails(): void
+    {
+        Application::resetInstance();
+        $app = new Application(__DIR__ . '/..');
+        $handler = $this->createStub(ExceptionHandlerInterface::class);
+        $handler->method('handle')->willThrowException(new \RuntimeException('Renderer diagnostic'));
+        $app->getContainer()->instance(ExceptionHandlerInterface::class, $handler);
+        $kernel = new Kernel($app, new Router());
+
+        $response = $kernel->handle(new Request('GET', '/missing'));
+
+        $this->assertSame(404, $response->getStatusCode());
+        $this->assertSame(['text/plain'], $response->getHeader('Content-Type'));
+        $this->assertSame('HTTP 404', $response->getContent());
+    }
+
+    public function test_kernel_retries_rendering_unexpected_server_errors_with_a_generic_message(): void
+    {
+        Application::resetInstance();
+        $app = new Application(__DIR__ . '/..');
+        $handler = $this->createStub(ExceptionHandlerInterface::class);
+        $handler->method('handle')->willReturnCallback(static function (\Throwable $exception): Response {
+            if (!$exception instanceof HttpException) {
+                throw new \RuntimeException('Renderer diagnostic');
+            }
+
+            return new Response($exception->getMessage(), $exception->getStatusCode());
+        });
+        $logger = new TestArrayLogger();
+        $app->getContainer()->instance(ExceptionHandlerInterface::class, $handler);
+        $app->getContainer()->instance(\Psr\Log\LoggerInterface::class, $logger);
+        $router = new Router();
+        $router->get('/failure', fn () => throw new \RuntimeException('Application diagnostic'));
+        $kernel = new Kernel($app, $router);
+
+        $response = $kernel->handle(new Request('GET', '/failure'));
+
+        $this->assertSame(500, $response->getStatusCode());
+        $this->assertSame('Internal Server Error', $response->getContent());
+        $this->assertSame('Application diagnostic', $logger->records[0]['message']);
+    }
+
+    public function test_kernel_preserves_explicit_json_server_error_messages_and_headers(): void
+    {
+        Application::resetInstance();
+        $app = new Application(__DIR__ . '/..');
+        $router = new Router();
+        $router->get('/unavailable', fn () => throw new HttpException(
+            503,
+            'The service is temporarily unavailable.',
+            ['X-Annabel-Reference' => 'example-reference'],
+        ));
+        $kernel = new Kernel($app, $router);
+
+        $response = $kernel->handle(new Request('GET', '/unavailable', headers: ['Accept' => 'application/json']));
+
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertSame(['example-reference'], $response->getHeader('X-Annabel-Reference'));
+        $this->assertSame([
+            'message' => 'The service is temporarily unavailable.',
+            'status' => 503,
+        ], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
     }
 
     public function test_kernel_returns_json_422_for_validation_exceptions(): void

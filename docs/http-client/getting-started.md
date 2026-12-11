@@ -23,3 +23,8 @@ $response = (new HttpClient())
 
 $user = $response->throw()->json();
 ```
+
+The default stream transport returns the original `3xx` response with its
+status, headers, and body. It does not follow `Location` automatically. If your
+application needs a redirect policy, pass a `TransportInterface` implementation
+to `HttpClient` that applies that policy.

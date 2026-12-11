@@ -22,18 +22,37 @@ class StreamTransport implements TransportInterface
                 'header' => implode("\r\n", $headers),
                 'content' => $request->body() ?? '',
                 'ignore_errors' => true,
+                'follow_location' => 0,
                 'timeout' => $request->timeout(),
             ],
         ]);
 
-        $body = @file_get_contents($request->url(), false, $context);
+        $stream = @fopen($request->url(), 'rb', false, $context);
+
+        if ($stream === false) {
+            throw new HttpClientException("HTTP request to [{$request->url()}] failed.");
+        }
+
+        try {
+            $body = @stream_get_contents($stream);
+            /** @var list<string> $responseHeaders */
+            $responseHeaders = stream_get_meta_data($stream)['wrapper_data'] ?? [];
+        } finally {
+            fclose($stream);
+        }
 
         if ($body === false) {
             throw new HttpClientException("HTTP request to [{$request->url()}] failed.");
         }
 
-        /** @var list<string> $responseHeaders */
-        $responseHeaders = $http_response_header;
+        // If informational responses are present, keep only the block for the returned body.
+        for ($index = count($responseHeaders) - 1; $index > 0; --$index) {
+            if (str_starts_with($responseHeaders[$index], 'HTTP/')) {
+                $responseHeaders = array_slice($responseHeaders, $index);
+
+                break;
+            }
+        }
 
         return new HttpResponse(
             $this->status($responseHeaders),
@@ -65,7 +84,7 @@ class StreamTransport implements TransportInterface
         $normalized = [];
 
         foreach ($headers as $line) {
-            if (!str_contains($line, ':')) {
+            if (str_starts_with($line, 'HTTP/') || !str_contains($line, ':')) {
                 continue;
             }
 

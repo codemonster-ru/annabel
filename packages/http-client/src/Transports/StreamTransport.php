@@ -11,6 +11,11 @@ class StreamTransport implements TransportInterface
 {
     public function send(RequestData $request): HttpResponse
     {
+        $url = $request->url();
+        if (preg_match('#^https?://#i', $url) !== 1 || !is_string(parse_url($url, PHP_URL_HOST))) {
+            throw new HttpClientException('The default HTTP transport requires an absolute HTTP or HTTPS URL.');
+        }
+
         $headers = [];
         foreach ($request->headers() as $name => $value) {
             $headers[] = $name . ': ' . str_replace(["\r", "\n"], '', $value);
@@ -27,10 +32,10 @@ class StreamTransport implements TransportInterface
             ],
         ]);
 
-        $stream = @fopen($request->url(), 'rb', false, $context);
+        $stream = @fopen($url, 'rb', false, $context);
 
         if ($stream === false) {
-            throw new HttpClientException("HTTP request to [{$request->url()}] failed.");
+            throw new HttpClientException('HTTP request failed.');
         }
 
         try {
@@ -42,7 +47,7 @@ class StreamTransport implements TransportInterface
         }
 
         if ($body === false) {
-            throw new HttpClientException("HTTP request to [{$request->url()}] failed.");
+            throw new HttpClientException('HTTP request failed.');
         }
 
         // If informational responses are present, keep only the block for the returned body.

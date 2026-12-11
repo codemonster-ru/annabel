@@ -3,10 +3,25 @@
 namespace Codemonster\HttpClient\Tests;
 
 use Codemonster\HttpClient\HttpClient;
+use Codemonster\HttpClient\HttpClientException;
 use PHPUnit\Framework\TestCase;
 
 class StreamTransportTest extends TestCase
 {
+    public function test_default_transport_rejects_non_http_or_incomplete_targets(): void
+    {
+        $client = new HttpClient();
+
+        foreach (['fixture://example.test/illustration', '/relative', 'https:///missing-host'] as $url) {
+            try {
+                $client->get($url);
+                self::fail('The default transport accepted an unsupported URL.');
+            } catch (HttpClientException $e) {
+                self::assertSame('The default HTTP transport requires an absolute HTTP or HTTPS URL.', $e->getMessage());
+            }
+        }
+    }
+
     public function test_default_transport_returns_the_original_redirect_response(): void
     {
         $server = proc_open(
@@ -33,7 +48,7 @@ class StreamTransportTest extends TestCase
             self::assertSame('Continue at the new location.', $redirect->body());
             self::assertSame($redirect, $redirect->throw());
 
-            $direct = $client->get('/direct');
+            $direct = $client->get(str_replace('http://', 'HTTP://', $address[0]) . '/direct');
             self::assertSame(200, $direct->status());
             self::assertSame('reached', $direct->header('X-Test-Direct'));
             self::assertSame('Direct response.', $direct->body());

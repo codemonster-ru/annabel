@@ -37,3 +37,8 @@ return UserResource::collection($users)->response();
 
 return UserResource::paginated($pagination, '/api/users')->response();
 ```
+
+Pagination links keep the query parameters and fragment from the supplied URL.
+A non-null value in the optional third argument replaces existing parameters
+with the same decoded name. The collection supplies the `page` value for
+each link and reserves `page` and its bracketed forms.

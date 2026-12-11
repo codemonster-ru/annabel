@@ -51,8 +51,10 @@ throw a `RuntimeException` and return no partial HTML. The input limit applies
 after JSON encoding. The output limit applies to accepted renderer bytes.
 Runtime buffers and PHP memory use are separate from that limit.
 
-PHP needs access to a writable temporary directory. The caller allows an
-additional second for supervisor startup and cleanup. The supervisor stops
-the direct renderer process. Custom renderers must manage processes they start
-themselves. Ordinary renderer failures throw `Local SSR failed.` without
-the renderer's diagnostics, which may contain rendered data.
+PHP needs access to a writable temporary directory. PHP waits for the Node
+launcher, which enforces the deadline while running the direct renderer and
+waits for that process to exit. Launcher startup, stalls in PHP or the
+launcher, and operating-system delays are outside the renderer deadline.
+Custom renderers must manage processes they start themselves. Ordinary
+renderer failures throw `Local SSR failed.` without the renderer's diagnostics,
+which may contain rendered data.

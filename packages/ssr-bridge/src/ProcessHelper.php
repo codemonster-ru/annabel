@@ -60,8 +60,6 @@ class ProcessHelper
 
         $stdin = null;
         $stdout = null;
-        $process = null;
-        $running = true;
 
         try {
             $stdin = tmpfile();
@@ -71,7 +69,6 @@ class ProcessHelper
             }
 
             // The Node launcher bounds the renderer's pipes. The PHP caller uses files on every platform.
-            $deadline = hrtime(true) + ($timeoutMs + 1000.0) * 1_000_000;
             $process = @proc_open(
                 ['node', __DIR__ . '/render-local.cjs', (string) $timeoutMs, (string) $maxOutputBytes, ...$args],
                 [0 => $stdin, 1 => $stdout, 2 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w']],
@@ -82,18 +79,7 @@ class ProcessHelper
                 throw new RuntimeException('Unable to start local SSR.');
             }
 
-            do {
-                $status = proc_get_status($process);
-                $running = $status['running'];
-                if (hrtime(true) >= $deadline) {
-                    throw new RuntimeException('Local SSR timed out.');
-                }
-                if ($running) {
-                    usleep(5_000);
-                }
-            } while ($running);
-
-            match ($status['exitcode']) {
+            match (proc_close($process)) {
                 0 => null,
                 10 => throw new RuntimeException('Local SSR timed out.'),
                 11 => throw new RuntimeException('Local SSR output limit exceeded.'),
@@ -115,12 +101,6 @@ class ProcessHelper
 
             return $html;
         } finally {
-            if (is_resource($process)) {
-                if ($running) {
-                    proc_terminate($process, 9);
-                }
-                proc_close($process);
-            }
             if (is_resource($stdin)) {
                 fclose($stdin);
             }

@@ -159,8 +159,18 @@ final class OperationJournalTest extends TestCase
             $lock->bindRecovery($source, str_repeat('b', 64), str_repeat('c', 64), str_repeat('d', 64));
             $lock->reopenWriters($source);
             $journal->requireNoInitialParticipation($installation, $lock);
-            $plan = new OperationPlan($installation, str_repeat('e', 64), str_repeat('f', 64), 'participation', 'reference',
-                'provision', null, null, [], []);
+            $plan = new OperationPlan(
+                $installation,
+                str_repeat('e', 64),
+                str_repeat('f', 64),
+                'participation',
+                'reference',
+                'provision',
+                null,
+                null,
+                [],
+                [],
+            );
             $journal->prepare($plan, str_repeat('2', 32), 'uid:1');
             self::assertNull($lock->writersClosedFor());
             $this->assertManagementBlocked($journal, $installation, $lock);

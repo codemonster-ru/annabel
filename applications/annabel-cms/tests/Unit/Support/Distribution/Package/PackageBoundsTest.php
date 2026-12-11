@@ -86,7 +86,10 @@ final class PackageBoundsTest extends PackageTestCase
     public function testApprovedAlignedArchiveLengthsArePreservedInTargetValidation(): void
     {
         $targets = [$this->projection($this->minimal()), $this->projection((new PackageBuilder())->build(
-            self::fixtures() . '/themes/fieldnotes', $this->output, PackageKind::Theme, 'codemonster/fieldnotes',
+            self::fixtures() . '/themes/fieldnotes',
+            $this->output,
+            PackageKind::Theme,
+            'codemonster/fieldnotes',
         ))];
         foreach ($targets as $target) {
             $kind = PackageKind::from($target->extension->kind);

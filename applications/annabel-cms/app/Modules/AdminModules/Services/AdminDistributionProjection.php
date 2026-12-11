@@ -147,8 +147,22 @@ final readonly class AdminDistributionProjection
         $componentChecked = false;
 
         $result['rows'] = array_map(function (stdClass $row) use (
-            $base, $context, $policy, $status, $now, $details, $domain, $access, $records, $themeRows, $licenses, $binding, $modules,
-            &$observedLicenses, &$components, &$componentChecked,
+            $base,
+            $context,
+            $policy,
+            $status,
+            $now,
+            $details,
+            $domain,
+            $access,
+            $records,
+            $themeRows,
+            $licenses,
+            $binding,
+            $modules,
+            &$observedLicenses,
+            &$components,
+            &$componentChecked,
         ): array {
             $ref = $row->targetRef;
             $target = $ref === null ? null : ($details[$ref] ?? null);
@@ -316,7 +330,8 @@ final readonly class AdminDistributionProjection
             return 'incompatible_cms';
         }
         if ($module?->framework !== null && !ModuleManifest::supports(
-            ltrim((string) InstalledVersions::getPrettyVersion('codemonster-ru/annabel'), 'v'), $module->framework,
+            ltrim((string) InstalledVersions::getPrettyVersion('codemonster-ru/annabel'), 'v'),
+            $module->framework,
         )) {
             return 'incompatible_framework';
         }

@@ -49,7 +49,11 @@ final class PackageBuilder
 
             $projection = DomainProjection::inspect($copy, $kind, $subtree, $entries);
             $wrapper = PackageTarget::wrapperBytes(
-                new EnvelopeCodec(), $productId, $projection['extension'], $projection['treeSha256'], $projection['owner'],
+                new EnvelopeCodec(),
+                $productId,
+                $projection['extension'],
+                $projection['treeSha256'],
+                $projection['owner'],
             );
             $length = 4 * UstarHeader::BLOCK + strlen($wrapper) + UstarHeader::padding(strlen($wrapper));
             foreach ($entries as $entry) {

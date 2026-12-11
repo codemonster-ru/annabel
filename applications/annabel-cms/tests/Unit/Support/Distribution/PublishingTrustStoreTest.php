@@ -26,10 +26,12 @@ final class PublishingTrustStoreTest extends TestCase
                 if ($old === $initial) {
                     self::assertSame($clock->state, $new);
                     self::assertSame(0, $before);
+
                     return $clock;
                 }
                 self::assertSame($verified->state, $new);
                 self::assertGreaterThan(0, $before);
+
                 return $verified;
             },
         );

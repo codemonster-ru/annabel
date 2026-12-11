@@ -33,8 +33,13 @@ final class InstallationJournal
     public static function matchesRuntime(array $state, ?ConnectionInterface $db = null): bool
     {
         try {
-            return self::matches($state, config('database.connections.mysql'), config('database.default'),
-                config('database.installation_id'), static fn (): ConnectionInterface => $db ?? db());
+            return self::matches(
+                $state,
+                config('database.connections.mysql'),
+                config('database.default'),
+                config('database.installation_id'),
+                static fn (): ConnectionInterface => $db ?? db(),
+            );
         } catch (\Throwable) {
             return false;
         }
@@ -49,8 +54,13 @@ final class InstallationJournal
     public static function matchesDeployment(array $state, #[\SensitiveParameter] array $configuration): bool
     {
         try {
-            return self::matches($state, $configuration['connections']['mysql'] ?? null, $configuration['default'] ?? null,
-                $configuration['installation_id'] ?? null, static fn (): ConnectionInterface => (new DatabaseManager($configuration))->connection());
+            return self::matches(
+                $state,
+                $configuration['connections']['mysql'] ?? null,
+                $configuration['default'] ?? null,
+                $configuration['installation_id'] ?? null,
+                static fn (): ConnectionInterface => (new DatabaseManager($configuration))->connection(),
+            );
         } catch (\Throwable) {
             return false;
         }
@@ -60,7 +70,11 @@ final class InstallationJournal
      *  @param Closure(): ConnectionInterface $connection
      */
     private static function matches(
-        array $state, #[\SensitiveParameter] mixed $target, mixed $driver, mixed $installation, Closure $connection,
+        array $state,
+        #[\SensitiveParameter] mixed $target,
+        mixed $driver,
+        mixed $installation,
+        Closure $connection,
     ): bool {
         if (!is_array($target) || $driver !== 'mysql' || $installation !== $state['id']
             || array_intersect_key($target, $state['target']) !== $state['target']

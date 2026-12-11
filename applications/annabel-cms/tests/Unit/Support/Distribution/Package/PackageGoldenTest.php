@@ -93,7 +93,11 @@ final class PackageGoldenTest extends PackageTestCase
         self::copy(self::fixtures() . '/' . $fixture, $source);
         file_put_contents($source . '/components/faq/views/main.razor.php', ' ', FILE_APPEND);
         $this->rejects('package_wrapper_invalid', fn () => (new PackageBuilder())->build(
-            $source, $this->output, PackageKind::Component, 'codemonster/faq', 'components/faq',
+            $source,
+            $this->output,
+            PackageKind::Component,
+            'codemonster/faq',
+            'components/faq',
         ));
         self::assertSame([], glob($this->output . '/*.tar'));
     }

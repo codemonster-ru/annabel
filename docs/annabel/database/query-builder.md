@@ -41,6 +41,10 @@ db()->table('users')
     ->get();
 ```
 
+The two-argument form `orWhere(column, value)` uses equality. Pass three
+arguments to specify a comparison operator. Use `orWhereNull(column)` to
+match NULL values.
+
 Nested groups are supported with a callback:
 
 ```php
@@ -121,6 +125,10 @@ $page = db()->table('users')
 ```
 
 `simplePaginate()` returns data and simple previous/next pagination metadata.
+
+On SQLite and MySQL, `offset(n)` without `limit()` skips the first `n` rows
+and returns the remaining rows. Use `orderBy()` to make the skipped rows
+predictable.
 
 ## Debugging SQL
 

@@ -4,6 +4,7 @@ namespace Codemonster\Database\Query;
 
 use Codemonster\Database\Contracts\ConnectionInterface;
 use Codemonster\Database\Contracts\QueryBuilderInterface;
+use PDO;
 
 class QueryBuilder implements QueryBuilderInterface
 {
@@ -145,6 +146,10 @@ class QueryBuilder implements QueryBuilderInterface
 
     public function orWhere(string|callable $column, mixed $operator = null, mixed $value = null): static
     {
+        if (is_string($column) && func_num_args() === 2) {
+            return $this->where($column, '=', $operator, 'OR');
+        }
+
         return $this->where($column, $operator, $value, 'OR');
     }
 
@@ -729,6 +734,13 @@ class QueryBuilder implements QueryBuilderInterface
         // LIMIT / OFFSET
         if ($this->limit !== null) {
             $sql .= ' LIMIT ' . (int) $this->limit;
+        } elseif ($this->offset !== null) {
+            // SQLite and MySQL require LIMIT with OFFSET, even for an unbounded result.
+            $sql .= match ($this->connection->getPdo()->getAttribute(PDO::ATTR_DRIVER_NAME)) {
+                'sqlite' => ' LIMIT -1',
+                'mysql' => ' LIMIT 18446744073709551615',
+                default => '',
+            };
         }
 
         if ($this->offset !== null) {

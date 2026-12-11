@@ -2,6 +2,7 @@
 
 namespace Codemonster\Database\Tests\QueryBuilder;
 
+use Codemonster\Database\Connection;
 use Codemonster\Database\Query\QueryBuilder;
 use Codemonster\Database\Tests\TestCase;
 
@@ -41,6 +42,57 @@ class WhereTest extends TestCase
             '(`age` > ? OR `role` = ?)',
             $sql,
         );
+    }
+
+    public function test_or_where_shorthand_binds_values_as_equality(): void
+    {
+        $query = $this->fakeConnection()->table('users')
+            ->where('active', 1)
+            ->orWhere('role', 'LIKE')
+            ->orWhere('priority', 0)
+            ->orWhere('nickname', null);
+
+        self::assertSame(
+            'SELECT * FROM `users` WHERE `active` = ? OR `role` = ? OR `priority` = ? OR `nickname` = ?',
+            $query->toSql(),
+        );
+        self::assertSame([1, 'LIKE', 0, null], $query->getBindings());
+    }
+
+    public function test_or_where_preserves_explicit_operators_and_groups(): void
+    {
+        $query = $this->fakeConnection()->table('users')
+            ->where('active', 1)
+            ->orWhere(static function (QueryBuilder $group): void {
+                $group->where('priority', '>=', 5)
+                    ->orWhere('role', 'LIKE', 'admin%')
+                    ->orWhere('nickname', 'IS NULL', null);
+            });
+
+        self::assertSame(
+            'SELECT * FROM `users` WHERE `active` = ? OR (`priority` >= ? OR `role` LIKE ? OR `nickname` IS NULL)',
+            $query->toSql(),
+        );
+        self::assertSame([1, 5, 'admin%'], $query->getBindings());
+    }
+
+    public function test_or_where_shorthand_filters_reads_and_writes_on_sqlite(): void
+    {
+        $connection = new Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+        $connection->statement('CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT, active INTEGER)');
+        $connection->statement("INSERT INTO users VALUES (1, 'member', 0), (2, 'admin', 0), (3, 'guest', 0), (4, NULL, 0)");
+
+        $query = $connection->table('users')
+            ->where('id', 1)
+            ->orWhere('role', 'admin')
+            ->orWhere('role', '=', null);
+
+        self::assertSame([1, 2], $query->orderBy('id')->pluck('id'));
+        self::assertSame(2, $query->update(['active' => 1]));
+        self::assertSame([1, 2], $connection->table('users')->where('active', 1)->orderBy('id')->pluck('id'));
+        self::assertSame(2, $query->delete());
+        self::assertSame([3, 4], $connection->table('users')->orderBy('id')->pluck('id'));
+        self::assertSame([4], $connection->table('users')->where('id', 0)->orWhereNull('role')->pluck('id'));
     }
 
     public function test_where_in_with_empty_values(): void

@@ -8,6 +8,7 @@ on:
             - '.github/workflows/split-ci.yml'
             - '.github/workflows/split.yml' # Detect reintroduction of the retired workflow.
             - '.github/workflows/publisher.yml'
+            - '.github/workflows/request-release.yml'
             - '.github/scripts/*split_packages.py'
             - '.github/scripts/*package_publisher.py'
             - '.github/scripts/package-mirrors.tsv'
@@ -30,6 +31,7 @@ jobs:
               run: |
                   python3 .github/scripts/test_split_packages.py
                   python3 .github/scripts/test_package_publisher.py
+                  python3 .github/scripts/test_autonomous_package_publisher.py
             - name: Check release packaging
               run: php tools/release-packaging-check.php
 

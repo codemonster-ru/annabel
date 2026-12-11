@@ -106,17 +106,18 @@ def approved_request(env):
     return Request(run, "1", workflow, source, mode, packages, tag)
 
 
-def github_request(token, path, *, payload=None, missing_ok=False):
-    if not token:
+def github_request(token, path, *, payload=None, missing_ok=False, public=False):
+    if not token and (not public or payload is not None):
         raise split.SplitFailure("GitHub credentials are required for publication")
     connection = HTTPSConnection("api.github.com", timeout=30)
     creating = payload is not None
     try:
         headers = {
             "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
             "User-Agent": "annabel-package-publisher",
         }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         body = None
         if creating:
             body = json.dumps(payload).encode()
@@ -143,16 +144,22 @@ def github_read(token, path, *, missing_ok=False):
     return github_request(token, path, missing_ok=missing_ok)
 
 
-def qualify_source(request, token):
+def github_read_public(path, *, missing_ok=False):
+    return github_request(None, path, missing_ok=missing_ok, public=True)
+
+
+def qualify_source(request, token, *, separate_controller=False):
     checked = split.git(
         "fetch", "--no-tags", "--no-write-fetch-head", CANONICAL_URL,
         f"{MAIN}:refs/annabel/publisher/main",
     )
-    if checked.returncode or split.git(
-        "merge-base", "--is-ancestor", request.workflow, "refs/annabel/publisher/main",
-    ).returncode or split.git(
-        "merge-base", "--is-ancestor", request.source, request.workflow,
-    ).returncode:
+    main = "refs/annabel/publisher/main"
+    if checked.returncode:
+        raise split.SplitFailure("publisher could not fetch canonical main")
+    if not separate_controller and split.git("merge-base", "--is-ancestor", request.workflow, main).returncode:
+        raise split.SplitFailure("publisher workflow must come from canonical main")
+    boundary = main if separate_controller else request.workflow
+    if split.git("merge-base", "--is-ancestor", request.source, boundary).returncode:
         raise split.SplitFailure("publisher workflow and source must come from canonical main")
 
     qualified = []
@@ -200,9 +207,13 @@ def positive_integer(value):
 
 
 def read_canonical_tag(tag):
+    return read_tag(CANONICAL_URL, tag)
+
+
+def read_tag(url, tag):
     name = f"refs/tags/{tag}"
     peeled = f"{name}^{{}}"
-    result = split.git("ls-remote", "--exit-code", CANONICAL_URL, name, peeled)
+    result = split.git("ls-remote", "--exit-code", url, name, peeled)
     observed = {}
     if result.returncode == 0:
         for record in result.stdout.splitlines():
@@ -278,7 +289,7 @@ def verify_release_document(document, repository, tag):
         raise split.SplitFailure(f"GitHub Release is incompatible for {repository} {tag}")
 
 
-def ensure_release(release, notes, token, *, canonical=False):
+def ensure_release(release, notes, token, *, canonical=False, allow_existing=True):
     if canonical:
         repository, tag, commit = REPOSITORY, release.canonical_tag, release.tag_commit
     else:
@@ -286,6 +297,8 @@ def ensure_release(release, notes, token, *, canonical=False):
     path = f"/repos/{repository}/releases"
     existing = github_read(token, f"{path}/tags/{quote(tag, safe='')}", missing_ok=True)
     if existing is not None:
+        if not allow_existing:
+            raise split.SplitFailure(f"unexpected existing GitHub Release for {repository} {tag}")
         verify_release_document(existing, repository, tag)
         print(f"GitHub Release already exists for {repository} {tag}")
         return

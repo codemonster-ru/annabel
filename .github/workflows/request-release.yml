@@ -1,0 +1,53 @@
+name: Request Package Release
+
+on:
+    push:
+        branches: [main]
+        paths:
+            - '.github/release/request.json'
+            - '.github/release/request.sig'
+
+permissions:
+    contents: read
+
+jobs:
+    dispatch:
+        if: >-
+            ${{ github.repository == 'codemonster-ru/annabel'
+                && github.ref == 'refs/heads/main'
+                && github.ref_protected
+                && vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED == 'true' }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            actions: write
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - name: Send bounded signed request to the release controller
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              shell: bash
+              run: |
+                  python3 - <<'PY' | gh workflow run publisher.yml --repo codemonster-ru/annabel --ref release-control --json
+                  from base64 import b64encode
+                  import json
+                  import os
+                  import subprocess
+
+                  def blob(path, maximum):
+                      ref = f"{os.environ['GITHUB_SHA']}:{path}"
+                      size = int(subprocess.check_output(["git", "cat-file", "-s", ref]))
+                      if not 0 < size <= maximum or subprocess.check_output(["git", "cat-file", "-t", ref]) != b"blob\n":
+                          raise SystemExit("Release request size or type is invalid")
+                      data = subprocess.check_output(["git", "show", ref])
+                      return b64encode(data).decode("ascii")
+
+                  print(json.dumps({
+                      "mode": "autonomous",
+                      "admission": blob(".github/release/request.json", 24 * 1024),
+                      "signature": blob(".github/release/request.sig", 4 * 1024),
+                  }))
+                  PY

@@ -6,18 +6,26 @@ on:
             mode:
                 description: Publication mode
                 type: choice
-                options: [branch, stable]
+                options: [branch, stable, autonomous]
                 required: true
             source:
-                description: Qualified canonical main commit (full SHA)
+                description: Qualified canonical main commit (full SHA) for manual publication
                 type: string
-                required: true
+                required: false
             packages:
                 description: Comma-separated package IDs for branch publication
                 type: string
                 required: false
             tag:
-                description: Existing canonical package tag for stable publication
+                description: Existing canonical package tag for manual stable publication
+                type: string
+                required: false
+            admission:
+                description: Base64 signed autonomous admission JSON
+                type: string
+                required: false
+            signature:
+                description: Base64 detached SSH signature
                 type: string
                 required: false
 
@@ -49,6 +57,7 @@ jobs:
                 && github.ref == 'refs/heads/main'
                 && github.ref_protected
                 && github.actor_id == '33142935'
+                && inputs.mode != 'autonomous'
                 && github.run_attempt == '1'
                 && vars.ANNABEL_PUBLISH_ENABLED == 'true' }}
         runs-on: ubuntu-latest
@@ -118,3 +127,47 @@ jobs:
             contents: write
             actions: read
         steps: *publisher-steps
+
+    autonomous-plan:
+        if: >-
+            ${{ github.repository == 'codemonster-ru/annabel'
+                && github.event_name == 'workflow_dispatch'
+                && github.ref == 'refs/heads/release-control'
+                && github.ref_protected
+                && github.run_attempt == '1'
+                && inputs.mode == 'autonomous'
+                && vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED == 'true' }}
+        runs-on: ubuntu-latest
+        outputs:
+            sha256: ${{ steps.admit.outputs.sha256 }}
+        env: &autonomous-input
+            ANNABEL_AUTONOMOUS_PUBLISH_ENABLED: ${{ vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED }}
+            RELEASE_ADMISSION: ${{ inputs.admission }}
+            RELEASE_SIGNATURE: ${{ inputs.signature }}
+        steps:
+            - *publisher-checkout
+            - name: Verify signed release admission
+              id: admit
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  sha256="$(python3 .github/scripts/autonomous_package_publisher.py plan)"
+                  printf 'sha256=%s\n' "$sha256" >> "$GITHUB_OUTPUT"
+
+    autonomous-stable:
+        needs: autonomous-plan
+        if: ${{ needs.autonomous-plan.outputs.sha256 != '' && vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED == 'true' }}
+        runs-on: ubuntu-latest
+        environment: annabel-publisher
+        permissions:
+            contents: write
+            actions: read
+        env: *autonomous-input
+        steps:
+            - *publisher-checkout
+            - name: Revalidate admission and create stable release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  ANNABEL_PUBLISH_TOKEN: ${{ secrets.ANNABEL_PUBLISH_TOKEN }}
+                  PUBLISH_PLAN_SHA: ${{ needs.autonomous-plan.outputs.sha256 }}
+              run: python3 .github/scripts/autonomous_package_publisher.py publish

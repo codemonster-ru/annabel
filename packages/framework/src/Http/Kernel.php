@@ -326,13 +326,43 @@ class Kernel
     {
         try {
             $logger = $this->app->make(LoggerInterface::class);
-            $logger->error($e->getMessage(), [
-                'exception' => $e,
-                'class' => $e::class,
-            ]);
+            $context = [
+                'class' => get_debug_type($e),
+                'line' => $e->getLine(),
+            ];
+            if ($e instanceof HttpException) {
+                $context['status'] = $e->getStatusCode();
+                $reference = $this->exceptionReference($e);
+                if ($reference !== null) {
+                    $context['reference'] = $reference;
+                }
+            }
+
+            $logger->error('Unhandled HTTP exception.', $context);
         } catch (Throwable $loggingError) {
             // Reporting must never change the HTTP response path.
         }
+    }
+
+    private function exceptionReference(HttpException $error): ?string
+    {
+        $reference = null;
+        foreach ($error->getHeaders() as $name => $value) {
+            if (strcasecmp($name, 'X-Annabel-Reference') !== 0) {
+                continue;
+            }
+
+            $values = is_array($value) ? $value : [$value];
+            if ($reference !== null || !array_is_list($values) || count($values) !== 1
+                || preg_match('/\A[0-9a-f]{16}\z/', $values[0]) !== 1
+            ) {
+                return null;
+            }
+
+            $reference = $values[0];
+        }
+
+        return $reference;
     }
 
     protected function dispatch(Request $request): mixed

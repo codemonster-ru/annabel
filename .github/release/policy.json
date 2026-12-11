@@ -1,0 +1,113 @@
+{
+    "schema": 1,
+    "controller_rule": {
+        "id": 29285126,
+        "updated_at": "2026-12-11T13:59:20.683Z"
+    },
+    "canonical_rule": {
+        "id": 29285089,
+        "updated_at": "2026-12-11T13:58:54.697Z"
+    },
+    "packages": {
+        "api-resource": {
+            "repository": "codemonster-ru/api-resource",
+            "name": "codemonster-ru/api-resource",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285093,
+                "updated_at": "2026-12-11T13:58:56.897Z"
+            },
+            "major_releases": {}
+        },
+        "database": {
+            "repository": "codemonster-ru/database",
+            "name": "codemonster-ru/database",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285095,
+                "updated_at": "2026-12-11T13:58:59.130Z"
+            },
+            "major_releases": {}
+        },
+        "http-client": {
+            "repository": "codemonster-ru/http-client",
+            "name": "codemonster-ru/http-client",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285098,
+                "updated_at": "2026-12-11T13:59:01.720Z"
+            },
+            "major_releases": {}
+        },
+        "logging": {
+            "repository": "codemonster-ru/logging",
+            "name": "codemonster-ru/logging",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285102,
+                "updated_at": "2026-12-11T13:59:04.371Z"
+            },
+            "major_releases": {}
+        },
+        "queue": {
+            "repository": "codemonster-ru/queue",
+            "name": "codemonster-ru/queue",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285104,
+                "updated_at": "2026-12-11T13:59:06.533Z"
+            },
+            "major_releases": {}
+        },
+        "framework": {
+            "repository": "codemonster-ru/annabel-framework",
+            "name": "codemonster-ru/annabel",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285108,
+                "updated_at": "2026-12-11T13:59:08.730Z"
+            },
+            "major_releases": {}
+        },
+        "skeleton": {
+            "repository": "codemonster-ru/annabel-skeleton",
+            "name": "codemonster-ru/annabel-skeleton",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285112,
+                "updated_at": "2026-12-11T13:59:11.115Z"
+            },
+            "major_releases": {}
+        },
+        "cms": {
+            "repository": "codemonster-ru/annabel-cms",
+            "name": "codemonster-ru/annabel-cms",
+            "channel": "github",
+            "rule": {
+                "id": 29285114,
+                "updated_at": "2026-12-11T13:59:13.233Z"
+            },
+            "major_releases": {}
+        },
+        "ssr-bridge": {
+            "repository": "codemonster-ru/ssr-bridge",
+            "name": "codemonster-ru/ssr-bridge",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285118,
+                "updated_at": "2026-12-11T13:59:15.492Z"
+            },
+            "major_releases": {}
+        },
+        "view-ssr": {
+            "repository": "codemonster-ru/view-ssr",
+            "name": "codemonster-ru/view-ssr",
+            "channel": "packagist",
+            "rule": {
+                "id": 29285122,
+                "updated_at": "2026-12-11T13:59:17.896Z"
+            },
+            "major_releases": {}
+        }
+    }
+}

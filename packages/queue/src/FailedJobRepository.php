@@ -58,6 +58,7 @@ class FailedJobRepository implements FailedJobRepositoryInterface
                 'attempts' => 0,
                 'max_attempts' => $this->maxAttempts,
                 'reserved_at' => null,
+                'reservation_token' => null,
                 'available_at' => $now,
                 'created_at' => $now,
             ]);

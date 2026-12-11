@@ -10,10 +10,14 @@ use Codemonster\Queue\Contracts\JobOptionsInterface;
 use Codemonster\Queue\Contracts\WorkableQueueInterface;
 use PDO;
 use Psr\Clock\ClockInterface;
+use WeakMap;
 
 class DatabaseQueue implements WorkableQueueInterface
 {
     protected ClockInterface $clock;
+
+    /** @var WeakMap<QueuedJob, string>|null */
+    private ?WeakMap $reservationTokens = null;
 
     public function __construct(
         protected ConnectionInterface $connection,
@@ -46,6 +50,7 @@ class DatabaseQueue implements WorkableQueueInterface
             'attempts' => 0,
             'max_attempts' => $maxAttempts,
             'reserved_at' => null,
+            'reservation_token' => null,
             'available_at' => $now,
             'created_at' => $now,
         ]);
@@ -64,30 +69,50 @@ class DatabaseQueue implements WorkableQueueInterface
                 return null;
             }
 
+            $id = $row['id'] ?? null;
             $attempts = $row['attempts'] ?? null;
-            if (!is_int($attempts) && !is_string($attempts)) {
+            if ((!is_int($id) && !is_string($id)) || (!is_int($attempts) && !is_string($attempts))) {
                 throw new QueueException('Queued row contains invalid metadata.');
             }
 
             $now = $this->now();
             $claimedAttempts = (int) $attempts + 1;
+            $token = bin2hex(random_bytes(16));
             $affected = $this->eligibleJobs($queue, $now)
-                ->where('id', $row['id'])
+                ->where('id', $id)
                 ->where('attempts', $attempts)
-                ->update(['reserved_at' => $now, 'attempts' => $claimedAttempts]);
+                ->update([
+                    'reserved_at' => $now,
+                    'attempts' => $claimedAttempts,
+                    'reservation_token' => $token,
+                ]);
 
             if ($affected !== 1) {
                 continue;
             }
 
             $reserved = $this->connection->table($this->table)
-                ->where('id', $row['id'])
+                ->where('id', $id)
                 ->where('queue', $queue)
                 ->where('attempts', $claimedAttempts)
                 ->where('reserved_at', $now)
+                ->where('reservation_token', $token)
                 ->first();
 
-            return $reserved ? $this->restore($reserved) : null;
+            if (!$reserved || ($reserved['reservation_token'] ?? null) !== $token) {
+                return null;
+            }
+
+            $job = $this->restore($reserved);
+            if ($job->id() !== (string) $id
+                || $job->queue() !== $reserved['queue']
+                || $job->attempts() !== $claimedAttempts) {
+                throw new QueueException('SQL queue restore must return a job for its current reservation.');
+            }
+
+            $this->bindReservation($job, $token);
+
+            return $job;
         }
 
         return null;
@@ -98,7 +123,11 @@ class DatabaseQueue implements WorkableQueueInterface
      */
     protected function candidate(string $queue): ?array
     {
-        return $this->eligibleJobs($queue, $this->now())->orderBy('id')->first();
+        // Require the new column even when the table has no eligible rows.
+        return $this->eligibleJobs($queue, $this->now())
+            ->select('*', 'reservation_token')
+            ->orderBy('id')
+            ->first();
     }
 
     private function eligibleJobs(string $queue, int $now): QueryBuilderInterface
@@ -132,7 +161,12 @@ class DatabaseQueue implements WorkableQueueInterface
             throw new QueueException('Queued row contains invalid metadata.');
         }
 
-        return new QueuedJob(
+        $token = $row['reservation_token'] ?? null;
+        if (!is_string($token) || preg_match('/^[0-9a-f]{32}$/D', $token) !== 1) {
+            throw new QueueException('Queued row does not contain a valid reservation token.');
+        }
+
+        $job = new QueuedJob(
             (string) $id,
             $this->connectionName,
             $queue,
@@ -149,6 +183,20 @@ class DatabaseQueue implements WorkableQueueInterface
                 $this->fail($job, $exception);
             },
         );
+
+        $this->bindReservation($job, $token);
+
+        return $job;
+    }
+
+    private function bindReservation(QueuedJob $job, string $token): void
+    {
+        $this->reservationTokens ??= new WeakMap();
+        if (($this->reservationTokens[$job] ?? $token) !== $token) {
+            throw new QueueException('SQL queue restore must return a job bound to its current reservation.');
+        }
+
+        $this->reservationTokens[$job] = $token;
     }
 
     protected function delete(QueuedJob $job): void
@@ -160,6 +208,7 @@ class DatabaseQueue implements WorkableQueueInterface
     {
         $this->reservation($job)->update([
             'reserved_at' => null,
+            'reservation_token' => null,
             'available_at' => $this->now() + max(0, $delay),
         ]);
     }
@@ -221,10 +270,16 @@ class DatabaseQueue implements WorkableQueueInterface
 
     private function reservation(QueuedJob $job): QueryBuilderInterface
     {
+        $token = $this->reservationTokens[$job] ?? null;
+        if ($token === null) {
+            throw new QueueException('SQL queue job is not bound to a reservation.');
+        }
+
         return $this->connection->table($this->table)
             ->where('id', $job->id())
             ->where('queue', $job->queue())
             ->where('attempts', $job->attempts())
+            ->where('reservation_token', $token)
             ->whereNotNull('reserved_at');
     }
 

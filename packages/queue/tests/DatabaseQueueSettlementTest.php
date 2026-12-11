@@ -9,6 +9,7 @@ use Codemonster\DateTime\FrozenClock;
 use Codemonster\Queue\Contracts\JobInterface;
 use Codemonster\Queue\DatabaseQueue;
 use Codemonster\Queue\FailedJobRepository;
+use Codemonster\Queue\JobSerializer;
 use Codemonster\Queue\QueuedJob;
 use Codemonster\Queue\QueueException;
 use DateInterval;
@@ -63,7 +64,7 @@ final class DatabaseQueueSettlementTest extends TestCase
         }
         $id = $this->mysql ? 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
         $engine = $this->mysql ? ' ENGINE=InnoDB' : '';
-        $this->writer->statement("CREATE TABLE `{$this->jobs}` (id $id, queue VARCHAR(255) NOT NULL, payload LONGTEXT NOT NULL, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, reserved_at INTEGER NULL, available_at INTEGER NOT NULL, created_at INTEGER NOT NULL)$engine");
+        $this->createJobsTable();
         $this->writer->statement("CREATE TABLE `{$this->failed}` (id $id, `connection` VARCHAR(255) NOT NULL, queue VARCHAR(255) NOT NULL, payload LONGTEXT NOT NULL, exception TEXT NULL, failed_at INTEGER NOT NULL, CONSTRAINT queue_test_insert_guard CHECK (exception <> 'RuntimeException: fixture write rejected'))$engine");
     }
 
@@ -381,6 +382,183 @@ final class DatabaseQueueSettlementTest extends TestCase
         self::assertSame(0, $this->observer->table($this->failed)->count());
     }
 
+    public function test_rolled_back_claim_cannot_settle_a_new_claim_at_the_same_second(): void
+    {
+        $queue = $this->queue($this->writer);
+        $queue->push(new SettlementTestJob());
+        $this->writer->beginTransaction();
+
+        $stale = $queue->pop();
+        self::assertNotNull($stale);
+        $uncommitted = $this->writer->table($this->jobs)->first();
+        self::assertNotNull($uncommitted);
+        $this->writer->rollBack();
+
+        $current = $this->queue($this->observer)->pop();
+        self::assertNotNull($current);
+        self::assertSame($stale->id(), $current->id());
+        self::assertSame($stale->attempts(), $current->attempts());
+        $reserved = $this->observer->table($this->jobs)->first();
+        self::assertNotNull($reserved);
+        self::assertSame($uncommitted['reserved_at'], $reserved['reserved_at']);
+        $token = $reserved['reservation_token'];
+        self::assertIsString($token);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/D', $token);
+        self::assertNotSame($uncommitted['reservation_token'], $token);
+
+        $stale->delete();
+        $stale->release(300);
+        $stale->fail();
+
+        self::assertSame([$reserved], $this->observer->table($this->jobs)->get());
+        self::assertSame(0, $this->observer->table($this->failed)->count());
+        $current->delete();
+        self::assertSame(0, $this->observer->table($this->jobs)->count());
+    }
+
+    public function test_savepoint_rollback_discards_claim_and_commit_preserves_new_handle(): void
+    {
+        $queue = $this->queue($this->writer);
+        $queue->push(new SettlementTestJob());
+        $this->writer->beginTransaction();
+        $this->writer->statement('SAVEPOINT before_claim');
+
+        $stale = $queue->pop();
+        self::assertNotNull($stale);
+        $uncommitted = $this->writer->table($this->jobs)->first();
+        self::assertNotNull($uncommitted);
+        $this->writer->statement('ROLLBACK TO SAVEPOINT before_claim');
+        $this->writer->statement('RELEASE SAVEPOINT before_claim');
+        $current = $this->queue($this->writer)->pop();
+        self::assertNotNull($current);
+        $this->writer->commit();
+
+        self::assertSame($stale->id(), $current->id());
+        self::assertSame($stale->attempts(), $current->attempts());
+        $reserved = $this->observer->table($this->jobs)->first();
+        self::assertNotNull($reserved);
+        self::assertSame($uncommitted['reserved_at'], $reserved['reserved_at']);
+        self::assertNotSame($uncommitted['reservation_token'], $reserved['reservation_token']);
+
+        $stale->fail();
+        $stale->release(300);
+        $stale->delete();
+        self::assertSame([$reserved], $this->observer->table($this->jobs)->get());
+        self::assertSame(0, $this->observer->table($this->failed)->count());
+
+        $current->release();
+        $released = $this->observer->table($this->jobs)->first();
+        self::assertNotNull($released);
+        self::assertNull($released['reserved_at']);
+        self::assertNull($released['reservation_token']);
+        $retry = $this->queue($this->observer)->pop();
+        self::assertNotNull($retry);
+        self::assertSame(2, $retry->attempts());
+        $retry->fail();
+        self::assertSame(0, $this->observer->table($this->jobs)->count());
+        self::assertSame(1, $this->observer->table($this->failed)->count());
+    }
+
+    public function test_unmigrated_queue_refuses_claim_push_and_failed_retry_without_writes(): void
+    {
+        $this->writer->statement("DROP TABLE `{$this->jobs}`");
+        $this->createJobsTable(withToken: false);
+        $queue = $this->queue($this->writer);
+        $repository = new FailedJobRepository($this->writer, $this->jobs, $this->failed, clock: $this->clock(0));
+        $id = (string) $this->writer->table($this->failed)->insertGetId([
+            'connection' => 'database',
+            'queue' => 'default',
+            'payload' => (new JobSerializer())->serialize(new SettlementTestJob()),
+            'exception' => null,
+            'failed_at' => $this->clock(0)->now()->getTimestamp(),
+        ]);
+
+        foreach ([
+            fn () => $queue->pop(),
+            fn () => $queue->push(new SettlementTestJob()),
+            fn () => $repository->retry($id),
+        ] as $write) {
+            try {
+                $write();
+                self::fail('Expected queue to require the reservation_token column.');
+            } catch (QueryException $error) {
+                self::assertStringContainsString('reservation_token', $error->getMessage());
+            }
+        }
+
+        self::assertSame(0, $this->observer->table($this->jobs)->count());
+        self::assertNotNull($repository->find($id));
+    }
+
+    public function test_expired_legacy_reservation_regains_a_token_through_normal_claim(): void
+    {
+        // Old producers omit the additive field. Their rows are eligible under the old lease rules.
+        $now = $this->clock(0)->now()->getTimestamp();
+        $id = (string) $this->writer->table($this->jobs)->insertGetId([
+            'queue' => 'default',
+            'payload' => (new JobSerializer())->serialize(new SettlementTestJob()),
+            'attempts' => 1,
+            'max_attempts' => 3,
+            'reserved_at' => $now,
+            'available_at' => $now,
+            'created_at' => $now,
+        ]);
+        self::assertNull($this->queue($this->writer)->pop());
+        $job = $this->queue($this->observer, 1)->pop();
+        self::assertNotNull($job);
+        self::assertSame($id, $job->id());
+        self::assertSame(2, $job->attempts());
+        self::assertNotNull($this->observer->table($this->jobs)->whereNotNull('reservation_token')->first());
+        $job->delete();
+    }
+
+    public function test_custom_restore_can_wrap_the_current_job(): void
+    {
+        $queue = new SettlementRestoreOverrideQueue(
+            $this->writer,
+            table: $this->jobs,
+            failedTable: $this->failed,
+            clock: $this->clock(0),
+        );
+        $first = $this->claim($queue);
+        $first->release();
+        $second = $queue->pop();
+        self::assertNotNull($second);
+        $second->fail();
+
+        self::assertSame(0, $this->observer->table($this->jobs)->count());
+        self::assertSame(1, $this->observer->table($this->failed)->count());
+    }
+
+    public function test_custom_restore_cannot_rebind_an_old_handle_even_with_matching_metadata(): void
+    {
+        $queue = new SettlementRestoreOverrideQueue(
+            $this->writer,
+            table: $this->jobs,
+            failedTable: $this->failed,
+            clock: $this->clock(0),
+        );
+        $queue->push(new SettlementTestJob());
+        $this->writer->beginTransaction();
+        $old = $queue->pop();
+        self::assertNotNull($old);
+        $this->writer->rollBack();
+        $queue->replay = $old;
+
+        $this->expectException(QueueException::class);
+        $this->expectExceptionMessage('SQL queue restore must return a job bound to its current reservation.');
+
+        $queue->pop();
+    }
+
+    private function createJobsTable(bool $withToken = true): void
+    {
+        $id = $this->mysql ? 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+        $engine = $this->mysql ? ' ENGINE=InnoDB' : '';
+        $token = $withToken ? 'reservation_token VARCHAR(32) NULL, ' : '';
+        $this->writer->statement("CREATE TABLE `{$this->jobs}` (id $id, queue VARCHAR(255) NOT NULL, payload LONGTEXT NOT NULL, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, reserved_at INTEGER NULL, {$token}available_at INTEGER NOT NULL, created_at INTEGER NOT NULL)$engine");
+    }
+
     private function queue(Connection $connection, int $seconds = 0): DatabaseQueue
     {
         return new DatabaseQueue(
@@ -471,6 +649,40 @@ final class SettlementDeleteHookQueue extends DatabaseQueue
         if ($this->deleteError !== null) {
             throw $this->deleteError;
         }
+    }
+}
+
+final class SettlementRestoreOverrideQueue extends DatabaseQueue
+{
+    public ?QueuedJob $replay = null;
+
+    protected function candidate(string $queue): ?array
+    {
+        $row = parent::candidate($queue);
+        unset($row['reservation_token']);
+
+        return $row;
+    }
+
+    protected function restore(array $row): QueuedJob
+    {
+        if ($this->replay !== null) {
+            return $this->replay;
+        }
+
+        $job = parent::restore($row);
+
+        return new QueuedJob(
+            $job->id(),
+            $job->connection(),
+            $job->queue(),
+            $job->job(),
+            $job->attempts(),
+            $job->maxAttempts(),
+            fn (QueuedJob $handle) => $this->delete($handle),
+            fn (QueuedJob $handle, int $delay) => $this->release($handle, $delay),
+            fn (QueuedJob $handle, ?\Throwable $exception) => $this->fail($handle, $exception),
+        );
     }
 }
 

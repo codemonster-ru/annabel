@@ -44,13 +44,55 @@ $queue = new DatabaseQueue($connection, clock: $clock);
 
 ## SQL reservations
 
-When a job is released or picked up for a newer attempt, settlement calls on
-the previous reservation have no effect. Lease expiry allows another worker
-to claim the job. Job handlers should tolerate repeat execution when a worker
-exceeds the lease or exits before acknowledging the job.
+Every database claim stores a new reservation token with the attempt. Only the
+object bound to the current token can delete, release, or fail that reservation.
+Releasing a job clears its token. Lease expiry allows another worker to claim the
+job and get a new token. Job handlers should tolerate repeat execution when a
+worker exceeds the lease or exits before acknowledging the job.
+
+Calling `pop()` in a transaction is supported. Work that requires a committed
+claim should start after commit. If the transaction or savepoint rolls back,
+its reservation object has no effect on a later claim, even when the job ID,
+attempt number, and reservation time are the same.
 
 Failing the current reservation moves the job to failed storage in one
-transaction on SQLite or MySQL with InnoDB tables. When the caller already
-has a transaction open on that connection, the move becomes durable when the
-caller commits. Discard handles for reservations acquired in a transaction
-if that transaction rolls back.
+transaction on SQLite or MySQL with InnoDB tables. When the caller already has
+a transaction open on that connection, the move becomes durable on caller
+commit. DatabaseQueue subclasses that override `restore()` must return a fresh
+handle for the claimed job. Delegating settlement to the queue's protected
+methods uses the same reservation check.
+
+## Upgrade SQL queues
+
+1. Inventory all live job tables and the processes that claim, settle, retry,
+   enqueue, or delete jobs. Stop those processes, including scheduled commands
+   and supervisor restarts, and let current work finish. Take a verified backup
+   of the live and failed tables and their migration history.
+2. Run the additive migration for each live table while the writers are
+   stopped. Framework applications publish the new migration using
+   `php vendor/bin/annabel vendor:publish --tag=queue-migrations` and apply it
+   with `php vendor/bin/annabel migrate`. The Skeleton includes the same
+   migration. CMS applies its separate `cms_password_reset_jobs` migration
+   through the bundled migration path under application maintenance.
+   For a custom table, include the equivalent of
+   `ALTER TABLE <live_jobs> ADD COLUMN reservation_token VARCHAR(32) NULL`
+   in the application's migration plan. SQLite may use its equivalent TEXT
+   column. Keep the existing primary key and transactional storage.
+3. Verify the migration history, the nullable column, and live and failed row
+   counts before restarting. The migration leaves existing data and lease
+   times in place. A legacy reservation with a NULL token can be reclaimed
+   when its lease expires. A new SQL queue refuses claims, inserts, or failed
+   retries against a live table missing the column.
+4. Start only workers and writers running the compatible release and verify
+   claim and settlement. Old binaries can still write the additive schema and
+   their workers can settle jobs without checking the token. Running both
+   worker versions against the same table is unsupported.
+
+For a binary rollback, stop new workers and writers, retire their handles, and
+keep the additive column, data, and migration history. Resume old workers only
+with explicit acceptance of their previous settlement behavior. The migration
+refuses schema rollback. If a MySQL migration is interrupted, reconcile the
+physical schema and migration history through the application's recovery
+procedure before reopening writers. Before restoring a database snapshot, stop
+all workers and discard every handle obtained before the restore since the
+snapshot can restore tokens those handles already hold.

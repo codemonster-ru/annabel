@@ -5,8 +5,11 @@ namespace Codemonster\Logging\Tests;
 use Codemonster\DateTime\FrozenClock;
 use Codemonster\Logging\FileLogger;
 use Codemonster\Logging\LoggerManager;
+use JsonSerializable;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use RuntimeException;
+use Stringable;
 
 class LoggingTest extends TestCase
 {
@@ -73,6 +76,75 @@ class LoggingTest extends TestCase
             if (is_dir($directory)) {
                 @rmdir($directory);
             }
+        }
+    }
+
+    public function test_broken_context_values_do_not_interrupt_logging(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'annabel-logging-context-');
+        self::assertIsString($path);
+        $clock = new FrozenClock(new \DateTimeImmutable('2026-07-31 12:30:00 UTC'));
+        $logger = new FileLogger($path, $clock);
+        $stringable = new class implements Stringable
+        {
+            public function __toString(): string
+            {
+                throw new RuntimeException('Unexpected interpolation details');
+            }
+        };
+        $serializable = new class implements JsonSerializable
+        {
+            public function jsonSerialize(): mixed
+            {
+                throw new RuntimeException('Unexpected serialization details');
+            }
+        };
+        $recursive = [];
+        $recursive['self'] = &$recursive;
+
+        try {
+            $logger->info('First {bad} {healthy}', ['bad' => $stringable, 'healthy' => 42]);
+            $logger->info('Second {healthy}', [
+                'healthy' => ['nested' => 'ok'],
+                'bad' => $serializable,
+                'recursive' => $recursive,
+            ]);
+
+            $contents = (string) file_get_contents($path);
+
+            self::assertStringContainsString('INFO: First {bad} 42', $contents);
+            self::assertStringContainsString('"healthy":42', $contents);
+            self::assertStringContainsString('INFO: Second {healthy} {"healthy":{"nested":"ok"}}', $contents);
+            self::assertStringNotContainsString('Unexpected interpolation details', $contents);
+            self::assertStringNotContainsString('Unexpected serialization details', $contents);
+        } finally {
+            unlink($path);
+        }
+    }
+
+    public function test_ordinary_structured_context_retains_its_format(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'annabel-logging-context-');
+        self::assertIsString($path);
+        $clock = new FrozenClock(new \DateTimeImmutable('2026-07-31 12:30:00 UTC'));
+        $logger = new FileLogger($path, $clock);
+        $exception = new RuntimeException('Example');
+
+        try {
+            $logger->info('User {id}', ['id' => 42, 'role' => 'a/b', 'exception' => $exception]);
+            $json = json_encode([
+                'id' => 42,
+                'role' => 'a/b',
+                'exception' => [
+                    'class' => RuntimeException::class,
+                    'message' => 'Example',
+                    'file' => $exception->getFile(),
+                    'line' => $exception->getLine(),
+                ],
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            self::assertSame("[2026-07-31 12:30:00] INFO: User 42 {$json}\n", file_get_contents($path));
+        } finally {
+            unlink($path);
         }
     }
 }

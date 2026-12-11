@@ -26,6 +26,7 @@ use Codemonster\Cms\Support\Components\ComponentRegistry;
 use Codemonster\Cms\Support\Components\ComponentRows;
 use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
 use Codemonster\Cms\Support\Installation\InstallationState;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Cms\Support\Themes\ThemeAdministration;
 use Codemonster\Cms\Support\Themes\ThemeAuthority;
 use Codemonster\Cms\Support\Themes\ThemeDeployment;
@@ -106,7 +107,7 @@ final class ExtensionLifecycleCoordinator
             $this->conflict('extension_plan_stale');
         }
         if ($this->db->getPdo() !== db()->getPdo()) {
-            throw new HttpException(503, 'The operation journal is unavailable.');
+            throw new PublicHttpException(503, 'The operation journal is unavailable.');
         }
 
         $this->access->changeModuleState($actor, $module, $action, $restoreGrants, function () use ($actor, $plan, $operationId, $module, $action): void {
@@ -173,7 +174,7 @@ final class ExtensionLifecycleCoordinator
             $this->conflict('extension_recovery_point_required');
         }
         if ($this->db->getPdo() !== db()->getPdo() || $this->db->getPdo()->inTransaction()) {
-            throw new HttpException(503, 'The operation journal is unavailable.');
+            throw new PublicHttpException(503, 'The operation journal is unavailable.');
         }
 
         $this->journal->prepare($plan, $id, (string) $actor->id, $receipt['checkpoint'], $receipt['backup']);
@@ -308,7 +309,7 @@ final class ExtensionLifecycleCoordinator
             $this->conflict('extension_plan_stale');
         }
         if ($this->db->getPdo() !== db()->getPdo()) {
-            throw new HttpException(503, 'The operation journal is unavailable.');
+            throw new PublicHttpException(503, 'The operation journal is unavailable.');
         }
 
         app(ThemeAdministration::class)->write(
@@ -329,7 +330,7 @@ final class ExtensionLifecycleCoordinator
         );
         $outcome = $this->journal->find($site['id'], $operationId);
 
-        return $outcome === null ? throw new HttpException(503, 'Theme journal outcome is unavailable.') : self::outcome($outcome);
+        return $outcome === null ? throw new PublicHttpException(503, 'Theme journal outcome is unavailable.') : self::outcome($outcome);
     }
 
     /** @param array{id:string,version:string,digest:string,generation:string} $target */
@@ -466,7 +467,7 @@ final class ExtensionLifecycleCoordinator
         try {
             $registry = ComponentRegistry::active($this->modules, $assets->generation);
         } catch (ComponentFailure $error) {
-            throw new HttpException(503, 'The component registry is unavailable.', [
+            throw new PublicHttpException(503, 'The component registry is unavailable.', [
                 'Cache-Control' => 'private, no-store',
                 'X-Annabel-Error-Code' => 'component_registry_unavailable',
             ], $error);
@@ -607,7 +608,7 @@ final class ExtensionLifecycleCoordinator
             foreach ($rows as $row) {
                 foreach (ComponentDocument::decode($row['content_document'])->blocks as $block) {
                     if (!is_object($block) || !is_string($block->type ?? null)) {
-                        throw new HttpException(503, 'The component reference inventory is unavailable.');
+                        throw new PublicHttpException(503, 'The component reference inventory is unavailable.');
                     }
                     if (isset($types[$block->type])) {
                         ++$count;
@@ -629,7 +630,7 @@ final class ExtensionLifecycleCoordinator
         if (!self::configured() || !AssetRules::validDigest($release)
             || ($state['phase'] ?? null) !== 'installed' || ($state['legacy'] ?? false)
         ) {
-            throw new HttpException(503, 'Extension lifecycle is unavailable.');
+            throw new PublicHttpException(503, 'Extension lifecycle is unavailable.');
         }
 
         return [
@@ -643,7 +644,7 @@ final class ExtensionLifecycleCoordinator
     {
         $key = config('session.encryption.key');
         if (!is_string($key) || $key === '') {
-            throw new HttpException(503, 'Extension confirmation is unavailable.');
+            throw new PublicHttpException(503, 'Extension confirmation is unavailable.');
         }
 
         return new PlanConfirmation($this->clock, $key);

@@ -3,6 +3,7 @@
 namespace Codemonster\Annabel\Tests\Http;
 
 use Codemonster\Annabel\Application;
+use Codemonster\Annabel\Container;
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Annabel\Http\Exceptions\MethodNotAllowedHttpException;
 use Codemonster\Annabel\Http\Kernel;
@@ -92,6 +93,14 @@ class TestRouteParameterController
     {
         return $request->method() . ':' . $id;
     }
+}
+
+class TestPublicServerError extends HttpException
+{
+}
+
+class TestUnlistedServerError extends TestPublicServerError
+{
 }
 
 class KernelTest extends TestCase
@@ -304,19 +313,49 @@ class KernelTest extends TestCase
         $this->assertSame('Application diagnostic', $logger->records[0]['message']);
     }
 
-    public function test_kernel_preserves_explicit_json_server_error_messages_and_headers(): void
+    public function test_kernel_uses_generic_json_messages_for_unlisted_server_errors(): void
     {
         Application::resetInstance();
         $app = new Application(__DIR__ . '/..');
+        $app->getContainer()->instance('http.public_json_exception_types', [TestPublicServerError::class, HttpException::class]);
         $router = new Router();
-        $router->get('/unavailable', fn () => throw new HttpException(
+        $router->get('/failure', fn () => throw new HttpException(500, 'Application diagnostic'));
+        $router->get('/unavailable', fn () => throw new TestUnlistedServerError(503, 'Application diagnostic', ['Retry-After' => '60']));
+        $router->get('/bad-request', fn () => throw new HttpException(400, 'Please correct the input.'));
+        $kernel = new Kernel($app, $router);
+
+        foreach ([
+            ['/failure', ['Accept' => 'application/json'], 500],
+            ['/unavailable', ['X-Requested-With' => 'XMLHttpRequest'], 503],
+            ['/unavailable', ['Content-Type' => 'application/json'], 503],
+        ] as [$path, $headers, $status]) {
+            $response = $kernel->handle(new Request('GET', $path, headers: $headers));
+
+            $this->assertSame($status, $response->getStatusCode());
+            $this->assertSame(['message' => 'Internal Server Error', 'status' => $status], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+            $this->assertSame($status === 503 ? ['60'] : [], $response->getHeader('Retry-After'));
+        }
+
+        $badRequest = $kernel->handle(new Request('GET', '/bad-request', headers: ['Accept' => 'application/json']));
+        $this->assertSame(400, $badRequest->getStatusCode());
+        $this->assertSame(['message' => 'Please correct the input.', 'status' => 400], json_decode($badRequest->getContent(), true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    public function test_kernel_preserves_messages_for_exact_public_server_error_types(): void
+    {
+        Application::resetInstance();
+        $app = new Application(__DIR__ . '/..');
+        $container = $app->getContainer();
+        $container->instance('http.public_json_exception_types', [TestPublicServerError::class]);
+        $router = new Router();
+        $router->get('/unavailable', fn () => throw new TestPublicServerError(
             503,
             'The service is temporarily unavailable.',
             ['X-Annabel-Reference' => 'example-reference'],
         ));
         $kernel = new Kernel($app, $router);
-
-        $response = $kernel->handle(new Request('GET', '/unavailable', headers: ['Accept' => 'application/json']));
+        $request = new Request('GET', '/unavailable', headers: ['Accept' => 'application/json']);
+        $response = $kernel->handle($request);
 
         $this->assertSame(503, $response->getStatusCode());
         $this->assertSame(['example-reference'], $response->getHeader('X-Annabel-Reference'));
@@ -324,6 +363,59 @@ class KernelTest extends TestCase
             'message' => 'The service is temporarily unavailable.',
             'status' => 503,
         ], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+
+        foreach ([TestPublicServerError::class, ['type' => TestPublicServerError::class], [TestPublicServerError::class, false]] as $invalid) {
+            $container->instance('http.public_json_exception_types', $invalid);
+            $response = $kernel->handle($request);
+            $this->assertSame(['message' => 'Internal Server Error', 'status' => 503], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+        }
+
+        Application::resetInstance();
+        $unconfigured = new Kernel(new Application(__DIR__ . '/..'), $router);
+        $response = $unconfigured->handle($request);
+        $this->assertSame(['message' => 'Internal Server Error', 'status' => 503], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    public function test_kernel_keeps_a_generic_json_error_when_policy_lookup_fails(): void
+    {
+        Application::resetInstance();
+        $app = new class (__DIR__ . '/..', null, false) extends Application {
+            public function getContainer(): Container
+            {
+                throw new \RuntimeException('Policy lookup failed.');
+            }
+        };
+        $router = new Router();
+        $router->get('/unavailable', fn () => throw new TestPublicServerError(503, 'Application diagnostic', ['Retry-After' => '60']));
+        $kernel = new Kernel($app, $router);
+
+        $response = $kernel->handle(new Request('GET', '/unavailable', headers: ['Accept' => 'application/json']));
+
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertSame(['60'], $response->getHeader('Retry-After'));
+        $this->assertSame(['message' => 'Internal Server Error', 'status' => 503], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+    }
+
+    public function test_kernel_preserves_html_and_direct_json_server_error_responses(): void
+    {
+        Application::resetInstance();
+        $app = new Application(__DIR__ . '/..');
+        $handler = $this->createStub(ExceptionHandlerInterface::class);
+        $handler->method('handle')->willReturnCallback(static fn (\Throwable $e): Response => new Response($e->getMessage(), 503));
+        $app->getContainer()->instance(ExceptionHandlerInterface::class, $handler);
+        $router = new Router();
+        $router->get('/unavailable', fn () => throw new HttpException(503, 'Rendered by the application.', ['Retry-After' => '60']));
+        $router->get('/direct', fn () => Response::json(['code' => 'service_unavailable'], 503));
+        $kernel = new Kernel($app, $router);
+
+        $html = $kernel->handle(new Request('GET', '/unavailable', headers: ['Accept' => 'text/html']));
+        $this->assertSame('Rendered by the application.', $html->getContent());
+        $this->assertSame(['60'], $html->getHeader('Retry-After'));
+        $this->assertSame(503, $html->getStatusCode());
+
+        $direct = $kernel->handle(new Request('GET', '/direct', headers: ['Accept' => 'application/json']));
+        $this->assertSame(503, $direct->getStatusCode());
+        $this->assertSame(['code' => 'service_unavailable'], json_decode($direct->getContent(), true, flags: JSON_THROW_ON_ERROR));
     }
 
     public function test_kernel_returns_json_422_for_validation_exceptions(): void

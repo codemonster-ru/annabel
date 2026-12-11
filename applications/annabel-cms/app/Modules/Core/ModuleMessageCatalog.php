@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Modules\Core;
 
-use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Core\Contracts\ModuleMessages;
 use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
 use Codemonster\Cms\Support\InterfaceLocale;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Cms\Support\Themes\ThemeMetadata;
 
 /** @internal The active owning route determines both the catalogue and its locale. */
@@ -25,7 +25,7 @@ final readonly class ModuleMessageCatalog implements ModuleMessages
     {
         $module = $this->route->owner();
         if ($module->name !== $owner || !isset($module->metadata['localization']['en'])) {
-            throw new HttpException(503, 'The module message catalogue is unavailable.');
+            throw new PublicHttpException(503, 'The module message catalogue is unavailable.');
         }
         $locale = $this->route->public() ? self::publicLocale($this->settings)
             : InterfaceLocale::admin($this->users->current()?->adminLocale);

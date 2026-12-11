@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Modules\Core;
 
 use Codemonster\Annabel\Http\Exceptions\HttpException;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 
@@ -25,7 +26,7 @@ final class ModuleRequestScope
         $module = $this->modules->definitions()[$id] ?? null;
         $route = $module?->metadata['server_routes'][$name] ?? null;
         if ($module === null || $module->schemaVersion !== 2 || !is_array($route) || $this->owner !== null) {
-            throw new HttpException(503, 'The module request is unavailable.');
+            throw new PublicHttpException(503, 'The module request is unavailable.');
         }
         $actualMethod = $request->getServerParams()['REQUEST_METHOD'] ?? $request->method();
         if ($actualMethod !== $route['method']) {
@@ -37,7 +38,7 @@ final class ModuleRequestScope
             $api = $route['surface'] === 'api';
             $response = $next($api ? $request->withHeader('Accept', 'application/json') : $request);
             if (!$response instanceof Response) {
-                throw new HttpException(500, 'The module returned an invalid response.');
+                throw new PublicHttpException(500, 'The module returned an invalid response.');
             }
 
             return $api ? $response->header('Cache-Control', 'private, no-store') : $response;
@@ -61,7 +62,7 @@ final class ModuleRequestScope
     public function owner(?string $surface = null): ModuleDefinition
     {
         if ($this->owner === null || ($surface !== null && ($this->route['surface'] ?? null) !== $surface)) {
-            throw new HttpException(503, 'The module request is unavailable.');
+            throw new PublicHttpException(503, 'The module request is unavailable.');
         }
 
         return $this->owner;
@@ -76,6 +77,6 @@ final class ModuleRequestScope
     public function apiRoute(): array
     {
         return ($this->route['surface'] ?? null) === 'api' ? $this->route
-            : throw new HttpException(503, 'The module request is unavailable.');
+            : throw new PublicHttpException(503, 'The module request is unavailable.');
     }
 }

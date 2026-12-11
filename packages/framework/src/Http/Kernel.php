@@ -120,10 +120,15 @@ class Kernel
         }
 
         if ($e instanceof HttpException && $this->expectsJson($request)) {
+            $status = $e->getStatusCode();
+            $message = $status < 500 || $this->allowsPublicJsonMessage($e)
+                ? $e->getMessage()
+                : 'Internal Server Error';
+
             return Response::json([
-                'message' => $e->getMessage(),
-                'status' => $e->getStatusCode(),
-            ], $e->getStatusCode(), $e->getHeaders());
+                'message' => $message,
+                'status' => $status,
+            ], $status, $e->getHeaders());
         }
 
         $status = 500;
@@ -154,6 +159,21 @@ class Kernel
 
             return $this->handleHttpError($status, $message);
         }
+    }
+
+    private function allowsPublicJsonMessage(HttpException $error): bool
+    {
+        try {
+            $types = $this->app->getContainer()->getInstances()['http.public_json_exception_types'] ?? [];
+        } catch (Throwable) {
+            return false;
+        }
+
+        return $error::class !== HttpException::class
+            && is_array($types)
+            && array_is_list($types)
+            && array_filter($types, 'is_string') === $types
+            && in_array($error::class, $types, true);
     }
 
     protected function handleValidationException(ValidationException $e, Request $request): Response

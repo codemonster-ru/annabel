@@ -4,6 +4,7 @@ namespace Codemonster\Cms\Modules\Admin\Middleware;
 
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Http\Request;
 use Codemonster\Security\RateLimiting\RateLimiter;
 use Codemonster\Security\RateLimiting\Storage\DatabaseThrottleStorage;
@@ -51,7 +52,7 @@ class AdminThrottle
                 return $result['limited'] ? max(1, $result['retry_after']) : 0;
             });
         } catch (\Throwable) {
-            throw new HttpException(503, 'Authentication rate limiting is unavailable.');
+            throw new PublicHttpException(503, 'Authentication rate limiting is unavailable.');
         }
         if ($retry > 0) {
             throw new HttpException(429, 'Too many attempts.', ['Retry-After' => (string) $retry]);

@@ -2,12 +2,12 @@
 
 namespace Codemonster\Cms\Modules\Admin\Middleware;
 
-use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessState;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
 use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Database\Exceptions\QueryException;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
@@ -35,10 +35,10 @@ class RequirePermission
         try {
             $user = $this->users->current(true);
             if ($user !== null && $user->authVersion > 0 && !$this->transaction->hasPermanentAdministrator()) {
-                throw new HttpException(503, 'Administrator recovery is required.');
+                throw new PublicHttpException(503, 'Administrator recovery is required.');
             }
         } catch (QueryException) {
-            throw new HttpException(503, 'Authorization is unavailable.');
+            throw new PublicHttpException(503, 'Authorization is unavailable.');
         }
 
         if ($user === null) {

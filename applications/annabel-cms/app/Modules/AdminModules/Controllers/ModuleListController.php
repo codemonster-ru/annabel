@@ -16,6 +16,7 @@ use Codemonster\Cms\Modules\Core\Services\ModuleTableClaims;
 use Codemonster\Cms\Modules\Core\Services\ModuleUpdater;
 use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\Lifecycle\ExtensionLifecycleCoordinator;
+use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
 
@@ -49,7 +50,7 @@ class ModuleListController
         $modules = [];
         $records = $this->installations->records();
         if ($records === null) {
-            throw new HttpException(503, 'The module registry is unavailable.');
+            throw new PublicHttpException(503, 'The module registry is unavailable.');
         }
         $inventory = $this->modules->availableDefinitions();
         $issues = $this->modules->issues();

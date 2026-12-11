@@ -9474,11 +9474,16 @@
                 "TransportInterface"
             ],
             "constants": [],
-            "properties": {
-                "$http_response_header": "public",
-                "$responseHeaders": "public"
-            },
+            "properties": [],
             "methods": {
+                "headers": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "parameters": "array$param",
+                    "return": "array"
+                },
                 "send": {
                     "visibility": "public",
                     "static": false,
@@ -9486,6 +9491,14 @@
                     "abstract": false,
                     "parameters": "RequestData$param",
                     "return": "HttpResponse"
+                },
+                "status": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "parameters": "array$param",
+                    "return": "int"
                 }
             }
         },

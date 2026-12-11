@@ -705,11 +705,19 @@ class QueryBuilder implements QueryBuilderInterface
                 if ($having['type'] === 'basic') {
                     $bindings[] = $having['value'];
 
+                    $placeholder = '?';
+                    if (is_int($having['value'])
+                        && $this->connection->getPdo()->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+                        // Keep the integer's storage type without imposing numeric affinity on the left operand.
+                        $placeholder = '+CAST(? AS INTEGER)';
+                    }
+
                     $havingParts[] = sprintf(
-                        '%s%s %s ?',
+                        '%s%s %s %s',
                         $boolean,
                         $this->wrapColumn($having['column']),
                         $having['operator'],
+                        $placeholder,
                     );
                 }
             }

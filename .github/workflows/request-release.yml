@@ -1,0 +1,39 @@
+name: Request Package Release
+
+on:
+    push:
+        branches: [main]
+        paths:
+            - '.github/release/request.json'
+
+permissions:
+    contents: read
+
+jobs:
+    dispatch:
+        if: >-
+            ${{ github.repository == 'codemonster-ru/annabel'
+                && github.ref == 'refs/heads/main'
+                && github.ref_protected
+                && vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED == 'true' }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            actions: write
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - name: Dispatch the explicit stable release request
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              shell: bash
+              run: |
+                  object="$GITHUB_SHA:.github/release/request.json"
+                  test "$(git cat-file -s "$object")" -le 1024
+                  git show "$object" | jq -ce '
+                    select(type == "object" and keys == ["source", "tag"])
+                    | select((.source | type) == "string" and (.tag | type) == "string")
+                    | . + {mode: "autonomous"}
+                  ' | gh workflow run publisher.yml --repo codemonster-ru/annabel --ref release-control --json

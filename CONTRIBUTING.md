@@ -6,8 +6,9 @@ version, and your PHP version. For a suspected vulnerability, follow the
 [security policy](./SECURITY.md).
 
 The Annabel monorepo is the source for the framework, shared packages, starter,
-and CMS. Open issues and pull requests here. The package repositories are
-publishing mirrors updated by the [split workflow](./.github/workflows/split.yml).
+and CMS. Open issues and pull requests here. [Split Packages](./.github/workflows/split-ci.yml)
+qualifies package mirror subtrees. Mirror updates follow the separate
+[Publisher process](./maintenance/RELEASE.md#publisher-operations) after owner approval.
 
 ## Set up the workspace
 

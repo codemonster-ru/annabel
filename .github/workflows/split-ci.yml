@@ -5,7 +5,8 @@ on:
         branches: [main]
     pull_request:
         paths:
-            - '.github/workflows/split.yml'
+            - '.github/workflows/split-ci.yml'
+            - '.github/workflows/split.yml' # Detect reintroduction of the retired workflow.
             - '.github/workflows/publisher.yml'
             - '.github/scripts/*split_packages.py'
             - '.github/scripts/*package_publisher.py'

@@ -61,6 +61,7 @@ class PackagePublisherTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.qualification = "success"
         self.step = "Qualify mirror subtrees"
+        self.split_workflow_path = ".github/workflows/split-ci.yml"
         self.context = {
             "GITHUB_REPOSITORY": publisher.REPOSITORY,
             "GITHUB_EVENT_NAME": "workflow_dispatch",
@@ -106,7 +107,7 @@ class PackagePublisherTest(unittest.TestCase):
                     "event": "push",
                     "repository": {"full_name": publisher.REPOSITORY},
                     "head_repository": {"full_name": publisher.REPOSITORY},
-                    "path": f".github/workflows/{name}",
+                    "path": self.split_workflow_path if name == "split-ci.yml" else f".github/workflows/{name}",
                 }]}
         self.fail(f"unexpected API request: {path}")
 
@@ -182,7 +183,7 @@ class PackagePublisherTest(unittest.TestCase):
             "GITHUB_EVENT_NAME": "push",
             "GITHUB_REF": "refs/heads/fixture",
             "GITHUB_RUN_ATTEMPT": "2",
-            "GITHUB_WORKFLOW_REF": f"{publisher.REPOSITORY}/.github/workflows/split.yml@{publisher.MAIN}",
+            "GITHUB_WORKFLOW_REF": f"{publisher.REPOSITORY}/.github/workflows/split-ci.yml@{publisher.MAIN}",
             "GITHUB_ACTOR_ID": "123",
             "GITHUB_TRIGGERING_ACTOR": "another-fixture-user",
             "GITHUB_WORKFLOW_SHA": "1" * 40,
@@ -233,6 +234,10 @@ class PackagePublisherTest(unittest.TestCase):
         self.qualification = "success"
         self.step = "Publish prepared refs"
         with self.assertRaisesRegex(split.SplitFailure, "read-only Split Packages qualification"):
+            self.plan()
+        self.step = "Qualify mirror subtrees"
+        self.split_workflow_path = ".github/workflows/split.yml"
+        with self.assertRaisesRegex(split.SplitFailure, "missing exact successful qualification for split-ci.yml"):
             self.plan()
         self.assertIsNone(self.mirror_ref("alpha", publisher.MAIN))
 

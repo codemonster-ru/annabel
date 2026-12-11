@@ -22,7 +22,8 @@ OWNER_ID = "33142935"
 PUBLISHER = ".github/workflows/publisher.yml"
 MAIN = "refs/heads/main"
 STABLE = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
-CHECKS = ("tests.yml", "split.yml", "commit-subjects.yml")
+SPLIT_WORKFLOW = "split-ci.yml"
+CHECKS = ("tests.yml", SPLIT_WORKFLOW, "commit-subjects.yml")
 
 
 @dataclass(frozen=True)
@@ -177,7 +178,7 @@ def qualify_source(request, token):
 
         run_id = run["id"]
         attempt = run["run_attempt"]
-        if filename == "split.yml":
+        if filename == SPLIT_WORKFLOW:
             response = github_read(token, f"{base}/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
             jobs = response.get("jobs", [])
             steps = [

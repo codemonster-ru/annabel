@@ -245,8 +245,12 @@ function inspectCmsAssetBundle(
  */
 function inspectSplitWorkflows(string $root, array &$violations): void
 {
-    $splitFile = '.github/workflows/split.yml';
+    $splitFile = '.github/workflows/split-ci.yml';
     $publisherFile = '.github/workflows/publisher.yml';
+
+    if (is_file($root . '/.github/workflows/split.yml')) {
+        $violations[] = '.github/workflows/split.yml: retired publication workflow must remain absent';
+    }
 
     if (!is_file($root . '/' . $splitFile) || !is_file($root . '/' . $publisherFile)) {
         $violations[] = 'Release packaging requires both the Split Packages and Publisher workflows';

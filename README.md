@@ -174,9 +174,23 @@ docker compose cp cms:/run/annabel-cms-tls/cert.pem var/cms-dev-cert.pem
 curl --cacert var/cms-dev-cert.pem https://localhost:8001/
 ```
 
-The root Compose file also defines optional asset watchers and phpMyAdmin.
+The root Compose file also defines optional asset watchers. If phpMyAdmin is
+still running from an earlier checkout, stop that container first.
 
-Database credentials:
+```bash
+docker compose --profile db-admin stop phpmyadmin
+```
+
+Start phpMyAdmin on demand from the host with the `db-admin` profile.
+
+```bash
+docker compose --profile db-admin up -d phpmyadmin
+```
+
+Open <http://127.0.0.1:8080> and sign in with your development database
+credentials. Set `PHPMYADMIN_PORT` to use another loopback port.
+
+Default development database credentials:
 
 ```text
 server: db

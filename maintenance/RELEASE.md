@@ -180,85 +180,97 @@ repository's normal workflow.
 
 ## Autonomous stable Publisher
 
-This path remains dormant until the owner approves the trust change and
-separately authorizes activation. The existing Publisher policy and settings
-remain in force during qualification. The autonomous path publishes stable
-versions only. Branch and `dev-main` publication require separate authority.
+This path remains inactive until the new trust boundary and App permissions
+are qualified and the owner separately authorizes activation. Existing
+Publisher settings and approval rules remain in force until that change.
+Autonomous publication covers stable releases only. Branch and `dev-main`
+publication require separate authority.
 
-Put one package admission in `.github/release/request.json` and its detached
-signature in `.github/release/request.sig`. The source must already qualify
-on protected `main` before the request merges. `request-release.yml` dispatches
-`publisher.yml` in `autonomous` mode to `refs/heads/release-control` with the
-repository `GITHUB_TOKEN` and `actions: write`. The request job has no mirror
-credential. Ordinary merges continue to run read-only Split Packages.
+Use an explicit `.github/release/request.json` change with `source` set to the
+full qualified `main` SHA and `tag` set to `PACKAGE_ID/vMAJOR.MINOR.PATCH`.
+The request workflow dispatches Publisher in `autonomous` mode to
+`release-control` with the repository `GITHUB_TOKEN` and `actions: write`. An
+explicit `workflow_dispatch` accepts `mode=autonomous`, `source` and `tag`.
+Ordinary product merges continue to run the read-only Split Packages workflow.
+Independent Engineering acceptance remains part of the source PR. GitHub CI
+records check execution for the source SHA.
 
-The release custodian signs the exact JSON bytes in SSH namespace
-`annabel-release` with the isolated identity `annabel-admission`. Before signing,
-the custodian verifies the independently recorded verdicts, SemVer decision,
-`composer quality` and dependency resolution for the exact release. Submit
-release metadata and receipt hashes only. The signature identifies the
-custodian and supplies no human approval. The admission binds the controller
-revision and expires within 24 hours.
-
-Publisher checks the signature, source, applicable exact CI runs, live prior
-release and dependency refs, manifest and split archive hashes. Composer
-constraint resolution and the API compatibility decision are attested by
-receipts. Candidate code never runs in the privileged job. Routine releases
-advance the previous split and canonical revision, when present. The policy
-pins each admitted major to its source SHA. For a qualified move from unrelated
-legacy split history it may also pin `legacy_split_transition` to the exact
-`version`, `source`, `previous_split` and `split`. Related divergent and older
-histories remain blocked. The Publisher requires both destination tags and
-Releases, including drafts, to be absent before the first write. The existing
-Latest behavior and publication order remain in effect.
+Publisher checks the live protected controller and exact source CI before
+planning. A separate job without publishing credentials runs `composer quality`
+and resolves production dependencies from published packages against the PHP
+8.2 baseline. The dependency check uses no local path repositories, plugins or
+scripts. The privileged job
+executes controller code and treats release source and artifacts as data. It
+recomputes the plan, verifies version and release history, checks permanent tag
+protection and checks both repositories for pre-existing tags and Releases,
+including drafts, before the first write. A major bump requires a
+`major_releases` entry mapping the version to its authorized source SHA. An
+unrelated mirror history additionally requires `legacy_split_transition` with
+exact `version`, `source`, `previous_split` and `split` values. Stale or related
+divergent revisions are refused. Existing Latest behavior remains in effect.
 
 ### One-time setup after owner approval
 
 1. Establish `release-control` at the independently qualified controller
-   revision. Restrict changes to authorized control administrators and confirm
-   ordinary development cannot create, update or delete that branch. Keep the
-   signer SSH trust roots in `.github/release/allowed_signers` and publication policy
-   in `.github/release/policy.json` under that protection. Pin the controller
-   branch rule, canonical tag rule and each allowed mirror tag rule. Provision
-   the custodian signing identity and verify that ordinary development
-   sessions lack access to its signing key.
-2. Install active tag rulesets for each allowed package namespace in Annabel and
-   each allowed mirror. Include `refs/tags/<package-id>/v*` in the canonical
-   rule and `refs/tags/v*` on mirrors. Require update and deletion restrictions
-   with an empty bypass list while permitting first creation. Check coverage, existing tags,
-   and overlapping rules before replacing any exact-ref rules. Record the full
-   rules from an administrative read and pin their repository, ruleset ID and
-   revision in the controller policy. The Publisher can check visible rules
-   and revision drift using its scoped access. Administrative evidence covers
-   fields GitHub withholds from that access.
-3. Restrict `annabel-publisher` to the **Branch** `release-control` and verify
-   that isolation before removing its required reviewer. Keep administrator
-   bypass disabled. Store one fine-grained PAT only as the Environment secret
-   `ANNABEL_PUBLISH_TOKEN`. Scope it to the explicitly authorized mirrors with
-   Contents read/write and Metadata read. Keep canonical release creation on
-   the repository `GITHUB_TOKEN`. Rotate the PAT on expiry or compromise, or
-   when the approved mirror scope changes. Repository and organization secret
-   scopes must remain free of the publishing PAT.
-4. Verify the new dispatch route, controller and signing custody, Environment
-   branch isolation and permanent tag scope. Reuse earlier hosted tag and
-   Release evidence where the control is unchanged. Record the separate
-   authorization before setting `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED` to `true`.
-   Keep `ANNABEL_PUBLISH_ENABLED` unset.
+   revision. Restrict its creation, updates and deletion to authorized control
+   administrators. Keep `.github/release/policy.json`, controller code and
+   workflow definitions under that protection. In the policy, limit publication
+   to approved existing mirrors and pin the controller, canonical tag and
+   mirror tag rulesets. Policy `schema` is `1`. Each `controller_rule`,
+   `canonical_rule` and package `rule` pin has `id` and `updated_at`. Use the
+   package IDs from [the mirror inventory](../.github/scripts/package-mirrors.tsv)
+   and the exact `repository`, Composer `name` and registry `channel`
+   (`packagist` or `github`) for each permitted package. Ordinary development
+   and dispatch identities must lack permission to modify the control branch,
+   protection, Environment or App.
+2. Under **Settings → Rules → Rulesets**, install active tag rulesets with
+   `refs/tags/<package-id>/v*` in the canonical repository and `refs/tags/v*` on each approved mirror. Require update and
+   deletion restrictions with an empty bypass list while permitting first
+   creation. Verify scope, overlapping rules and existing tag compatibility
+   before replacing any exact-ref rules. Pin ruleset IDs and revisions from
+   an administrative read. Keep existing branch protections and quality gates.
+3. Register a private [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+   under `codemonster-ru` with **Only on this account** and the webhook disabled.
+   Grant repository **Contents: Read and write** and **Metadata: Read** only.
+   [Install the App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app)
+   with **Only select repositories** and select exactly the approved package
+   mirrors from the controller policy. Exclude the canonical Annabel repository
+   and unrelated repositories from the installation.
+4. Under **Settings → Environments → annabel-publisher**, select only the
+   **Branch** `release-control` in **Deployment branches and tags**. Exclude
+   `main` and verify the restriction with the existing reviewer still in place.
+   Keep administrator bypass disabled.
+   Set the Environment variable `ANNABEL_PUBLISH_APP_CLIENT_ID` to the App's
+   Client ID. Generate the App private key and store it only in the Environment
+   secret `ANNABEL_PUBLISH_APP_PRIVATE_KEY`. The pinned official GitHub action
+   issues a short-lived Contents-write token for the exact planned mirror.
+   Canonical tag and Release writes use the canonical repository `GITHUB_TOKEN`.
+5. Keep `ANNABEL_PUBLISH_ENABLED` and `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED` unset
+   while independently verifying the hosted dispatch, branch and Environment
+   isolation, App repository scope and tag protection. During qualification,
+   verify the minted token through the authenticated installation repository
+   listing and confirm it contains only the planned mirror. Run that one-time
+   check on `release-control` under the existing reviewer gate with the same
+   pinned App action and parameters. The qualification job must contain no
+   tag or Release commands. Both publication switches stay unset.
+   Reuse the earlier hosted tag and Release evidence where controls are unchanged.
+   Remove the Environment reviewer only after the new boundary is confirmed
+   and the owner authorizes that change. Set `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED`
+   to `true` only after separate authorization. Keep the legacy switch unset.
 
 ### Stop and verify
 
-An invalid admission, missing CI evidence, changed rules or refs, or partial
-write stops the publication run. Unset `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED` and
-cancel outstanding runs if containment is needed. The custodian verifies the
-canonical and mirror tags, Releases, Latest and Packagist and holds subsequent
-admissions on any mismatch. Keep published tags immutable. Reconcile a partial
-release before submitting a fresh admission.
+An invalid request, missing CI evidence, changed rules or refs, or partial write
+stops the run. Unset `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED` and cancel outstanding
+runs if containment is needed. Verify tags, Releases, Latest and Packagist
+before resuming. Preserve immutable tags and reconcile any partial publication
+before requesting another release. On suspected key exposure, suspend the
+installation or revoke the App key and verify the effects before restoring access.
 
-The proposed trust boundary includes the release custodian, signing key and
-controller administrators. Compromise or error within that boundary can admit
-an unintended release, and the mirror token has Contents authority within its
-selected repositories. Tag rules protect existing refs while permitting first
-creation. The Release API still lacks an atomic release creation condition on
-an existing tag object. SEC-04 stays `PARTIAL` with legacy credential
-attribution unverified. SEC-06 stays `PARTIAL` under its existing private log
-qualification.
+Controller admins and the App key remain trusted. The key can issue tokens for
+the entire selected installation, while the workflow requests one mirror per
+run, subject to the mirror’s repository protections. Tag protection permits
+initial creation by authorized writers. Release
+creation and writes across repositories are separate operations and can leave
+partial state. SEC-04 stays `PARTIAL` with legacy credential attribution
+unverified. SEC-06 stays `PARTIAL` under its existing private log qualification.

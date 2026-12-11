@@ -18,6 +18,7 @@ use Codemonster\Cms\Modules\Settings\Services\SiteSettings;
 use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentFailure;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
+use Codemonster\Cms\Support\FailureDiagnostics;
 use Codemonster\Cms\Support\Ingress;
 use Codemonster\Cms\Support\InterfaceLocale;
 use Codemonster\Cms\Support\Media\MediaLibrary;
@@ -981,7 +982,7 @@ class PageManagementController
     private function componentReference(ComponentFailure $error): string
     {
         $reference = bin2hex(random_bytes(8));
-        error_log('Annabel Page authoring ' . $reference . ' ' . $error->getMessage());
+        FailureDiagnostics::record('Annabel Page authoring', $reference, $error->status, $error);
 
         return $reference;
     }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Support\Assets;
 
 use Codemonster\Cms\Modules\Core\ModuleManager;
+use Codemonster\Cms\Support\FailureDiagnostics;
 use Codemonster\Http\Response;
 
 final class AssetRuntime
@@ -72,7 +73,7 @@ final class AssetRuntime
     public static function failure(AssetFailure $failure, array $headers = []): Response
     {
         $reference = bin2hex(random_bytes(8));
-        error_log('Annabel asset resolution ' . $reference . ': ' . $failure->getMessage());
+        FailureDiagnostics::record('Annabel asset resolution', $reference, 503, $failure);
 
         return new Response('Required frontend resources are unavailable.', 503, [
             'Cache-Control' => 'private, no-store',

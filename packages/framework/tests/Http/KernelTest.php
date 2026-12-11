@@ -7,6 +7,7 @@ use Codemonster\Annabel\Container;
 use Codemonster\Annabel\Http\Exceptions\HttpException;
 use Codemonster\Annabel\Http\Exceptions\MethodNotAllowedHttpException;
 use Codemonster\Annabel\Http\Kernel;
+use Codemonster\Database\Exceptions\QueryException;
 use Codemonster\Errors\Contracts\ExceptionHandlerInterface;
 use Codemonster\Http\Request;
 use Codemonster\Http\Response;
@@ -20,6 +21,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerInterface;
 
 class TestMiddlewareA
 {
@@ -258,17 +260,87 @@ class KernelTest extends TestCase
 
         $logger = new TestArrayLogger();
         $router = new Router();
-        $router->get('/boom', fn () => throw new \RuntimeException('Boom'));
+        $error = new QueryException(
+            'Private database diagnostic',
+            'SELECT private_fixture',
+            ['fixture-binding'],
+            previous: new \RuntimeException('Driver diagnostic'),
+        );
+        $router->get('/boom', fn () => throw $error);
         $app = new Application(__DIR__ . '/..');
-        $app->getContainer()->instance(\Psr\Log\LoggerInterface::class, $logger);
+        $app->getContainer()->instance(LoggerInterface::class, $logger);
         $kernel = new Kernel($app, $router);
 
         $res = $kernel->handle(new Request('GET', '/boom'));
 
         $this->assertEquals(500, $res->getStatusCode());
-        $this->assertSame('error', $logger->records[0]['level']);
-        $this->assertSame('Boom', $logger->records[0]['message']);
-        $this->assertInstanceOf(\RuntimeException::class, $logger->records[0]['context']['exception']);
+        $this->assertSame([[
+            'level' => 'error',
+            'message' => 'Unhandled HTTP exception.',
+            'context' => ['class' => QueryException::class, 'line' => $error->getLine()],
+        ]], $logger->records);
+    }
+
+    public function test_kernel_correlates_only_one_valid_reference_from_exception_headers(): void
+    {
+        Application::resetInstance();
+        $logger = new TestArrayLogger();
+        $app = new Application(__DIR__ . '/..');
+        $app->getContainer()->instance(LoggerInterface::class, $logger);
+        $router = new Router();
+        $kernel = new Kernel($app, $router);
+        $validReference = '3ea6ae572dc0e9ce';
+        foreach ([
+            [['x-annabel-reference' => [$validReference]], $validReference],
+            [['X-Annabel-Reference' => $validReference], $validReference],
+            [['X-Annabel-Reference' => 'unvalidated-reference'], null],
+            [['X-Annabel-Reference' => [$validReference, $validReference]], null],
+            [['X-Annabel-Reference' => $validReference, 'x-annabel-reference' => $validReference], null],
+            [[], null],
+        ] as $index => [$headers, $reference]) {
+            $path = '/failure-' . $index;
+            $error = new HttpException(503, 'Private diagnostic', $headers + ['Retry-After' => '60']);
+            $router->get($path, fn () => throw $error);
+            $response = $kernel->handle(new Request('GET', $path, headers: [
+                'Accept' => 'application/json',
+                'X-Annabel-Reference' => '6bd80a821ecb02f6',
+            ]));
+
+            $this->assertSame(503, $response->getStatusCode());
+            $this->assertSame(['60'], $response->getHeader('Retry-After'));
+            if ($reference !== null) {
+                $this->assertSame([$reference], $response->getHeader('X-Annabel-Reference'));
+            }
+            $this->assertSame(['message' => 'Internal Server Error', 'status' => 503], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+            $context = ['class' => HttpException::class, 'line' => $error->getLine(), 'status' => 503];
+            if ($reference !== null) {
+                $context['reference'] = $reference;
+            }
+            $this->assertSame($context, $logger->records[$index]['context']);
+        }
+        $this->assertCount(6, $logger->records);
+    }
+
+    public function test_kernel_keeps_server_error_response_when_logger_throws(): void
+    {
+        Application::resetInstance();
+        $app = new Application(__DIR__ . '/..');
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('error')->willThrowException(new \RuntimeException('Unavailable sink'));
+        $app->getContainer()->instance(LoggerInterface::class, $logger);
+        $router = new Router();
+        $router->get('/failure', fn () => throw new HttpException(503, 'Server diagnostic', ['Retry-After' => '60']));
+        $router->get('/invalid', fn () => throw new HttpException(422, 'Invalid input'));
+        $kernel = new Kernel($app, $router);
+        $headers = ['Accept' => 'application/json'];
+
+        $response = $kernel->handle(new Request('GET', '/failure', headers: $headers));
+        $this->assertSame(503, $response->getStatusCode());
+        $this->assertSame(['60'], $response->getHeader('Retry-After'));
+        $this->assertSame(['message' => 'Internal Server Error', 'status' => 503], json_decode($response->getContent(), true, flags: JSON_THROW_ON_ERROR));
+        $invalid = $kernel->handle(new Request('GET', '/invalid', headers: $headers));
+        $this->assertSame(422, $invalid->getStatusCode());
+        $this->assertSame(['message' => 'Invalid input', 'status' => 422], json_decode($invalid->getContent(), true, flags: JSON_THROW_ON_ERROR));
     }
 
     public function test_kernel_uses_a_generic_plain_response_if_the_error_renderer_fails(): void
@@ -310,7 +382,7 @@ class KernelTest extends TestCase
 
         $this->assertSame(500, $response->getStatusCode());
         $this->assertSame('Internal Server Error', $response->getContent());
-        $this->assertSame('Application diagnostic', $logger->records[0]['message']);
+        $this->assertSame('Unhandled HTTP exception.', $logger->records[0]['message']);
     }
 
     public function test_kernel_uses_generic_json_messages_for_unlisted_server_errors(): void

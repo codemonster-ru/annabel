@@ -4,6 +4,18 @@
 
 All notable changes to **codemonster-ru/annabel** will be documented in this file.
 
+## [Unreleased]
+
+### Upgrade notes
+
+- The HTTP kernel's automatic PSR-3 error event now uses a fixed message and context with
+  the exception class and line. HTTP exceptions include their status and may include a
+  single application-issued, 16-character lowercase hexadecimal `X-Annabel-Reference`.
+  Log routing and dashboards that relied on the original message or the `exception` object
+  should use the new event and context fields. Application-owned log calls can still select
+  context for their configured private sink. HTTP responses and custom renderers retain
+  their existing contracts.
+
 ## [1.17.1] - 2026-11-27
 
 ### Added

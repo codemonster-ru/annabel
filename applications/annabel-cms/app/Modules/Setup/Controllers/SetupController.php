@@ -17,6 +17,7 @@ use Codemonster\Http\Response;
 use Codemonster\Security\Csrf\CsrfTokenManager;
 use Codemonster\View\View;
 use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 final class SetupController
 {
@@ -153,9 +154,29 @@ final class SetupController
             return Response::json(['code' => $error->reason], $error->status);
         } catch (\Throwable) {
             $reference = bin2hex(random_bytes(8));
-            $this->logger->error('CMS installation operation failed.', ['reference' => $reference]);
+            $this->reportFailure($reference);
 
             return Response::json(['code' => 'operation_failed', 'reference' => $reference], 503);
+        }
+    }
+
+    private function reportFailure(string $reference): void
+    {
+        $message = 'CMS installation operation failed.';
+        if ($this->logger::class !== NullLogger::class) {
+            try {
+                $this->logger->error($message, ['reference' => $reference]);
+
+                return;
+            } catch (\Throwable) {
+                // Try the existing PHP diagnostics channel.
+            }
+        }
+
+        try {
+            error_log($message . ' Reference: ' . $reference);
+        } catch (\Throwable) {
+            // Unavailable diagnostics must not replace the setup response.
         }
     }
 }

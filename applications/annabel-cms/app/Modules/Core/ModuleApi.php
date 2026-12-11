@@ -9,6 +9,7 @@ use Codemonster\Cms\Modules\Auth\Contracts\AuthorizationInterface;
 use Codemonster\Cms\Modules\Auth\Contracts\UserSessionInterface;
 use Codemonster\Cms\Modules\Auth\Services\AccessTransaction;
 use Codemonster\Cms\Support\Assets\AssetRules;
+use Codemonster\Cms\Support\FailureDiagnostics;
 use Codemonster\Cms\Support\PublicHttpException;
 use Codemonster\Cms\Support\StrictJson;
 use Codemonster\Http\Request;
@@ -108,7 +109,7 @@ final readonly class ModuleApi
             throw $error;
         } catch (Throwable $error) {
             $reference = bin2hex(random_bytes(8));
-            error_log('Annabel module API ' . $reference . ' ' . $module->name . ' ' . $error::class);
+            FailureDiagnostics::record('Annabel module API', $reference, 500, $error, ['module' => $module->name]);
 
             return Response::json(['code' => 'module_request_failed'], 500, [
                 'Cache-Control' => 'private, no-store', 'X-Annabel-Reference' => $reference,
@@ -135,7 +136,7 @@ final readonly class ModuleApi
                 }
             } catch (RuntimeException $error) {
                 $reference = bin2hex(random_bytes(8));
-                error_log('Annabel module settings response ' . $reference . ': ' . $error->getMessage());
+                FailureDiagnostics::record('Annabel module settings response', $reference, 500, $error);
                 throw new PublicHttpException(500, 'The module returned an invalid response.', ['X-Annabel-Reference' => $reference]);
             }
         }

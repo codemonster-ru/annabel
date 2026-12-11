@@ -12,6 +12,7 @@ use Codemonster\Cms\Support\Assets\AssetRuntime;
 use Codemonster\Cms\Support\Assets\AssetScope;
 use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentOutput;
+use Codemonster\Cms\Support\FailureDiagnostics;
 use Codemonster\Cms\Support\RuntimeDirectory;
 use Codemonster\Http\Response;
 use Codemonster\Razor\Components\ComponentRegistry;
@@ -94,10 +95,11 @@ final readonly class ModulePublicRenderer implements ModulePublicPage
             return AssetRuntime::failure($error, PageController::PUBLIC_HEADERS);
         } catch (Throwable $error) {
             $reference = bin2hex(random_bytes(8));
-            error_log('Annabel module render ' . json_encode([
-                'ref' => $reference, 'owner' => $owner->name, 'version' => $owner->version, 'digest' => $owner->digest,
-                'entry' => $file, 'reason' => $error->getMessage(), 'origin' => $error->getFile(), 'line' => $error->getLine(),
-            ], JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR));
+            FailureDiagnostics::record('Annabel module render', $reference, 500, $error, [
+                'owner' => $owner->name, 'version' => $owner->version, 'digest' => $owner->digest,
+                'entry' => $file === null ? null : $entry,
+                'source' => $file === null ? null : FailureDiagnostics::templateLocation($error, [$file => $owner->views . '/' . $entry . '.razor.php']),
+            ]);
 
             return new Response('The module page could not be rendered.', 500, [
                 'X-Annabel-Reference' => $reference, 'X-Annabel-Error-Code' => 'module_render_failed',

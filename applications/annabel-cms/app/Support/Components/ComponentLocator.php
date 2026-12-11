@@ -13,6 +13,8 @@ final class ComponentLocator implements LocatorInterface
 {
     /** @var array<string, string> */
     private array $verified = [];
+    /** @var array<string,string> */
+    private array $sources = [];
     private int $total = 0;
     private int $instance = 0;
     private string $root;
@@ -25,6 +27,7 @@ final class ComponentLocator implements LocatorInterface
         $this->root = $root;
         $this->templates = $templates;
         $this->boundary = null;
+        $this->sources = [];
     }
 
     /** @param string|list<string> $extensions */
@@ -40,10 +43,19 @@ final class ComponentLocator implements LocatorInterface
         $this->boundary = $template->path;
         $key = $this->root . '/' . $template->path . '#' . $template->digest;
         try {
-            return $this->verified[$key] ??= ThemeArtifact::verify($this->root, $template->path, $template->digest, template: true);
+            $path = $this->verified[$key] ??= ThemeArtifact::verify($this->root, $template->path, $template->digest, template: true);
+            $this->sources[$path] = $template->path;
+
+            return $path;
         } catch (ThemeFailure $error) {
             throw new ComponentFailure('component_template_unavailable', status: 503, previous: $error);
         }
+    }
+
+    /** @return array<string,string> */
+    public function sources(): array
+    {
+        return $this->sources;
     }
 
     /** @param array<string, array{path:string,digest:string}> $templates */

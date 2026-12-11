@@ -31,6 +31,8 @@ cat > "$fixture/app/fixture-router.php" <<'PHP'
 if (isset($_GET['fixture_static'])) {
     return false;
 }
+header('Referrer-Policy: ' . ($_SERVER['REQUEST_URI'] === '/health' ? 'origin' : 'no-referrer'));
+header('Cache-Control: private, no-store');
 echo $_SERVER['HTTP_X_FORWARDED_PROTO'], '|', $_SERVER['HTTP_HOST'], '|', $_GET['token'] ?? '';
 PHP
 
@@ -57,19 +59,27 @@ address=$(docker port "$php_id" 8443/tcp)
 port=${address##*:}
 origin="https://localhost:$port"
 request() {
-    curl --noproxy '*' --cacert "$fixture/tls/cert.pem" --max-time 3 --silent --show-error "$@"
+    curl --noproxy '*' --cacert "$fixture/tls/cert.pem" --max-time 3 \
+        --silent --show-error --dump-header "$fixture/headers" "$@"
+}
+response_header() {
+    awk -v name="$1" 'tolower($1) == name ":" { sub(/\r$/, ""); sub(/^[^:]*:[ \t]*/, ""); print }' "$fixture/headers"
 }
 for _ in {1..20}; do
     if request --fail "$origin/health" >/dev/null 2>&1; then break; fi
     sleep 1
 done
 test "$(request --fail "$origin/health")" = "https|localhost:$port|"
+test "$(response_header referrer-policy)" = origin
 
 marker=synthetic-local-log-marker
 for route in forgot-password reset-password invitation verify-email; do
     test "$(request --fail "$origin/admin/$route?token=$marker")" = "https|localhost:$port|$marker"
+    test "$(response_header referrer-policy)" = no-referrer
+    test "$(response_header cache-control)" = 'private, no-store'
     result=$(request --output /dev/null --write-out '%{http_code}' "$origin/admin/$route?token=$marker&fixture_static=1")
     test "$result" = 404
+    test "$(response_header referrer-policy)" = no-referrer
 done
 
 # The upstream is only the synthetic built-in PHP server in this fixture.
@@ -81,8 +91,14 @@ for _ in {1..10}; do
     sleep 1
 done
 test "$result" = 502
+for route in forgot-password reset-password invitation verify-email; do
+    result=$(request --output /dev/null --write-out '%{http_code}' "$origin/admin/$route?token=$marker")
+    test "$result" = 502
+    test "$(response_header referrer-policy)" = no-referrer
+done
 ordinary_result=$(request --output /dev/null --write-out '%{http_code}' "$origin/health")
 test "$ordinary_result" = 502
+test -z "$(response_header referrer-policy)"
 
 docker logs "$php_id" > "$fixture/php.log" 2>&1
 docker logs "$nginx_id" > "$fixture/nginx.log" 2>&1
@@ -93,8 +109,8 @@ fi
 for route in forgot-password reset-password invitation verify-email; do
     grep -Fq "/admin/$route?[redacted]" "$fixture/php.log"
     grep -Eq "\"GET /admin/$route\" 200 request_id=[a-f0-9]{32} upstream_status=200" "$fixture/nginx.log"
+    grep -Eq "\"GET /admin/$route\" 502 request_id=[a-f0-9]{32} upstream_status=502" "$fixture/nginx.log"
 done
-grep -Eq '"GET /admin/reset-password" 502 request_id=[a-f0-9]{32} upstream_status=502' "$fixture/nginx.log"
 grep -Eq 'connect\(\) failed .*request: "GET /health HTTP/' "$fixture/nginx.log"
 
-printf '%s\n' 'CMS local account-link log smoke passed (PHP stderr, nginx access and upstream failure).'
+printf '%s\n' 'CMS local account-link logs and referrer-policy smoke passed (healthy upstream and gateway failure).'

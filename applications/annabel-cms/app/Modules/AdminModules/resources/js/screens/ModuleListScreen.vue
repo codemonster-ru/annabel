@@ -408,7 +408,7 @@ const dialogTrigger = shallowRef(null);
           SHA-256 <code>{{ row.admitted_digest }}</code>
         </small>
         <small v-if="row.is_installed && row.installed_version !== value" class="modules-screen__version">
-          Installed: {{ row.installed_version || t('ui.unknown_2') }}
+          {{ t('ui.installed_with_version', { version: row.installed_version || t('ui.unknown_2') }) }}
         </small>
       </template>
       <template #cell-author="{ value }">

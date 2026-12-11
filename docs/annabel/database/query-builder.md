@@ -41,9 +41,11 @@ db()->table('users')
     ->get();
 ```
 
-The two-argument form `orWhere(column, value)` uses equality. Pass three
-arguments to specify a comparison operator. Use `orWhereNull(column)` to
-match NULL values.
+The two-argument form `orWhere(column, value)` uses equality. The exact
+strings `IS NULL` and `IS NOT NULL` act as unary operators in this form.
+To compare either string as text, pass `=` explicitly, as in
+`orWhere('nickname', '=', 'IS NULL')`. You can also use `orWhereNull()` and
+`orWhereNotNull()` to express NULL checks directly.
 
 Nested groups are supported with a callback:
 

@@ -12,6 +12,8 @@ class QueryBuilder implements QueryBuilderInterface
     public const EMPTY_CONDITION_ALL = 'all';
     public const EMPTY_CONDITION_EXCEPTION = 'exception';
 
+    private const UNARY_NULL_OPERATORS = ['IS NULL', 'IS NOT NULL'];
+
     protected ConnectionInterface $connection;
 
     protected string $table;
@@ -146,7 +148,8 @@ class QueryBuilder implements QueryBuilderInterface
 
     public function orWhere(string|callable $column, mixed $operator = null, mixed $value = null): static
     {
-        if (is_string($column) && func_num_args() === 2) {
+        if (is_string($column) && func_num_args() === 2
+            && !in_array($operator, self::UNARY_NULL_OPERATORS, true)) {
             return $this->where($column, '=', $operator, 'OR');
         }
 
@@ -810,7 +813,7 @@ class QueryBuilder implements QueryBuilderInterface
                 }
 
                 // IS NULL / IS NOT NULL
-                if ($cond->operator === 'IS NULL' || $cond->operator === 'IS NOT NULL') {
+                if (in_array($cond->operator, self::UNARY_NULL_OPERATORS, true)) {
                     $sqlParts[] = $boolean . sprintf(
                         '%s %s',
                         $this->wrapColumn($cond->column),

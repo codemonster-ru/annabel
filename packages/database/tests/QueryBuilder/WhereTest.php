@@ -76,6 +76,30 @@ class WhereTest extends TestCase
         self::assertSame([1, 5, 'admin%'], $query->getBindings());
     }
 
+    public function test_or_where_preserves_unary_null_checks_and_allows_explicit_literal_comparisons(): void
+    {
+        $connection = new Connection(['driver' => 'sqlite', 'database' => ':memory:']);
+        $connection->statement('CREATE TABLE users (id INTEGER PRIMARY KEY, nickname TEXT, active INTEGER)');
+        $connection->statement("INSERT INTO users VALUES (1, 'member', 0), (2, NULL, 0), (3, 'IS NULL', 0), (4, 'IS NOT NULL', 0), (5, 'is null', 0)");
+
+        foreach ([
+            'IS NULL' => [[2], [3]],
+            'IS NOT NULL' => [[1, 3, 4, 5], [4]],
+        ] as $operator => [$unaryIds, $literalIds]) {
+            $query = $connection->table('users')->where('id', 0)->orWhere('nickname', $operator);
+            self::assertSame([0], $query->getBindings());
+            self::assertSame($unaryIds, $query->orderBy('id')->pluck('id'));
+
+            $literal = $connection->table('users')->where('id', 0)->orWhere('nickname', '=', $operator);
+            self::assertSame([0, $operator], $literal->getBindings());
+            self::assertSame($literalIds, $literal->pluck('id'));
+        }
+
+        self::assertSame([5], $connection->table('users')->orWhere('nickname', 'is null')->pluck('id'));
+        self::assertSame(1, $connection->table('users')->where('id', 0)->orWhere('nickname', 'IS NULL')->update(['active' => 1]));
+        self::assertSame([2], $connection->table('users')->where('active', 1)->pluck('id'));
+    }
+
     public function test_or_where_shorthand_filters_reads_and_writes_on_sqlite(): void
     {
         $connection = new Connection(['driver' => 'sqlite', 'database' => ':memory:']);

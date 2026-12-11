@@ -56,7 +56,28 @@
                 "id": 29285098,
                 "updated_at": "2026-12-11T13:59:01.720Z"
             },
-            "major_releases": {}
+            "major_releases": {
+                "2.0.0": "c50e813dde7668814f99161c0a7fe02fafe03dfb"
+            },
+            "historical_transitions": {
+                "2.0.0": {
+                    "previous": "1.0.0",
+                    "source": "c50e813dde7668814f99161c0a7fe02fafe03dfb",
+                    "split": "a4fb5928bf2788556c2e2eb69a4361f66f9c1242",
+                    "mirror": {
+                        "ref": "refs/tags/v1.0.0",
+                        "object": "06f745cf3461a6f7c08636d06fe86d964008147b",
+                        "commit": "06f745cf3461a6f7c08636d06fe86d964008147b",
+                        "tree": "18e51db704eb6e15471ab3d422440227abbf4c60"
+                    },
+                    "canonical": {
+                        "ref": "refs/tags/http-client/v1.0.0",
+                        "object": "893d7d41a68cdf9759602a86b2d34ac00aceac5b",
+                        "commit": "893d7d41a68cdf9759602a86b2d34ac00aceac5b",
+                        "equivalent": "be428b883baf3443a89d9043826c199ada0d231c"
+                    }
+                }
+            }
         },
         "logging": {
             "repository": "codemonster-ru/logging",
@@ -66,7 +87,9 @@
                 "id": 29285102,
                 "updated_at": "2026-12-11T13:59:04.371Z"
             },
-            "major_releases": {}
+            "major_releases": {
+                "2.0.0": "c50e813dde7668814f99161c0a7fe02fafe03dfb"
+            }
         },
         "queue": {
             "repository": "codemonster-ru/queue",
@@ -76,7 +99,9 @@
                 "id": 29285104,
                 "updated_at": "2026-12-11T13:59:06.533Z"
             },
-            "major_releases": {}
+            "major_releases": {
+                "2.0.0": "c50e813dde7668814f99161c0a7fe02fafe03dfb"
+            }
         },
         "framework": {
             "repository": "codemonster-ru/annabel-framework",
@@ -86,7 +111,9 @@
                 "id": 29285108,
                 "updated_at": "2026-12-11T13:59:08.730Z"
             },
-            "major_releases": {}
+            "major_releases": {
+                "2.0.0": "c50e813dde7668814f99161c0a7fe02fafe03dfb"
+            }
         },
         "skeleton": {
             "repository": "codemonster-ru/annabel-skeleton",
@@ -96,7 +123,33 @@
                 "id": 29285112,
                 "updated_at": "2026-12-11T13:59:11.115Z"
             },
-            "major_releases": {}
+            "major_releases": {
+                "2.0.0": "c50e813dde7668814f99161c0a7fe02fafe03dfb"
+            },
+            "historical_transitions": {
+                "2.0.0": {
+                    "previous": "1.15.2",
+                    "source": "c50e813dde7668814f99161c0a7fe02fafe03dfb",
+                    "split": "c43c898d055907ce459e9799fdd1e48e3d6d77a6",
+                    "mirror": {
+                        "ref": "refs/tags/v1.15.2",
+                        "object": "b3f994fba231ce1e6ca519b73c65423e7494bc01",
+                        "commit": "b3f994fba231ce1e6ca519b73c65423e7494bc01",
+                        "tree": "ddfa33a986388decd56493d20954fec92de19aaf"
+                    },
+                    "canonical": {
+                        "ref": "refs/tags/skeleton/v1.15.2",
+                        "object": "716d2096805cca72d0d9a6cb697b726f472c1510",
+                        "commit": "716d2096805cca72d0d9a6cb697b726f472c1510",
+                        "equivalent": "908f0821961096b44e8090b768bfb5db60e39048"
+                    },
+                    "registry": {
+                        "source": "be3d3c6436f2480d2df94e3d78e6d6a20f7fb606",
+                        "dist": "be3d3c6436f2480d2df94e3d78e6d6a20f7fb606",
+                        "dist_url": "https://api.github.com/repos/codemonster-ru/annabel-skeleton/zipball/be3d3c6436f2480d2df94e3d78e6d6a20f7fb606"
+                    }
+                }
+            }
         },
         "cms": {
             "repository": "codemonster-ru/annabel-cms",

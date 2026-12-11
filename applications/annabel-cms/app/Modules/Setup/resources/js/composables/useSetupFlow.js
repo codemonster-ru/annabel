@@ -1,6 +1,6 @@
 import { t } from '../../../../../resources/js/i18n.js';
 import { computed, onMounted, ref } from 'vue';
-import { setupRequest } from '../api/setupApi';
+import { setupRequest } from '../api/setupApi.js';
 
 const errors = {
   authorization_denied: t('ui.this_token_was_rejected_check_it_or_obtain'),
@@ -90,8 +90,10 @@ export function useSetupFlow(boot) {
       await operation();
     } catch (error) {
       if (!(silentUnauthorized && error.status === 401)) {
-        message.value = errors[error.message] || errors.operation_failed;
-        if (error.reference) message.value += ` Reference ${error.reference}.`;
+        const failure = Object.hasOwn(errors, error.message) ? errors[error.message] : errors.operation_failed;
+        message.value = error.reference
+          ? t('ui.message_with_reference', { message: failure, reference: error.reference })
+          : failure;
       }
       if (error.status === 401) {
         needsRefresh.value = false;

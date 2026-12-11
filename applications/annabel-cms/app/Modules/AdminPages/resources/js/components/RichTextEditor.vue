@@ -50,7 +50,7 @@ function editMark(item, type) {
           </label>
           <template v-else>
             <div v-for="(items, index) in node.items ?? [node.children]" :key="index" class="rich-editor__segments">
-              <label v-for="(item, itemIndex) in items" :key="itemIndex">
+              <div v-for="(item, itemIndex) in items" :key="itemIndex" class="rich-editor__segment">
                 <select :aria-label="t('component.rich_mark')" :value="item.type" @change="editMark(item, $event.target.value)">
                   <option v-for="type in markTypes" :key="type" :value="type">{{ t('component.rich_' + type) }}</option>
                 </select>
@@ -58,7 +58,7 @@ function editMark(item, type) {
                 <CmInput v-if="item.type === 'link'" v-model="item.url" :aria-label="t('component.rich_url')" />
                 <CmButton type="button" variant="secondary" :disabled="items.length < 2"
                   @click="items.splice(itemIndex, 1)">{{ t('component.remove') }}</CmButton>
-              </label>
+              </div>
               <div class="rich-editor__actions">
                 <CmButton type="button" variant="secondary" :disabled="items.length >= 32 || nodes + 1 > 200"
                   @click="items.push(segment())">{{ t('component.rich_add_text') }}</CmButton>
@@ -98,6 +98,6 @@ function editMark(item, type) {
 <style scoped>
 .rich-editor, .rich-editor__nodes, .rich-editor__segments, .rich-editor fieldset { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: .75rem; }
 .rich-editor__nodes { margin: 0; padding-inline-start: 1.25rem; }
-.rich-editor__actions, .rich-editor__segments > label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; }
+.rich-editor__actions, .rich-editor__segment { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; }
 .rich-editor__actions > label { min-width: 0; max-width: 100%; }
 </style>

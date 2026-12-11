@@ -27,18 +27,27 @@ final readonly class ComponentTexts
     /** @param array<string, scalar> $params */
     public function get(string $key, array $params = [], string $fallback = ''): string
     {
+        $locale = $this->localeFor($key);
+        if ($locale === null) {
+            return $fallback;
+        }
+        $tokens = [];
+        foreach ($params as $name => $value) {
+            $tokens['{' . $name . '}'] = (string) $value;
+        }
+
+        return strtr($this->catalogues[$locale][$key], $tokens);
+    }
+
+    public function localeFor(string $key): ?string
+    {
         foreach (array_unique([$this->locale, explode('-', $this->locale, 2)[0], $this->default]) as $tag) {
             if (isset($this->catalogues[$tag][$key])) {
-                $tokens = [];
-                foreach ($params as $name => $value) {
-                    $tokens['{' . $name . '}'] = (string) $value;
-                }
-
-                return strtr($this->catalogues[$tag][$key], $tokens);
+                return $tag;
             }
         }
 
-        return $fallback;
+        return null;
     }
 
     /**

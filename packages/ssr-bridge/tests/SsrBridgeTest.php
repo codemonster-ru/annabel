@@ -90,9 +90,9 @@ final class SsrBridgeTest extends TestCase
         self::assertIsResource($output);
         $process = proc_open(
             [PHP_BINARY, '-S', $address, __DIR__ . '/fixtures/http-renderer.php'],
-            [1 => $output, 2 => $output],
+            [0 => ['file', PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'r'], 1 => $output, 2 => $output],
             $pipes,
-            env_vars: ['SSR_TEST_REDIRECT_MARKER' => $marker],
+            env_vars: ['SSR_TEST_REDIRECT_MARKER' => $marker] + getenv(),
         );
 
         try {
@@ -100,6 +100,11 @@ final class SsrBridgeTest extends TestCase
             $started = false;
             $deadline = hrtime(true) + 3_000_000_000;
             do {
+                $status = proc_get_status($process);
+                if (!$status['running']) {
+                    break;
+                }
+
                 $connection = @stream_socket_client('tcp://' . $address, timeout: 0.1);
                 if ($connection !== false) {
                     fclose($connection);
@@ -108,7 +113,17 @@ final class SsrBridgeTest extends TestCase
                 }
                 usleep(10_000);
             } while (hrtime(true) < $deadline);
-            self::assertTrue($started, 'The isolated HTTP renderer did not start.');
+            $reason = '';
+            if (!$started) {
+                $log = rewind($output) ? stream_get_contents($output, 4096) : false;
+                $reason = match (true) {
+                    is_string($log) && str_contains($log, 'Failed to listen on ') => 'PHP could not bind the listener.',
+                    is_string($log) && str_contains($log, 'PHP Startup:') => 'PHP reported a startup error.',
+                    !$status['running'] => 'PHP exited with code ' . $status['exitcode'] . '.',
+                    default => 'PHP was still running when the readiness deadline elapsed.',
+                };
+            }
+            self::assertTrue($started, 'The isolated HTTP renderer did not start. ' . $reason);
 
             $baseUrl = 'http://' . $address;
             $bridge = new SsrBridge(['transport' => 'http', 'url' => $baseUrl]);

@@ -180,7 +180,7 @@ repository's normal workflow.
 
 ## Autonomous stable Publisher
 
-This path remains inactive until the new trust boundary and App permissions
+This path remains inactive until the hosted controls and App permissions
 are qualified and the owner separately authorizes activation. Existing
 Publisher settings and approval rules remain in force until that change.
 Autonomous publication covers stable releases only. Branch and `dev-main`
@@ -209,6 +209,15 @@ unrelated mirror history additionally requires `legacy_split_transition` with
 exact `version`, `source`, `previous_split` and `split` values. Stale or related
 divergent revisions are refused. Existing Latest behavior remains in effect.
 
+### Administrator trust
+
+The owner trusts Codex processes with access to the owner's `gh` session
+as administrators for the Annabel Publisher. The owner and these processes
+share one administrative trust boundary. Within their actual permissions,
+these processes can modify `release-control`, rulesets, the Environment and
+the App. The owner accepts this risk for Annabel. CodeMonster's existing
+authorization and workflows continue under the same model.
+
 ### One-time setup after owner approval
 
 1. Establish `release-control` at the independently qualified controller
@@ -220,9 +229,9 @@ divergent revisions are refused. Existing Latest behavior remains in effect.
    `canonical_rule` and package `rule` pin has `id` and `updated_at`. Use the
    package IDs from [the mirror inventory](../.github/scripts/package-mirrors.tsv)
    and the exact `repository`, Composer `name` and registry `channel`
-   (`packagist` or `github`) for each permitted package. Ordinary development
-   and dispatch identities must lack permission to modify the control branch,
-   protection, Environment or App.
+   (`packagist` or `github`) for each permitted package. Restrict CI jobs and
+   the release request dispatcher to their existing repository-scoped
+   permissions. Keep the App key confined to the publishing Environment.
 2. Under **Settings → Rules → Rulesets**, install active tag rulesets with
    `refs/tags/<package-id>/v*` in the canonical repository and `refs/tags/v*` on each approved mirror. Require update and
    deletion restrictions with an empty bypass list while permitting first
@@ -245,18 +254,21 @@ divergent revisions are refused. Existing Latest behavior remains in effect.
    secret `ANNABEL_PUBLISH_APP_PRIVATE_KEY`. The pinned official GitHub action
    issues a short-lived Contents-write token for the exact planned mirror.
    Canonical tag and Release writes use the canonical repository `GITHUB_TOKEN`.
-5. Keep `ANNABEL_PUBLISH_ENABLED` and `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED` unset
-   while independently verifying the hosted dispatch, branch and Environment
-   isolation, App repository scope and tag protection. During qualification,
-   verify the minted token through the authenticated installation repository
-   listing and confirm it contains only the planned mirror. Run that one-time
-   check on `release-control` under the existing reviewer gate with the same
-   pinned App action and parameters. The qualification job must contain no
-   tag or Release commands. Both publication switches stay unset.
-   Reuse the earlier hosted tag and Release evidence where controls are unchanged.
-   Remove the Environment reviewer only after the new boundary is confirmed
-   and the owner authorizes that change. Set `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED`
+5. Keep the repository Actions variables `ANNABEL_PUBLISH_ENABLED` and
+   `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED` unset while independently verifying
+   hosted dispatch, the protected controller, branch-only Environment access,
+   App repository scope and tag protection.
+   During qualification, verify the minted token through the authenticated
+   installation repository listing and confirm it contains only the planned
+   mirror. Run that one-time check on `release-control` under the existing
+   reviewer gate with the same pinned App action and parameters. The
+   qualification job must contain no tag or Release commands. Both publication
+   switches stay unset. Reuse earlier hosted tag and Release evidence where
+   controls are unchanged.
+   Remove the Environment reviewer only after these hosted checks pass and
+   the owner authorizes that change. Set `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED`
    to `true` only after separate authorization. Keep the legacy switch unset.
+   After activation, follow the approved Annabel release plan.
 
 ### Stop and verify
 
@@ -267,10 +279,9 @@ before resuming. Preserve immutable tags and reconcile any partial publication
 before requesting another release. On suspected key exposure, suspend the
 installation or revoke the App key and verify the effects before restoring access.
 
-Controller admins and the App key remain trusted. The key can issue tokens for
-the entire selected installation, while the workflow requests one mirror per
-run, subject to the mirror’s repository protections. Tag protection permits
-initial creation by authorized writers. Release
-creation and writes across repositories are separate operations and can leave
-partial state. SEC-04 stays `PARTIAL` with legacy credential attribution
-unverified. SEC-06 stays `PARTIAL` under its existing private log qualification.
+The App key can issue tokens for the entire selected installation. The workflow
+requests one mirror per run, subject to the mirror’s repository protections.
+Tag protection permits initial creation by authorized writers. Release creation
+and writes across repositories are separate operations and can leave partial
+state. SEC-04 stays `PARTIAL` with legacy credential attribution unverified.
+SEC-06 stays `PARTIAL` under its existing private log qualification.

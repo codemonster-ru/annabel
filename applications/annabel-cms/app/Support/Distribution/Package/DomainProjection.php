@@ -8,10 +8,10 @@ use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleDefinition;
 use Codemonster\Cms\Modules\Core\ModuleManifest;
 use Codemonster\Cms\Support\Components\ComponentManifest;
+use Codemonster\Cms\Support\Distribution\Protocol\ReferenceProfile;
 use Codemonster\Cms\Support\StrictJson;
 use Codemonster\Cms\Support\Themes\ThemeArtifact;
 use Codemonster\Cms\Support\Themes\ThemeMetadata;
-use Codemonster\Cms\Support\Distribution\Protocol\ReferenceProfile;
 use RuntimeException;
 use stdClass;
 

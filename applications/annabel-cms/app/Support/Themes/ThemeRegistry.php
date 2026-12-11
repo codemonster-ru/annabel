@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Themes;
 
+use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
 use Codemonster\Cms\Modules\Core\ModuleOperationLock;
+use Codemonster\Cms\Support\Assets\AssetRules;
+
 use Codemonster\Cms\Support\Distribution\Discovery\OperatorCandidate;
 use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
-
-use Codemonster\Cms\Modules\Core\ArtifactIntegrity;
-use Codemonster\Cms\Support\Assets\AssetRules;
 use Codemonster\Cms\Support\StrictJson;
 
 final class ThemeRegistry

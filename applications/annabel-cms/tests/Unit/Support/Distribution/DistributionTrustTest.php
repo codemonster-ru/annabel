@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Codemonster\Cms\Tests\Unit\Support\Distribution;
 
 use Codemonster\Cms\Support\Distribution\Protocol\DocumentType;
-use Codemonster\Cms\Support\Distribution\Protocol\ProtocolError;
 use Codemonster\Cms\Support\Distribution\Protocol\ReferenceProfile;
 use DateInterval;
 use DateTimeImmutable;
@@ -83,7 +82,10 @@ final class DistributionTrustTest extends ProtocolTestCase
     {
         $foundation = $this->provision();
         $this->refused('root_quorum_not_met', fn () => $foundation->rotate(
-            DocumentType::DistributionRoot, [$this->root(false, 2, cohort: 'next', signers: ['dist/next/1', 'dist/next/2'])], null, true,
+            DocumentType::DistributionRoot,
+            [$this->root(false, 2, cohort: 'next', signers: ['dist/next/1', 'dist/next/2'])],
+            null,
+            true,
         ));
         $this->refused('root_transition_invalid', fn () => $foundation->rotate(DocumentType::DistributionRoot, [$this->root(false, 3)], null, true));
         $this->refused('invalid_document_type', fn () => $foundation->rotate(DocumentType::DistributionRoot, [$this->root(true, 2)], null, true));
@@ -97,14 +99,19 @@ final class DistributionTrustTest extends ProtocolTestCase
         $decoded = json_decode($this->root(false, 2), false, 32, JSON_THROW_ON_ERROR);
         $decoded->signatures[1] = $decoded->signatures[0];
         $this->refused('duplicate_signer', fn () => $foundation->rotate(
-            DocumentType::DistributionRoot, [$this->codec->encode($decoded)], null, true,
+            DocumentType::DistributionRoot,
+            [$this->codec->encode($decoded)],
+            null,
+            true,
         ));
         $catalogue = $this->catalogue([]);
         $this->refused('untrusted_document_signature', fn () => $foundation->acceptFreshness(
-            $this->freshness($catalogue, key: 'distribution/catalogue'), true,
+            $this->freshness($catalogue, key: 'distribution/catalogue'),
+            true,
         ));
         $this->refused('untrusted_document_signature', fn () => $foundation->acceptFreshness(
-            $this->freshness($catalogue, key: 'license/issuer'), true,
+            $this->freshness($catalogue, key: 'license/issuer'),
+            true,
         ));
         self::assertNull($this->store->load()->state['freshness']);
     }
@@ -151,7 +158,10 @@ final class DistributionTrustTest extends ProtocolTestCase
             self::fail('Read past the root chain cap');
         })();
         self::assertSame(['accepted' => ReferenceProfile::ROOT_STEPS, 'rootVersion' => 33, 'complete' => false], $foundation->rotate(
-            DocumentType::DistributionRoot, $successors, self::ref($this->root(false, 33)), true,
+            DocumentType::DistributionRoot,
+            $successors,
+            self::ref($this->root(false, 33)),
+            true,
         ));
         $history = $this->store->load()->state['roots'][DocumentType::DistributionRoot->value]['history'];
         self::assertSame(range(1, 33), array_keys($history));
@@ -162,7 +172,10 @@ final class DistributionTrustTest extends ProtocolTestCase
         $this->refused('trust_chain_incomplete', fn () => $afterRestart->acceptFreshness($freshness, true));
         $this->refused('root_head_mismatch', fn () => $afterRestart->rotate(DocumentType::DistributionRoot, [], self::ref($this->root(false, 32)), true));
         self::assertSame(['accepted' => 0, 'rootVersion' => 33, 'complete' => true], $afterRestart->rotate(
-            DocumentType::DistributionRoot, [], self::ref($this->root(false, 33)), true,
+            DocumentType::DistributionRoot,
+            [],
+            self::ref($this->root(false, 33)),
+            true,
         ));
         $afterRestart->acceptFreshness($freshness, true);
         self::assertSame(hash('sha256', $catalogue), $afterRestart->acceptCatalogue($catalogue, $freshness, true)['sha256']);
@@ -246,7 +259,7 @@ final class DistributionTrustTest extends ProtocolTestCase
         foreach (['modules' => ReferenceProfile::MODULE_DEPENDENCIES, 'capabilities' => ReferenceProfile::CAPABILITIES, 'resources' => ReferenceProfile::RESOURCE_REFS] as $field => $cap) {
             $list = [];
             for ($i = 0; $i < $cap; ++$i) {
-                $part = "a" . sprintf('%02d', $i);
+                $part = 'a' . sprintf('%02d', $i);
                 $list[] = match ($field) {
                     'modules' => 'example/' . $part,
                     'resources' => 'module/example:' . $part,

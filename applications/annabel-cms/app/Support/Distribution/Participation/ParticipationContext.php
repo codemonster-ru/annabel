@@ -69,17 +69,30 @@ final readonly class ParticipationContext
                 throw new ModuleBootFailure('license_installation_unconfirmed');
             }
 
-            return new LicenseProjection(new AuthorityFiles($lifecycle . '/distribution-licensing', (int) $operator),
-                new AuthorityFiles($anchor . '/licensing', (int) $operator), $site['id'], $profile, new SystemClock());
+            return new LicenseProjection(
+                new AuthorityFiles($lifecycle . '/distribution-licensing', (int) $operator),
+                new AuthorityFiles($anchor . '/licensing', (int) $operator),
+                $site['id'],
+                $profile,
+                new SystemClock(),
+            );
         };
 
         return new self(
             new ParticipationAuthority(
                 new AuthorityFiles($lifecycle . '/distribution-policy', (int) $operator),
                 new AuthorityFiles($anchor, (int) $operator),
-                $site['id'], $profile, $deployment, $qualification, $licenses,
+                $site['id'],
+                $profile,
+                $deployment,
+                $qualification,
+                $licenses,
             ),
-            $site, $profile, $deployment, $qualification, $licenses,
+            $site,
+            $profile,
+            $deployment,
+            $qualification,
+            $licenses,
         );
     }
 
@@ -99,8 +112,14 @@ final readonly class ParticipationContext
     /** @return array{policyGeneration:int,receiptSha256:?string,targetRef:?string,deadline:?int} */
     public static function module(string $base, ModuleDefinition $module, string $right = 'install'): array
     {
-        return self::observe($base, 'module', $module->name, $module->version,
-            $module->digest ?? throw new ModuleBootFailure('participation_target_unknown'), right: $right);
+        return self::observe(
+            $base,
+            'module',
+            $module->name,
+            $module->version,
+            $module->digest ?? throw new ModuleBootFailure('participation_target_unknown'),
+            right: $right,
+        );
     }
 
     public static function transition(string $base, DeploymentTransition $transition): void
@@ -132,7 +151,13 @@ final readonly class ParticipationContext
     public static function observe(string $base, string $kind, string $id, string $version, string $digest, ?string $subtree = null, string $right = 'install'): array
     {
         return self::read($base)->authority->requireTarget(
-            $kind, $id, $version, $digest, (new SystemClock())->now()->getTimestamp(), $subtree, $right,
+            $kind,
+            $id,
+            $version,
+            $digest,
+            (new SystemClock())->now()->getTimestamp(),
+            $subtree,
+            $right,
         );
     }
 }

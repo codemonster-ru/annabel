@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Codemonster\Cms\Support\Lifecycle;
 
-use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
-
 use Codemonster\Annabel\Http\Exceptions\HttpException;
+
 use Codemonster\Cms\Modules\Auth\Contracts\AuthenticatedUser;
 use Codemonster\Cms\Modules\Auth\Services\AccessAdministration;
 use Codemonster\Cms\Modules\Core\ModuleBootFailure;
@@ -25,6 +24,7 @@ use Codemonster\Cms\Support\Components\ComponentDocument;
 use Codemonster\Cms\Support\Components\ComponentFailure;
 use Codemonster\Cms\Support\Components\ComponentRegistry;
 use Codemonster\Cms\Support\Components\ComponentRows;
+use Codemonster\Cms\Support\Distribution\Participation\ParticipationContext;
 use Codemonster\Cms\Support\Installation\InstallationState;
 use Codemonster\Cms\Support\Themes\ThemeAdministration;
 use Codemonster\Cms\Support\Themes\ThemeAuthority;
@@ -585,7 +585,11 @@ final class ExtensionLifecycleCoordinator
             return;
         }
         $observed = ParticipationContext::observe(
-            base_path(), $plan->kind, $plan->extension, $plan->target['version'], $plan->target['digest'],
+            base_path(),
+            $plan->kind,
+            $plan->extension,
+            $plan->target['version'],
+            $plan->target['digest'],
             right: in_array($plan->action, ['enable', 'activate'], true) ? 'activate' : 'install',
         );
         if (array_intersect_key($plan->observations, $observed) != $observed) {

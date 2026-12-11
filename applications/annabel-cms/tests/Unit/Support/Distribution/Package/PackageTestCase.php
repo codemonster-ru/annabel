@@ -54,7 +54,10 @@ abstract class PackageTestCase extends TestCase
     protected function minimal(?string $source = null): array
     {
         return (new PackageBuilder())->build(
-            $source ?? self::fixtures() . '/modules-v2/minimal', $this->output, PackageKind::Module, 'codemonster/minimal',
+            $source ?? self::fixtures() . '/modules-v2/minimal',
+            $this->output,
+            PackageKind::Module,
+            'codemonster/minimal',
         );
     }
 

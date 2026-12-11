@@ -197,6 +197,7 @@ jobs:
                     if [[ ! -f "$package/composer.json" ]]; then continue; fi
                     composer install --working-dir="$package" --prefer-dist --no-progress --no-interaction
                   done
+                  composer install:ecosystem
             - name: Run the release quality gate
               env:
                   TMPDIR: ${{ runner.temp }}

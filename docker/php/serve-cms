@@ -1,4 +1,4 @@
-#!/usr/bin/env sh
+#!/usr/bin/env bash
 set -eu
 
 APP_DIR="/workspace/applications/annabel-cms"
@@ -49,4 +49,16 @@ if [ ! -s /run/annabel-cms-tls/key.pem ] || [ ! -s /run/annabel-cms-tls/cert.pem
         -keyout /run/annabel-cms-tls/key.pem -out /run/annabel-cms-tls/cert.pem
 fi
 
-exec php vendor/bin/annabel serve 127.0.0.1:8001
+# The PHP development server logs the original request URL to stderr.
+exec php vendor/bin/annabel serve 127.0.0.1:8001 2> >(awk '
+    {
+        line = $0
+        while (match(line, /\/admin\/(forgot-password|reset-password|invitation|verify-email)\/*\?[^[:space:]"]*/)) {
+            link = substr(line, RSTART, RLENGTH)
+            printf "%s%s?[redacted]", substr(line, 1, RSTART - 1), substr(link, 1, index(link, "?") - 1)
+            line = substr(line, RSTART + RLENGTH)
+        }
+        print line
+        fflush()
+    }
+' >&2)

@@ -88,17 +88,15 @@ services:
 
   phpmyadmin:
     image: phpmyadmin:5
+    profiles: [db-admin]
     depends_on:
       db:
         condition: service_healthy
     environment:
       PMA_HOST: db
       PMA_PORT: 3306
-      PMA_USER: root
-      PMA_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
     ports:
-      - "${PHPMYADMIN_PORT:-8080}:80"
+      - "127.0.0.1:${PHPMYADMIN_PORT:-8080}:80"
 
   cms:
     build:

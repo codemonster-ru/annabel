@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.0] - 2026-12-12
+
+- Upgrade the Framework, Database and Queue release lines and preserve the qualified View 2.3.1 production graph.
+- Apply the documented CMS v1.1.0 adoption sequence, including migration of the SQL security-maintenance queue.
+- Preserve approved public errors and correlated diagnostic references when a private log sink fails. Qualify deployment logging separately.
+- Include verified Admin, Setup, Modules and Themes response-order, browser storage and rendering corrections.
+
 ## [1.1.0] - 2026-07-05
 
 ### Added

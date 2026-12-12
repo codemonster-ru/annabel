@@ -187,28 +187,29 @@ Branch and `dev-main` publication require separate authority.
 
 ### Current operating state
 
-After the 2026-12-12 release cycle, both publication switches are unset.
-Both the request dispatcher and the autonomous Publisher require
-`ANNABEL_AUTONOMOUS_PUBLISH_ENABLED=true`. The `annabel-publisher` Environment
-still requires approval from the configured owner reviewer for each publishing
-run and administrator bypass is disabled. The authorized `gh` session performed
-those approvals during this cycle within the owner's administrative trust boundary.
+The ten releases on 2026-12-12 used a temporary enablement window and
+per-run Environment approvals through the owner's authorized `gh` session.
+Both switches were unset at the end of that cycle.
 
-A future release cycle needs an authorized administrator to enable the
-autonomous switch and an approval for each publishing run while the reviewer
-rule remains. One enablement covers a cycle with multiple package releases.
-The existing one-time setup below defines the conditions for operation without
-per-run approval. That operating state remains pending. Keep the legacy switch
-unset for autonomous stable releases.
+The owner subsequently authorized permanent operation. The repository variable
+`ANNABEL_AUTONOMOUS_PUBLISH_ENABLED` is set to `true` and the legacy
+`ANNABEL_PUBLISH_ENABLED` switch remains unset. The `annabel-publisher`
+Environment has no required reviewer. It admits only `release-control`,
+keeps administrator bypass disabled, and holds the existing credentials for
+the GitHub App scoped to the approved mirrors. Routine stable releases use
+this configuration without a new enablement window or per-run approval.
 
 Use an explicit `.github/release/request.json` change with `source` set to the
 full qualified `main` SHA and `tag` set to `PACKAGE_ID/vMAJOR.MINOR.PATCH`.
 The request workflow dispatches Publisher in `autonomous` mode to
 `release-control` with the repository `GITHUB_TOKEN` and `actions: write`. An
 explicit `workflow_dispatch` accepts `mode=autonomous`, `source` and `tag`.
-Ordinary product merges continue to run the read-only Split Packages workflow.
-Independent Engineering acceptance remains part of the source PR. GitHub CI
-records check execution for the source SHA.
+Ordinary product merges without a change to that request file continue to run
+the read-only Split Packages workflow. Independent Engineering acceptance
+remains part of the source PR. GitHub CI records check execution for the source
+SHA. Direct `workflow_dispatch` was exercised during the accepted release
+cycle. Verify the hosted handoff from the request file and release execution
+without reviewer approval on the next real stable release.
 
 Publisher checks the live protected controller and exact source CI before
 planning. A separate job without publishing credentials runs `composer quality`
@@ -280,10 +281,14 @@ authorization and workflows continue under the same model.
    qualification job must contain no tag or Release commands. Both publication
    switches stay unset. Reuse earlier hosted tag and Release evidence where
    controls are unchanged.
-   Remove the Environment reviewer only after these hosted checks pass and
-   the owner authorizes that change. Set `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED`
-   to `true` only after separate authorization. Keep the legacy switch unset.
-   After activation, follow the approved Annabel release plan.
+   After the hosted checks pass and the owner authorizes permanent operation,
+   verify that both switches are effectively off, including inherited
+   organization variables, and that no Publisher runs are active or queued.
+   Remove only the required reviewer and verify that the Environment still
+   admits only `release-control` with administrator bypass disabled. Set
+   `ANNABEL_AUTONOMOUS_PUBLISH_ENABLED` to `true` at repository scope. Keep the
+   legacy switch unset. After activation, follow the approved release plan
+   without changing these settings between routine releases.
 
 ### Stop and verify
 

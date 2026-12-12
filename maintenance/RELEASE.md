@@ -180,11 +180,26 @@ repository's normal workflow.
 
 ## Autonomous stable Publisher
 
-This path remains inactive until the hosted controls and App permissions
-are qualified and the owner separately authorizes activation. Existing
-Publisher settings and approval rules remain in force until that change.
-Autonomous publication covers stable releases only. Branch and `dev-main`
-publication require separate authority.
+The hosted controls and App permissions were qualified for the ten releases
+recorded below. The protected controller, GitHub App, Environment and tag
+rules remain configured and can be reused for future stable releases.
+Branch and `dev-main` publication require separate authority.
+
+### Current operating state
+
+After the 2026-12-12 release cycle, both publication switches are unset.
+Both the request dispatcher and the autonomous Publisher require
+`ANNABEL_AUTONOMOUS_PUBLISH_ENABLED=true`. The `annabel-publisher` Environment
+still requires approval from the configured owner reviewer for each publishing
+run and administrator bypass is disabled. The authorized `gh` session performed
+those approvals during this cycle within the owner's administrative trust boundary.
+
+A future release cycle needs an authorized administrator to enable the
+autonomous switch and an approval for each publishing run while the reviewer
+rule remains. One enablement covers a cycle with multiple package releases.
+The existing one-time setup below defines the conditions for operation without
+per-run approval. That operating state remains pending. Keep the legacy switch
+unset for autonomous stable releases.
 
 Use an explicit `.github/release/request.json` change with `source` set to the
 full qualified `main` SHA and `tag` set to `PACKAGE_ID/vMAJOR.MINOR.PATCH`.
@@ -283,5 +298,42 @@ The App key can issue tokens for the entire selected installation. The workflow
 requests one mirror per run, subject to the mirror’s repository protections.
 Tag protection permits initial creation by authorized writers. Release creation
 and writes across repositories are separate operations and can leave partial
-state. SEC-04 stays `PARTIAL` with legacy credential attribution unverified.
-SEC-06 stays `PARTIAL` under its existing private log qualification.
+state.
+
+## Engineering Compliance Remediation release record
+
+On 2026-12-12 the owner accepted all ten official releases and closed the
+initiative in the qualified scope. Twenty of 22 findings were addressed in that
+scope. The audit baseline remains 406 requirements, with 12 approved and 394
+draft catalog records.
+
+| Official release | Channel |
+| --- | --- |
+| [API Resource 1.0.1](https://github.com/codemonster-ru/api-resource/releases/tag/v1.0.1) | Packagist |
+| [Database 2.4.0](https://github.com/codemonster-ru/database/releases/tag/v2.4.0) | Packagist |
+| [HTTP Client 2.0.0](https://github.com/codemonster-ru/http-client/releases/tag/v2.0.0) | Packagist |
+| [Logging 2.0.0](https://github.com/codemonster-ru/logging/releases/tag/v2.0.0) | Packagist |
+| [Queue 2.0.0](https://github.com/codemonster-ru/queue/releases/tag/v2.0.0) | Packagist |
+| [Framework 2.0.0](https://github.com/codemonster-ru/annabel-framework/releases/tag/v2.0.0) | Packagist |
+| [Skeleton 2.0.0](https://github.com/codemonster-ru/annabel-skeleton/releases/tag/v2.0.0) | Packagist |
+| [Annabel CMS 2.0.0](https://github.com/codemonster-ru/annabel-cms/releases/tag/v2.0.0) | GitHub Releases |
+| [SSR Bridge 3.0.0](https://github.com/codemonster-ru/ssr-bridge/releases/tag/v3.0.0) | Packagist |
+| [View SSR 3.0.0](https://github.com/codemonster-ru/view-ssr/releases/tag/v3.0.0) | Packagist |
+
+Independent acceptance used the official CMS ZIP and its production Composer
+lock. Clean installation and upgrade from CMS 1.1.0 passed on isolated MySQL
+8.4.13, including data preservation, the Queue 2.0.0 migration, a no-op migration
+rerun, backup restoration and a real worker. View SSR was qualified separately
+with SSR Bridge 3.0.0 and the unchanged published View 2.3.1. Target production
+deployment and production-specific qualification remain deferred.
+
+- **SEC-04 · PARTIAL.** The old Annabel Actions publication path was closed
+  and read-only Split CI was verified. Official stable releases exercised
+  protected source and mirror tags and per-run mirror credentials. The link
+  between the removed Actions secret and the revoked PAT remains unverified.
+  The shared administrative trust boundary and the operating limits above
+  remain in effect.
+- **SEC-06 · PARTIAL.** The qualified JSON 5xx responses and correlated server
+  diagnostics shipped with Framework 2.0.0 and CMS 2.0.0. The private production
+  log profile still requires qualification of the sink, access controls,
+  retention, transport, redaction and failure handling before production use.

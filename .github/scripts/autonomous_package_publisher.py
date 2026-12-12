@@ -314,10 +314,8 @@ def verify_prior_release(request, publication, target, token, package_path):
 
 
 def read_repository(token, repository, route, *, missing_ok=False):
-    path = f"/repos/{repository}/{route}"
-    if repository == publisher.REPOSITORY:
-        return publisher.github_read(token, path, missing_ok=missing_ok)
-    return publisher.github_read_public(path, missing_ok=missing_ok)
+    # Use the workflow token for public mirror reads to avoid the shared anonymous rate limit.
+    return publisher.github_read(token, f"/repos/{repository}/{route}", missing_ok=missing_ok)
 
 
 def release_path(tag):

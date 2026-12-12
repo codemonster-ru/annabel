@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "81b9d25d0f39f84a8868f2c1e841a67c",
+    "content-hash": "a0b507f50340323eb8e9e63f08940400",
     "packages": [
         {
             "name": "accredifysg/php-json-canonicalize",
@@ -62,34 +62,34 @@
         },
         {
             "name": "codemonster-ru/annabel",
-            "version": "v1.17.1",
+            "version": "v2.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/codemonster-ru/annabel-framework.git",
-                "reference": "51125e1d0d4058b92fe880c847fb356f67871ddc"
+                "reference": "be0b6278af66631c9769cc43675eda9352b5b380"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/codemonster-ru/annabel-framework/zipball/51125e1d0d4058b92fe880c847fb356f67871ddc",
-                "reference": "51125e1d0d4058b92fe880c847fb356f67871ddc",
+                "url": "https://api.github.com/repos/codemonster-ru/annabel-framework/zipball/be0b6278af66631c9769cc43675eda9352b5b380",
+                "reference": "be0b6278af66631c9769cc43675eda9352b5b380",
                 "shasum": ""
             },
             "require": {
-                "codemonster-ru/api-resource": "^1.0",
+                "codemonster-ru/api-resource": "^1.0.1",
                 "codemonster-ru/auth": "^1.0",
                 "codemonster-ru/cache": "^1.1",
                 "codemonster-ru/config": "^2.1",
-                "codemonster-ru/database": "^2.2",
+                "codemonster-ru/database": "^2.4.0",
                 "codemonster-ru/datetime": "^1.0",
                 "codemonster-ru/env": "^2.0",
                 "codemonster-ru/errors": "^1.2",
                 "codemonster-ru/events": "^1.0",
                 "codemonster-ru/filesystem": "^1.0",
                 "codemonster-ru/http": "^2.1",
-                "codemonster-ru/http-client": "^1.0",
-                "codemonster-ru/logging": "^1.1",
+                "codemonster-ru/http-client": "^2.0",
+                "codemonster-ru/logging": "^2.0",
                 "codemonster-ru/mail": "^1.0",
-                "codemonster-ru/queue": "^1.1",
+                "codemonster-ru/queue": "^2.0",
                 "codemonster-ru/razor": "^2.0",
                 "codemonster-ru/router": "^2.6",
                 "codemonster-ru/scheduler": "^1.1",
@@ -122,7 +122,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "1.17.x-dev"
+                    "dev-main": "2.0.x-dev"
                 }
             },
             "autoload": {
@@ -157,20 +157,20 @@
                 "issues": "https://github.com/codemonster-ru/annabel/issues",
                 "source": "https://github.com/codemonster-ru/annabel"
             },
-            "time": "2026-11-27T16:26:05+00:00"
+            "time": "2026-12-11T18:51:00+00:00"
         },
         {
             "name": "codemonster-ru/api-resource",
-            "version": "v1.0.0",
+            "version": "v1.0.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/codemonster-ru/api-resource.git",
-                "reference": "70ad9cbda199fb33d5ffd636cd199f077256b0ac"
+                "reference": "bb4be10d3884cf5d410d02ce66a614608329e4b0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/codemonster-ru/api-resource/zipball/70ad9cbda199fb33d5ffd636cd199f077256b0ac",
-                "reference": "70ad9cbda199fb33d5ffd636cd199f077256b0ac",
+                "url": "https://api.github.com/repos/codemonster-ru/api-resource/zipball/bb4be10d3884cf5d410d02ce66a614608329e4b0",
+                "reference": "bb4be10d3884cf5d410d02ce66a614608329e4b0",
                 "shasum": ""
             },
             "require": {
@@ -217,7 +217,7 @@
                 "issues": "https://github.com/codemonster-ru/api-resource/issues",
                 "source": "https://github.com/codemonster-ru/api-resource"
             },
-            "time": "2026-06-10T14:37:49+00:00"
+            "time": "2026-12-11T10:21:45+00:00"
         },
         {
             "name": "codemonster-ru/auth",
@@ -405,16 +405,16 @@
         },
         {
             "name": "codemonster-ru/database",
-            "version": "v2.3.0",
+            "version": "v2.4.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/codemonster-ru/database.git",
-                "reference": "a654fe67a49e3989bc3c2f70cc22892978fe7c05"
+                "reference": "c5e2f9971fa277b755624da39afb236ec2a8d1ad"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/codemonster-ru/database/zipball/a654fe67a49e3989bc3c2f70cc22892978fe7c05",
-                "reference": "a654fe67a49e3989bc3c2f70cc22892978fe7c05",
+                "url": "https://api.github.com/repos/codemonster-ru/database/zipball/c5e2f9971fa277b755624da39afb236ec2a8d1ad",
+                "reference": "c5e2f9971fa277b755624da39afb236ec2a8d1ad",
                 "shasum": ""
             },
             "require": {
@@ -428,12 +428,13 @@
                 "phpunit/phpunit": "^9.6 || ^10.5 || ^11.0 || ^12.0"
             },
             "bin": [
-                "bin/database"
+                "bin/database",
+                "bin/database-sqlite-upgrade"
             ],
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "2.3.x-dev"
+                    "dev-main": "2.4.x-dev"
                 }
             },
             "autoload": {
@@ -476,7 +477,7 @@
                 "issues": "https://github.com/codemonster-ru/database/issues",
                 "source": "https://github.com/codemonster-ru/database"
             },
-            "time": "2026-12-02T14:54:15+00:00"
+            "time": "2026-12-11T10:21:45+00:00"
         },
         {
             "name": "codemonster-ru/datetime",
@@ -912,16 +913,16 @@
         },
         {
             "name": "codemonster-ru/http-client",
-            "version": "v1.0.0",
+            "version": "v2.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/codemonster-ru/http-client.git",
-                "reference": "06f745cf3461a6f7c08636d06fe86d964008147b"
+                "reference": "a4fb5928bf2788556c2e2eb69a4361f66f9c1242"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/codemonster-ru/http-client/zipball/06f745cf3461a6f7c08636d06fe86d964008147b",
-                "reference": "06f745cf3461a6f7c08636d06fe86d964008147b",
+                "url": "https://api.github.com/repos/codemonster-ru/http-client/zipball/a4fb5928bf2788556c2e2eb69a4361f66f9c1242",
+                "reference": "a4fb5928bf2788556c2e2eb69a4361f66f9c1242",
                 "shasum": ""
             },
             "require": {
@@ -934,7 +935,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "1.0.x-dev"
+                    "dev-main": "2.0.x-dev"
                 }
             },
             "autoload": {
@@ -967,20 +968,20 @@
                 "issues": "https://github.com/codemonster-ru/http-client/issues",
                 "source": "https://github.com/codemonster-ru/http-client"
             },
-            "time": "2026-06-10T14:37:49+00:00"
+            "time": "2026-12-11T18:51:00+00:00"
         },
         {
             "name": "codemonster-ru/logging",
-            "version": "v1.1.0",
+            "version": "v2.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/codemonster-ru/logging.git",
-                "reference": "abda370a9d232b3b61e7538bcc006090225fb055"
+                "reference": "65e5386bca4313c9ae790d11b5d875dbddc69ca4"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/codemonster-ru/logging/zipball/abda370a9d232b3b61e7538bcc006090225fb055",
-                "reference": "abda370a9d232b3b61e7538bcc006090225fb055",
+                "url": "https://api.github.com/repos/codemonster-ru/logging/zipball/65e5386bca4313c9ae790d11b5d875dbddc69ca4",
+                "reference": "65e5386bca4313c9ae790d11b5d875dbddc69ca4",
                 "shasum": ""
             },
             "require": {
@@ -996,7 +997,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "1.1.x-dev"
+                    "dev-main": "2.0.x-dev"
                 }
             },
             "autoload": {
@@ -1030,7 +1031,7 @@
                 "issues": "https://github.com/codemonster-ru/logging/issues",
                 "source": "https://github.com/codemonster-ru/logging"
             },
-            "time": "2026-11-27T16:26:05+00:00"
+            "time": "2026-12-11T18:51:00+00:00"
         },
         {
             "name": "codemonster-ru/mail",
@@ -1096,20 +1097,20 @@
         },
         {
             "name": "codemonster-ru/queue",
-            "version": "v1.1.0",
+            "version": "v2.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/codemonster-ru/queue.git",
-                "reference": "6d08980d0063e0bf5d6d0e960045646804ee8dca"
+                "reference": "8cdc6e50bdb837102469fb9ed7f45ef46af09c4a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/codemonster-ru/queue/zipball/6d08980d0063e0bf5d6d0e960045646804ee8dca",
-                "reference": "6d08980d0063e0bf5d6d0e960045646804ee8dca",
+                "url": "https://api.github.com/repos/codemonster-ru/queue/zipball/8cdc6e50bdb837102469fb9ed7f45ef46af09c4a",
+                "reference": "8cdc6e50bdb837102469fb9ed7f45ef46af09c4a",
                 "shasum": ""
             },
             "require": {
-                "codemonster-ru/database": "^2.0",
+                "codemonster-ru/database": "^2.4.0",
                 "codemonster-ru/datetime": "^1.0",
                 "php": ">=8.2",
                 "psr/clock": "^1.0"
@@ -1121,7 +1122,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "1.1.x-dev"
+                    "dev-main": "2.0.x-dev"
                 }
             },
             "autoload": {
@@ -1154,7 +1155,7 @@
                 "issues": "https://github.com/codemonster-ru/queue/issues",
                 "source": "https://github.com/codemonster-ru/queue"
             },
-            "time": "2026-11-27T16:26:05+00:00"
+            "time": "2026-12-11T18:51:00+00:00"
         },
         {
             "name": "codemonster-ru/razor",

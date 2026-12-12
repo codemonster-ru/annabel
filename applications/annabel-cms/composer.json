@@ -12,8 +12,8 @@
     ],
     "require": {
         "php": ">=8.2",
-        "codemonster-ru/annabel": "^1.17.1",
-        "codemonster-ru/database": "^2.3.0",
+        "codemonster-ru/annabel": "^2.0",
+        "codemonster-ru/database": "^2.4.0",
         "codemonster-ru/datetime": "^1.0",
         "codemonster-ru/env": "^2.4",
         "codemonster-ru/http": "^2.1",
@@ -23,7 +23,8 @@
         "codemonster-ru/ui-razor": "^2.0",
         "codemonster-ru/view": "^2.3",
         "psr/clock": "^1.0",
-        "accredifysg/php-json-canonicalize": "~1.1.1"
+        "accredifysg/php-json-canonicalize": "~1.1.1",
+        "codemonster-ru/queue": "^2.0"
     },
     "autoload": {
         "psr-4": {
@@ -55,7 +56,7 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-main": "1.1.x-dev"
+            "dev-main": "2.0.x-dev"
         }
     },
     "scripts": {

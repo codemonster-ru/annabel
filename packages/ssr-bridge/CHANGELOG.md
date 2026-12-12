@@ -2,7 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [3.0.0] - 2026-12-12
+
+- Breaking: HTTP mode requires an explicit trusted HTTP or HTTPS renderer endpoint and does not follow redirects.
+- Local rendering enforces configurable time, input and output limits and reports bounded failures without partial HTML.
+- Use the packaged launcher and a qualified SSR Service runtime.
 
 ## [2.0.0] - 2025-09-28
 

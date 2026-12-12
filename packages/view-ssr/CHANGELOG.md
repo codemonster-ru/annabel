@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [3.0.0] - 2026-12-12
+
+- Use SSR Bridge 3.0. Review its transport and bounded failure behavior before upgrading.
+- Render through an accessible callable and retain View 2.x compatibility. The release rehearsal uses published View 2.3.1.
+
 ## [2.0.0] - 2025-09-28
 
 ### Changed

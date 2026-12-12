@@ -159,7 +159,28 @@
                 "id": 29285114,
                 "updated_at": "2026-12-11T13:59:13.233Z"
             },
-            "major_releases": {}
+            "major_releases": {
+                "2.0.0": "40aa2b25f09c175339d03bd5ed257d66997d9a12"
+            },
+            "historical_transitions": {
+                "2.0.0": {
+                    "previous": "1.1.0",
+                    "mirror": {
+                        "ref": "refs/tags/v1.1.0",
+                        "object": "08f51b0687cc7dc9f5d943d5cc77380aeb3557c2",
+                        "commit": "08f51b0687cc7dc9f5d943d5cc77380aeb3557c2",
+                        "tree": "a20a68bdf8448193d01f3814050fbd49e797de60"
+                    },
+                    "canonical": {
+                        "ref": "refs/tags/cms/v1.1.0",
+                        "object": "d7f0a5136984b98ccf17eba7003125ef0bc5cb13",
+                        "commit": "d7f0a5136984b98ccf17eba7003125ef0bc5cb13",
+                        "equivalent": "90b342b074ee38e4b2274fceccb5474b0e28648e"
+                    },
+                    "source": "40aa2b25f09c175339d03bd5ed257d66997d9a12",
+                    "split": "7f8f5d13f01c0690b285dea087e5792066622449"
+                }
+            }
         },
         "ssr-bridge": {
             "repository": "codemonster-ru/ssr-bridge",

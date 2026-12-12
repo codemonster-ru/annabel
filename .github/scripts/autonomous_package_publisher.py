@@ -379,7 +379,7 @@ def require_release_absence(token, repository, tag):
     raise FAIL(f"authenticated GitHub Release listing exceeded the verification limit for {repository}")
 
 
-def apply(plan, protections, digest, env):
+def verify_before_publish(plan, protections, digest, env):
     canonical_token, mirror_token = env.get("GH_TOKEN"), env.get("ANNABEL_MIRROR_TOKEN")
     require(canonical_token and mirror_token, "autonomous Publisher environment credentials are required")
     require(digest == env.get("PUBLISH_PLAN_SHA"), "publication evidence changed after the read-only plan")
@@ -391,10 +391,16 @@ def apply(plan, protections, digest, env):
     require(scope.get("total_count") == 1 and len(repositories) == 1
             and repositories[0].get("full_name") == release.repository,
             "App installation token must grant access to exactly the planned mirror")
-    canonical, mirror = plan.updates
     require_release_absence(canonical_token, publisher.REPOSITORY, release.canonical_tag)
     require_release_absence(mirror_token, release.repository, release.mirror_tag)
     verify_tag_protection(canonical_token, protections)
+    return canonical_token, mirror_token
+
+
+def apply(plan, protections, digest, env):
+    canonical_token, mirror_token = verify_before_publish(plan, protections, digest, env)
+    release = plan.release
+    canonical, mirror = plan.updates
     split.publish([canonical], canonical_token)
     verify_tag_protection(canonical_token, protections)
     publisher.verify_canonical_tag(release)
@@ -411,7 +417,12 @@ def apply(plan, protections, digest, env):
 
 
 def main(args, env):
-    require(args in (["plan"], ["publish"]), "usage: autonomous_package_publisher.py {plan|publish}")
+    require(args in (["plan"], ["verify"], ["publish"]),
+            "usage: autonomous_package_publisher.py {plan|verify|publish}")
+    diagnose_only = env.get("PUBLISH_DIAGNOSE_ONLY")
+    expected = {"verify": "true", "publish": "false"}.get(args[0])
+    require(diagnose_only in ("true", "false") and (expected is None or diagnose_only == expected),
+            "Publisher command does not match the dispatch diagnostic mode")
     request = verified_request(env)
     policy = read_json((CONFIG / "policy.json").read_bytes())
     plan, protections, digest = build_plan(request, env.get("GH_TOKEN", ""), policy)
@@ -419,6 +430,9 @@ def main(args, env):
         print(json.dumps({"sha256": digest, "mirror": plan.release.repository.split("/", 1)[1],
                           "source": request.source, "package_path": plan.release.package_path,
                           "version": plan.release.mirror_tag[1:]}))
+    elif args == ["verify"]:
+        verify_before_publish(plan, protections, digest, env)
+        print("Autonomous Publisher pre-write verification passed without creating tags or Releases.")
     else:
         apply(plan, protections, digest, env)
 

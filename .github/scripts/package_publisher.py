@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import re
 import sys
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 
 import split_packages as split
 
@@ -106,6 +106,56 @@ def approved_request(env):
     return Request(run, "1", workflow, source, mode, packages, tag)
 
 
+GITHUB_DIAGNOSTIC_ROUTE = re.compile(
+    r"/(?:installation/repositories|repos/codemonster-ru/[a-z0-9][a-z0-9-]*/(?:"
+    r"branches/[a-z0-9-]+|rulesets/[0-9]+|releases(?:/tags/(?:[a-z0-9-]+%2[Ff])?v[0-9]+\.[0-9]+\.[0-9]+)?|"
+    r"actions/(?:workflows/[a-z0-9.-]+/runs|runs/[0-9]+/attempts/[0-9]+/jobs)))"
+)
+
+
+def github_failure_details(method, path, token, response):
+    route, _, query = path.partition("?")
+    if len(route) > 240 or not GITHUB_DIAGNOSTIC_ROUTE.fullmatch(route) or (token and token in unquote(route)):
+        route = "<unreported route>"
+    auth = "authenticated" if token else "anonymous"
+    details = [f"{method} {route}", f"auth={auth}"]
+
+    if route.endswith("/releases"):
+        page = re.fullmatch(r"per_page=100&page=([1-9]|10)", query)
+        if page and (not token or token not in page[1]):
+            details.append(f"page={page[1]}")
+
+    number = r"[0-9]{1,12}"
+    for header, pattern in (
+        ("X-GitHub-Request-Id", r"[0-9a-fA-F]{1,16}(?::[0-9a-fA-F]{1,16}){1,5}"),
+        ("X-RateLimit-Limit", number),
+        ("X-RateLimit-Remaining", number),
+        ("X-RateLimit-Reset", number),
+        ("X-RateLimit-Resource", r"core|search|graphql|integration_manifest|actions_runner_registration"),
+        ("Retry-After", number),
+    ):
+        value = response.getheader(header, "")
+        if re.fullmatch(pattern, value) and (not token or token not in value):
+            details.append(f"{header.lower()}={value}")
+
+    if response.status in (403, 429):
+        message = ""
+        try:
+            document = json.loads(response.read(4096))
+            if isinstance(document, dict) and isinstance(document.get("message"), str):
+                message = document["message"].casefold()
+        except (HTTPException, OSError, ValueError, RecursionError):
+            # Retain the status and validated headers if the error body is unavailable.
+            pass
+        if "secondary rate limit" in message:
+            details.append("reason=secondary-rate-limit")
+        elif response.getheader("X-RateLimit-Remaining") == "0" or message.startswith("api rate limit exceeded"):
+            details.append("reason=primary-rate-limit")
+        elif message.startswith("resource not accessible by "):
+            details.append("reason=resource-access-denied")
+    return "; ".join(details)
+
+
 def github_request(token, path, *, payload=None, missing_ok=False, public=False, paginated=False):
     if not token and (not public or payload is not None):
         raise split.SplitFailure("GitHub credentials are required for publication")
@@ -122,13 +172,15 @@ def github_request(token, path, *, payload=None, missing_ok=False, public=False,
         if creating:
             body = json.dumps(payload).encode()
             headers["Content-Type"] = "application/json"
-        connection.request("POST" if creating else "GET", path, body=body, headers=headers)
+        method = "POST" if creating else "GET"
+        connection.request(method, path, body=body, headers=headers)
         result = connection.getresponse()
         if result.status == 404 and missing_ok and not creating:
             return None
         if result.status != (201 if creating else 200):
             action = "confirm GitHub Release creation" if creating else "verify publication evidence"
-            raise split.SplitFailure(f"GitHub could not {action}: HTTP {result.status}")
+            details = github_failure_details(method, path, token, result)
+            raise split.SplitFailure(f"GitHub could not {action}: HTTP {result.status} ({details})")
         document = json.load(result)
         expected_type = list if paginated else dict
         if not isinstance(document, expected_type):

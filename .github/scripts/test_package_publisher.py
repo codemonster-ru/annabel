@@ -351,5 +351,61 @@ class ReleaseRequestTest(unittest.TestCase):
         connection.close.assert_called_once()
 
 
+    @patch.object(publisher, "HTTPSConnection")
+    def test_failure_reports_public_api_route_and_rate_limit_without_raw_response(self, https):
+        response = https.return_value.getresponse.return_value
+        response.status = 403
+        response.read.return_value = b'{"message":"API rate limit exceeded for fixture-private-body"}'
+        response.getheader.side_effect = {
+            "X-GitHub-Request-Id": "A123:5E:48C:123ABC",
+            "X-RateLimit-Limit": "60",
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": "1700000000",
+            "X-RateLimit-Resource": "core",
+            "Retry-After": "20\nfixture-private-header",
+        }.get
+        with self.assertRaises(split.SplitFailure) as failure:
+            publisher.github_read_public("/repos/codemonster-ru/fixture/rulesets/89?key=fixture-private-query")
+        diagnostic = str(failure.exception)
+        for expected in ("HTTP 403", "GET /repos/codemonster-ru/fixture/rulesets/89", "auth=anonymous",
+                         "x-github-request-id=A123:5E:48C:123ABC", "x-ratelimit-limit=60", "x-ratelimit-remaining=0",
+                         "x-ratelimit-reset=1700000000", "x-ratelimit-resource=core", "reason=primary-rate-limit"):
+            self.assertIn(expected, diagnostic)
+        self.assertNotIn("fixture-private", diagnostic)
+        self.assertNotIn("retry-after", diagnostic)
+        response.read.assert_called_once_with(4096)
+
+    @patch.object(publisher, "HTTPSConnection")
+    def test_failure_reports_authenticated_route_and_classifies_denied_resource(self, https):
+        response = https.return_value.getresponse.return_value
+        response.status = 403
+        response.read.return_value = b'{"message":"Resource not accessible by integration"}'
+        response.getheader.side_effect = {}.get
+        path = "/repos/codemonster-ru/annabel/releases/tags/framework%2Fv2.0.0"
+        with self.assertRaises(split.SplitFailure) as failure:
+            publisher.github_read("fixture-token", path)
+        diagnostic = str(failure.exception)
+        self.assertIn(f"GET {path}", diagnostic)
+        self.assertIn("auth=authenticated", diagnostic)
+        self.assertIn("reason=resource-access-denied", diagnostic)
+        self.assertNotIn("fixture-token", diagnostic)
+        with self.assertRaisesRegex(split.SplitFailure, r"GET /repos/codemonster-ru/fixture/releases; .*page=2"):
+            publisher.github_release_page("fixture-token", "codemonster-ru/fixture", 2)
+
+    @patch.object(publisher, "HTTPSConnection")
+    def test_failure_omits_credentials_even_from_an_otherwise_valid_route(self, https):
+        response = https.return_value.getresponse.return_value
+        response.status = 429
+        response.read.return_value = b'{"message":"You have exceeded a secondary rate limit."}'
+        response.getheader.side_effect = {"Retry-After": "20"}.get
+        with self.assertRaises(split.SplitFailure) as failure:
+            publisher.github_read("fixture-token", "/repos/codemonster-ru/fixture-token/rulesets/89")
+        diagnostic = str(failure.exception)
+        self.assertIn("GET <unreported route>", diagnostic)
+        self.assertIn("retry-after=20", diagnostic)
+        self.assertIn("reason=secondary-rate-limit", diagnostic)
+        self.assertNotIn("fixture-token", diagnostic)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

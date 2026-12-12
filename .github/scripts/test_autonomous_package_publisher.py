@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import autonomous_package_publisher as autonomous
 import package_publisher as publisher
@@ -76,7 +76,7 @@ class AutonomousPublisherTest(unittest.TestCase):
         self.canonical_rule_scope = "refs/tags/fixture/v*"
         self.mock(publisher, "CANONICAL_URL", self.canonical)
         self.mock(publisher, "github_read", self.read_api)
-        self.mock(publisher, "github_read_public", self.read_api_public)
+        self.mock(publisher, "github_read_public", self.reject_anonymous_api)
         self.mock(publisher, "github_release_page", self.release_page)
         self.mock(split, "load_mirrors", lambda: [self.inventory])
         self.mock(split, "mirror_url", lambda repository: self.mirror if repository == self.repository else
@@ -114,9 +114,12 @@ class AutonomousPublisherTest(unittest.TestCase):
                                            "event": "push", "repository": {"full_name": publisher.REPOSITORY},
                                            "head_repository": {"full_name": publisher.REPOSITORY},
                                            "path": f".github/workflows/{name}"}]}
-        return self.read_api_public(path, missing_ok=missing_ok)
+        return self.read_repository_evidence(path, missing_ok=missing_ok)
 
-    def read_api_public(self, path, *, missing_ok=False):
+    def reject_anonymous_api(self, path, **kwargs):
+        self.fail(f"Unexpected anonymous GitHub read: {path}")
+
+    def read_repository_evidence(self, path, *, missing_ok=False):
         if "/releases/tags/" in path and missing_ok:
             return None
         self.assertIn("/rulesets/", path)
@@ -151,12 +154,53 @@ class AutonomousPublisherTest(unittest.TestCase):
         self.assertEqual(self.git("ls-remote", self.canonical, f"refs/tags/{tag}"), "")
         self.assertEqual(self.git("ls-remote", self.mirror, f"refs/tags/{tag.split('/')[1]}"), "")
 
+    def test_reads_framework_ruleset_and_release_with_the_workflow_token(self):
+        token = self.env["GH_TOKEN"]
+        mirror = "codemonster-ru/annabel-framework"
+        ruleset = {"id": 29285108}
+        with patch.object(publisher, "github_read", side_effect=[ruleset, None]) as read:
+            self.assertEqual(autonomous.read_repository(token, mirror, "rulesets/29285108"), ruleset)
+            self.assertIsNone(autonomous.read_repository(token, mirror, "releases/tags/v2.0.0", missing_ok=True))
+        self.assertEqual(read.call_args_list, [
+            call(token, f"/repos/{mirror}/rulesets/29285108", missing_ok=False),
+            call(token, f"/repos/{mirror}/releases/tags/v2.0.0", missing_ok=True),
+        ])
+
+    def test_rejects_mirror_ruleset_denial_before_publication(self):
+        _, _, digest = self.plan()
+        env = {**self.env, "PUBLISH_PLAN_SHA": digest, "PUBLISH_DIAGNOSE_ONLY": "false"}
+        (self.root / "policy.json").write_text(json.dumps(self.policy))
+        mirror_ruleset = f"/repos/{self.repository}/rulesets/89"
+
+        def read_with_mirror_denial(token, path, *, missing_ok=False):
+            if path == mirror_ruleset:
+                self.assertEqual(token, self.env["GH_TOKEN"])
+                raise split.SplitFailure("GitHub evidence check denied with HTTP 403")
+            return self.read_api(token, path, missing_ok=missing_ok)
+
+        with (
+            patch.object(autonomous, "CONFIG", self.root),
+            patch.object(publisher, "github_read", side_effect=read_with_mirror_denial),
+            patch.object(split, "publish") as publish,
+            patch.object(publisher, "ensure_release") as create_release,
+        ):
+            with self.assertRaisesRegex(split.SplitFailure, "HTTP 403"):
+                autonomous.main(["publish"], env)
+        publish.assert_not_called()
+        create_release.assert_not_called()
+        self.assert_no_stable_writes()
+
     def test_creates_only_two_tags_after_verified_plan(self):
         plan, controls, digest = self.plan()
         env = {**self.env, "PUBLISH_PLAN_SHA": digest}
-        with patch.object(publisher, "ensure_release") as release:
+        with (
+            patch.object(publisher, "ensure_release") as release,
+            patch.object(split, "publish", wraps=split.publish) as publish,
+        ):
             autonomous.apply(plan, controls, digest, env)
-        self.assertEqual(len(release.call_args_list), 2)
+        tokens = [self.env["GH_TOKEN"], self.env["ANNABEL_MIRROR_TOKEN"]]
+        self.assertEqual([item.args[1] for item in publish.call_args_list], tokens)
+        self.assertEqual([item.args[2] for item in release.call_args_list], tokens)
         self.assertTrue(all(not call.kwargs["allow_existing"] for call in release.call_args_list))
         self.assertIn(f"{self.source}\trefs/tags/fixture/v1.0.1", self.git("ls-remote", self.canonical))
         self.assertEqual(self.git("ls-remote", self.mirror, "refs/tags/v1.0.1"),

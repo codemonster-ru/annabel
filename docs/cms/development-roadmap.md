@@ -6,6 +6,15 @@ each stage. Its proposed gates and open choices are for owner review. A stage
 closes when its applicable decisions are recorded and its criteria are met.
 The complete list of future standards is in the [standards registry](standards-registry.md).
 
+## Engineering Compliance Remediation
+
+**CLOSED in the qualified scope.** On 2026-12-12 the owner accepted ten
+official package releases, including Annabel CMS 2.0.0. The accepted CMS
+scope covers clean installation and upgrade from 1.1.0 on isolated MySQL
+8.4.13. SEC-04 and SEC-06 remain **PARTIAL**. Feature Freeze and the Stage 10
+and Stage 11 decisions remain in force.
+[Release record and remaining limits](../../maintenance/RELEASE.md#engineering-compliance-remediation-release-record)
+
 ## 1. Architecture Baseline
 
 **CLOSED.** The owner approved the [architecture baseline](architecture-baseline.md)

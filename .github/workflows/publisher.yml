@@ -198,11 +198,41 @@ jobs:
                     composer update --working-dir="$scratch" --dry-run --no-dev \
                     --no-install --no-plugins --no-scripts --no-interaction
             - name: Prepare the release quality toolchain
+              env:
+                  SOURCE: ${{ needs.autonomous-plan.outputs.source }}
+                  PACKAGE_PATH: ${{ needs.autonomous-plan.outputs.package_path }}
+                  VERSION: ${{ needs.autonomous-plan.outputs.version }}
               run: |
                   composer install --prefer-dist --no-progress --no-interaction
                   for package in packages/*; do
                     if [[ ! -f "$package/composer.json" ]]; then continue; fi
-                    composer install --working-dir="$package" --prefer-dist --no-progress --no-interaction
+                    if [[ "$PACKAGE_PATH" == packages/ssr-bridge && "$VERSION" == 3.0.0
+                      && "$package" == packages/view-ssr ]]; then
+                      (
+                        # View SSR needs a stable Bridge version while its qualified source is still unpublished.
+                        manifest="$package/composer.json"
+                        test "$(git rev-parse HEAD)" = "$SOURCE"
+                        git diff --exit-code "$SOURCE" -- "$PACKAGE_PATH" "$manifest"
+                        scratch="$(mktemp -d "$RUNNER_TEMP/ssr-bootstrap.XXXXXX")"
+                        cp -- "$manifest" "$scratch/composer.json"
+                        trap 'cp -- "$scratch/composer.json" "$manifest"' EXIT
+                        jq --arg version "$VERSION" '
+                          .repositories = [{
+                              type: "path", url: "../ssr-bridge",
+                              options: {symlink: true, versions: {"codemonster-ru/ssr-bridge": $version}}
+                            }] + .repositories
+                        ' "$scratch/composer.json" > "$manifest"
+                        composer install --working-dir="$package" --prefer-dist --no-progress --no-interaction
+                        test "$(realpath "$package/vendor/codemonster-ru/ssr-bridge")" = "$(realpath "$PACKAGE_PATH")"
+                        jq -e --arg version "$VERSION" '
+                          any(.packages[]; .name == "codemonster-ru/ssr-bridge"
+                            and .version == $version and .dist.type == "path" and .dist.url == "../ssr-bridge")
+                        ' "$package/composer.lock" > /dev/null
+                      )
+                      git diff --exit-code "$SOURCE" -- "$PACKAGE_PATH" "$package/composer.json"
+                    else
+                      composer install --working-dir="$package" --prefer-dist --no-progress --no-interaction
+                    fi
                   done
             - name: Run the release quality gate
               env:

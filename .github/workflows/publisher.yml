@@ -20,6 +20,11 @@ on:
                 description: Canonical package tag for stable publication
                 type: string
                 required: false
+            diagnose_only:
+                description: Verify autonomous Publisher access without publishing
+                type: boolean
+                required: false
+                default: false
 
 permissions:
     contents: read
@@ -50,6 +55,7 @@ jobs:
                 && github.ref_protected
                 && github.actor_id == '33142935'
                 && inputs.mode != 'autonomous'
+                && !inputs.diagnose_only
                 && github.run_attempt == '1'
                 && vars.ANNABEL_PUBLISH_ENABLED == 'true' }}
         runs-on: ubuntu-latest
@@ -138,6 +144,7 @@ jobs:
             version: ${{ steps.plan.outputs.version }}
         env: &autonomous-switch
             ANNABEL_AUTONOMOUS_PUBLISH_ENABLED: ${{ vars.ANNABEL_AUTONOMOUS_PUBLISH_ENABLED }}
+            PUBLISH_DIAGNOSE_ONLY: ${{ inputs.diagnose_only == true && 'true' || 'false' }}
         steps:
             - *publisher-checkout
             - name: Prepare read-only stable publication plan
@@ -230,10 +237,15 @@ jobs:
                   owner: codemonster-ru
                   repositories: ${{ needs.autonomous-plan.outputs.mirror }}
                   permission-contents: write
-            - name: Revalidate the plan and create the stable release
+            - name: Revalidate the plan and publish if requested
               env:
                   GH_TOKEN: ${{ github.token }}
                   ANNABEL_MIRROR_TOKEN: ${{ steps.mirror-token.outputs.token }}
                   PUBLISH_MIRROR: ${{ needs.autonomous-plan.outputs.mirror }}
                   PUBLISH_PLAN_SHA: ${{ needs.autonomous-plan.outputs.sha256 }}
-              run: python3 .github/scripts/autonomous_package_publisher.py publish
+              run: |
+                  case "$PUBLISH_DIAGNOSE_ONLY" in
+                      true) python3 .github/scripts/autonomous_package_publisher.py verify ;;
+                      false) python3 .github/scripts/autonomous_package_publisher.py publish ;;
+                      *) exit 1 ;;
+                  esac

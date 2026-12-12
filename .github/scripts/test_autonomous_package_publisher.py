@@ -2,6 +2,7 @@
 """Exercise GitHub App publication controls against synthetic local mirrors."""
 
 from dataclasses import replace
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -163,6 +164,34 @@ class AutonomousPublisherTest(unittest.TestCase):
         self.assertEqual(self.git("ls-remote", self.mirror, "refs/heads/*"), "")
         with self.assertRaisesRegex(split.SplitFailure, "already exists"):
             self.plan()
+
+    def test_diagnostic_runs_all_prewrite_reads_without_writing_tags_or_releases(self):
+        _, _, digest = self.plan()
+        env = {**self.env, "PUBLISH_PLAN_SHA": digest, "PUBLISH_DIAGNOSE_ONLY": "true"}
+        (self.root / "policy.json").write_text(json.dumps(self.policy))
+        with (
+            patch.object(autonomous, "CONFIG", self.root),
+            patch.object(publisher, "github_release_page", wraps=self.release_page) as release_pages,
+            patch.object(autonomous, "verify_tag_protection", wraps=autonomous.verify_tag_protection) as protection,
+            patch.object(split, "publish") as publish,
+            patch.object(publisher, "ensure_release") as create_release,
+            patch("builtins.print") as print_result,
+        ):
+            autonomous.main(["verify"], env)
+        self.assertEqual([publisher.REPOSITORY, self.repository], [call.args[1] for call in release_pages.call_args_list])
+        self.assertEqual(2, protection.call_count)
+        publish.assert_not_called()
+        create_release.assert_not_called()
+        print_result.assert_called_once_with("Autonomous Publisher pre-write verification passed without creating tags or Releases.")
+        self.assert_no_stable_writes()
+
+    def test_rejects_commands_that_conflict_with_diagnostic_dispatch(self):
+        for command, selected in (("publish", "true"), ("verify", "false"), ("publish", ""), ("plan", "unexpected")):
+            with self.subTest(command=command, selection=selected), patch.object(autonomous, "build_plan") as plan:
+                with self.assertRaisesRegex(split.SplitFailure, "does not match the dispatch diagnostic mode"):
+                    autonomous.main([command], {**self.env, "PUBLISH_DIAGNOSE_ONLY": selected})
+                plan.assert_not_called()
+        self.assert_no_stable_writes()
 
     def test_stops_before_writing_on_rule_and_artifact_drift(self):
         self.rule_revision = "unverified revision"

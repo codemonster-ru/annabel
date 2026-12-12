@@ -190,7 +190,35 @@
                 "id": 29285118,
                 "updated_at": "2026-12-11T13:59:15.492Z"
             },
-            "major_releases": {}
+            "major_releases": {
+                "3.0.0": "244c99e1a95f7416a0858068bde0e3d44d281a8d"
+            },
+            "historical_transitions": {
+                "3.0.0": {
+                    "previous": "2.0.0",
+                    "mirror": {
+                        "ref": "refs/tags/v2.0.0",
+                        "object": "04c9ea728dc04841be577a96e7247d3b1b661afd",
+                        "commit": "d4efe419a4cac36815dc85bed80071de7d1653ee",
+                        "tree": "2db5e0acd9c85ecd9c649540433192cf7297282a"
+                    },
+                    "canonical": null,
+                    "registry": {
+                        "source": "bee434ab3c232e4b275f16661623ac192d0b9cca",
+                        "dist": "bee434ab3c232e4b275f16661623ac192d0b9cca",
+                        "dist_url": "https://api.github.com/repos/codemonster-ru/ssr-bridge/zipball/bee434ab3c232e4b275f16661623ac192d0b9cca"
+                    },
+                    "import_root": "a4433f4c4f29a6cb83c7e82d9844dbe031d1bcea",
+                    "source": "244c99e1a95f7416a0858068bde0e3d44d281a8d",
+                    "split": "9cf6d6ee9f486534065a5da8db24425583cd2c29"
+                }
+            },
+            "legacy_split_transition": {
+                "version": "3.0.0",
+                "source": "244c99e1a95f7416a0858068bde0e3d44d281a8d",
+                "previous_split": "d4efe419a4cac36815dc85bed80071de7d1653ee",
+                "split": "9cf6d6ee9f486534065a5da8db24425583cd2c29"
+            }
         },
         "view-ssr": {
             "repository": "codemonster-ru/view-ssr",
@@ -200,7 +228,35 @@
                 "id": 29285122,
                 "updated_at": "2026-12-11T13:59:17.896Z"
             },
-            "major_releases": {}
+            "major_releases": {
+                "3.0.0": "244c99e1a95f7416a0858068bde0e3d44d281a8d"
+            },
+            "historical_transitions": {
+                "3.0.0": {
+                    "previous": "2.0.0",
+                    "mirror": {
+                        "ref": "refs/tags/v2.0.0",
+                        "object": "05b396060379d02442b93d68e686c5f961e319ff",
+                        "commit": "d0d111dc7e803ebd81d6349e218017d0d53bd189",
+                        "tree": "59e74a68b8ce7288a7840e4a79e1f874652bfd89"
+                    },
+                    "canonical": null,
+                    "registry": {
+                        "source": "78746ea04915e455ec395db361f33ae08444a7fd",
+                        "dist": "78746ea04915e455ec395db361f33ae08444a7fd",
+                        "dist_url": "https://api.github.com/repos/codemonster-ru/view-ssr/zipball/78746ea04915e455ec395db361f33ae08444a7fd"
+                    },
+                    "import_root": "50fb6535bebb35984c5660da4403df8533b8b6ad",
+                    "source": "244c99e1a95f7416a0858068bde0e3d44d281a8d",
+                    "split": "78f8a38b516ebed690250f1bc105198de6b85fe9"
+                }
+            },
+            "legacy_split_transition": {
+                "version": "3.0.0",
+                "source": "244c99e1a95f7416a0858068bde0e3d44d281a8d",
+                "previous_split": "d0d111dc7e803ebd81d6349e218017d0d53bd189",
+                "split": "78f8a38b516ebed690250f1bc105198de6b85fe9"
+            }
         }
     }
 }

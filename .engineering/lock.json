@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "version": "1.6.1",
-  "commit": "28d1cef57a08505e222a6e38d770b10f6b454e48",
-  "sourceDigest": "f82872056fc995d3830538d5abbac968a7092d56a8b9b46004d11f186a5c4dba",
+  "version": "2.0.0",
+  "commit": "c65e42fcb77d76ae1e421de62775dff187b65ad3",
+  "sourceDigest": "85f90ab257f19e7523796a4285a94c43b180a47136af26f182ee343f40eef274",
   "profile": "cms",
   "files": {
-    ".agents/skills/annabel-engineering/SKILL.md": "421bfcdbb858e4001a5375f410430815da6a13edfbfa6c3e04c0bfc1e4dc0b49",
+    ".agents/skills/annabel-engineering/SKILL.md": "032e93b66e115046766b58514f621e2a1b8c00f46479426e651495be9534fbc5",
     ".codex/agents/annabel_backend_developer.toml": "fb8d402def564da6e72a7eae19a527a73ad7c026248f1cf5131b5461e094114c",
     ".codex/agents/annabel_business_analyst.toml": "d04a4a3dd5af00282e1de1364e6cce513c6be87d338253af2cc2ef9f430250fe",
     ".codex/agents/annabel_code_reviewer.toml": "2e5a41745a6ccd03a10be1ec8f1602dd1ce9aedafc0fb7498a36fd9bb40dfbe9",
@@ -18,7 +18,7 @@
     ".codex/agents/annabel_technical_writer.toml": "2023a6561d00da097b098053d881a1389471c8d5cad022a125172a22c1f12321",
     ".codex/agents/annabel_ui_developer.toml": "0bdf2ac8aa685c1d8ea691f0546214127c9e396d6b364e231dadd850c03acf92",
     ".codex/config.toml": "38d6e8fc1d3a90630a0bf7da4ce001f308a8373d96167745335b4bc94537aa5f",
-    ".engineering/workflow.md": "8574ac276587a4108e7dc75c802442eb9b1b69ab5ceb71ea07c954e03e0b4f5b",
-    "AGENTS.md": "fa19a046c3c745f355ad696c2f33b626b2e9088485530d9997ff265177bf02d8"
+    ".engineering/workflow.md": "3c93f25a7ea99e04a7a7c228602a223b43309d3c474d60a8289d477232974509",
+    "AGENTS.md": "246e14bd23b674c44fce3548025e3d5d4a68b740f952270b36a6b88b21b9603c"
   }
 }

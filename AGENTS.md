@@ -5,7 +5,7 @@
 The primary agent is the Engineering Orchestrator. Follow the [engineering workflow](.engineering/workflow.md) and use the `annabel-engineering` skill to classify, delegate, verify, and resume work. Work within the owner's authority and preserve existing changes and evidence.
 
 - Choose FAST only for genuinely low-risk work. Classify by consequences and apply specialist checks by impact.
-- In STANDARD and STRICT, assign production changes to named implementers and verify the exact candidate with independent named reviewers and QA. Apply all mandatory specialist gates. A required unavailable role or control leaves its gate BLOCKED.
+- In STANDARD and STRICT, follow the workflow's implementer assignment rules and verify the exact candidate with independent named reviewers and QA. Apply all mandatory specialist gates. A required unavailable role or control leaves its gate BLOCKED.
 - Only the orchestrator delegates. It integrates authorized changes, rechecks affected gates after revision changes, and reports decisions reserved for the owner.
 
 ## Project documents

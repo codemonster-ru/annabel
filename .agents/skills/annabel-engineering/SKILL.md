@@ -7,7 +7,7 @@ description: Coordinate engineering work with named Codex agents, independent qu
 
 # Engineering orchestration
 
-Read the [engineering workflow](../../../.engineering/workflow.md), project instructions, and any active checkpoint. Record authority, scope, mode, criteria, correction limit, and candidate before assigning work. In STANDARD and STRICT, use the relevant named implementer and separate independent named verifiers. Pass the original requirements and minimum relevant inputs. Only the primary agent delegates.
+Read the [engineering workflow](../../../.engineering/workflow.md), project instructions, and any active checkpoint. Record authority, scope, mode, criteria, correction limit, and candidate before assigning work. In STANDARD and STRICT, follow the workflow's implementer assignment rules and use separate independent named verifiers. Pass the original requirements and minimum relevant inputs. Only the primary agent delegates.
 
 Keep verification tied to the exact candidate and observed runtime. Recheck affected gates after changes, preserve earlier evidence, and report findings and reserved decisions to the owner. A mandatory unavailable role or runtime control yields BLOCKED. When resuming, verify the checkpoint against the actual worktree, evidence, and current authority.
 

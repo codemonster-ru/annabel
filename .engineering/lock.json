@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "version": "2.0.0",
-  "commit": "c65e42fcb77d76ae1e421de62775dff187b65ad3",
-  "sourceDigest": "85f90ab257f19e7523796a4285a94c43b180a47136af26f182ee343f40eef274",
+  "version": "2.1.0",
+  "commit": "2aa64f5fb480516cf102fc47a1c4ef0f6516b47a",
+  "sourceDigest": "391fcd1c7d203a7e7210b0fc67ac91c5ffcdb902f8a613b64e7aede8e0bfbc3a",
   "profile": "cms",
   "files": {
     ".agents/skills/annabel-engineering/SKILL.md": "032e93b66e115046766b58514f621e2a1b8c00f46479426e651495be9534fbc5",
@@ -18,7 +18,7 @@
     ".codex/agents/annabel_technical_writer.toml": "2023a6561d00da097b098053d881a1389471c8d5cad022a125172a22c1f12321",
     ".codex/agents/annabel_ui_developer.toml": "0bdf2ac8aa685c1d8ea691f0546214127c9e396d6b364e231dadd850c03acf92",
     ".codex/config.toml": "38d6e8fc1d3a90630a0bf7da4ce001f308a8373d96167745335b4bc94537aa5f",
-    ".engineering/workflow.md": "3c93f25a7ea99e04a7a7c228602a223b43309d3c474d60a8289d477232974509",
+    ".engineering/workflow.md": "f4ec981dba3282db3a1b7f5f883080c8c560efb6f39675b3b48677fcc657faea",
     "AGENTS.md": "246e14bd23b674c44fce3548025e3d5d4a68b740f952270b36a6b88b21b9603c"
   }
 }

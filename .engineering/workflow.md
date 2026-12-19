@@ -61,7 +61,7 @@ Use the highest mode triggered by the impact. Record the mode, reasons, applicab
 | Mode | When it applies | Required execution and checks | Correction limit |
 | --- | --- | --- | ---: |
 | FAST | Small, low-risk work with bounded impact and a clear outcome. | The orchestrator may implement directly. Run the required targeted checks. | 2 |
-| STANDARD | Ordinary functional work within approved contracts. | Named implementers own production changes. Independent named Code Reviewer and QA Engineer verify the candidate. Add applicable Profile and Project checks. | 3 |
+| STANDARD | Ordinary functional work within approved contracts. | The orchestrator may implement directly when Profile and Project requirements permit. Otherwise, assign a named implementer. Independent named Code Reviewer and QA Engineer verify the candidate. Add applicable Profile and Project checks. | 3 |
 | STRICT | Architecture, security, public contracts, migrations, critical subsystems, release workflow, mandatory gate changes, or formal qualification. | Named implementers own production changes. Independent named Code Reviewer and QA Engineer verify the candidate. Add an independent Security Engineer for affected security controls and every required specialist. | 5 |
 
 Classify accessibility, interactive behavior, and critical CSS by consequences. Any required independent review or specialized check makes FAST ineligible. A small diff still requires review when it affects a consequential contract or control. Apply profile gates by impact in every mode. For design-only work, assign analysis and independent review of the design, and record which implementation and runtime criteria remain untested.
@@ -127,7 +127,7 @@ For large tasks, create commits as independent engineering changes are completed
 
 During autonomous development, prefer opening a pull request when the first complete candidate is available. Open it earlier when needed for collaboration, preserving progress, or following an applicable workflow. Intermediate pushes to a working branch remain allowed. Once a pull request is open, its required CI continues to apply.
 
-An intermediate commit or push may trigger hosted CI. Observe its progress without blocking compatible local work. Wait for the hosted result only at a control point whose action or readiness claim requires it. Report a check as passing only after observing a successful result that applies to the candidate.
+An intermediate commit or push may trigger hosted CI. Observe its progress without blocking compatible local work. Wait for the hosted result only at a control point whose action or readiness claim requires it. For each required check, select the latest observation for the exact checked-out candidate SHA and required execution profile before evaluating status. Report PASS only when that observation is complete and successful. If the latest observation is pending, failed, cancelled, missing, or cannot be identified reliably, an earlier success does not establish PASS.
 
 Inspect the staged diff before committing and include only changes within the commit's responsibility. Preserve unrelated user changes. Modify a user's index only when necessary and authorized. Rewriting user or published history and force pushing require explicit authorization.
 
@@ -137,7 +137,11 @@ Prefer a merge commit for a pull request with several logical commits when the o
 
 ## CMS profile
 
-Use the project's architecture, extension and release rules, supported environments, and applicable acceptance records. Identify whether the candidate changes authoring, administration, setup, delivery, project contracts, or platform data and trust boundaries. Choose Backend Developer, Application Frontend Developer, and UI Integration Developer according to ownership. Escalate upstream interface or component contract changes as their own authorized scope.
+Use the project's architecture, extension and release rules, supported environments, and applicable acceptance records. Identify whether the candidate changes authoring, administration, setup, delivery, project contracts, or platform data and trust boundaries. Escalate upstream interface or component contract changes as their own authorized scope.
+
+**Author competence.** Identify the applicable backend, application frontend or UI integration ownership. The author must be able to preserve the approved contracts for that area and provide reproducible evidence for independent checks. Record the evidence of competence and the relevant approved contracts in the task contract for direct STANDARD work.
+
+**Author assignment.** The orchestrator may author ordinary STANDARD work within those contracts when competence is confirmed and no applicable Profile or Project rule or documented risk requires a separate author. For STRICT implementation or when those conditions for direct STANDARD work are unmet, assign the named Backend Developer, Application Frontend Developer or UI Integration Developer according to ownership. Apply any more specific Project author assignment.
 
 | Impact | Required checks by applicable project criterion |
 | --- | --- |
@@ -147,7 +151,7 @@ Use the project's architecture, extension and release rules, supported environme
 | Admin, Setup, or public-facing interaction | Verify the affected entry point, relevant user states, UI integration, and applicable accessibility checks. Apply existing project component and browser contracts. |
 | Package or runtime release | Follow the project's artifact, supported environment, API, distribution, and release criteria. Tie results to the exact candidate, artifact, and execution profile. |
 
-Profile checks sit alongside Core independent review and QA. Keep isolated exercise, official qualification, and deployment evidence scoped to their observed environments and approvals.
+Author assignment leaves independent named Code Review and QA, and all applicable checks above and in Project policy, in force for the exact candidate. Keep isolated exercise, official qualification, and deployment evidence scoped to their observed environments and approvals.
 
 ## Project documents
 
